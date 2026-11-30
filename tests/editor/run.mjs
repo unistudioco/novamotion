@@ -29,6 +29,12 @@
  * and the eye stop it), the conflicts explainer's lines and tab marks, the
  * probe's conflict rule and canvas attribute, and the PHP ↔ canvas parity
  * of every free attribute (a second draft page holds its cases).
+ *
+ * The dock's editing tools (Q-021b) are the "Dock editing" tests: dragging a
+ * bar and its grips, the stagger grip, magnets, picking rows and aligning
+ * them, copy / paste of a part and of a Timeline's timing, markers, the A-B
+ * range, the keyboard, what is saved and what the page then plays, and the
+ * probe's drag / commit / copy seams.
  */
 import { createRequire } from 'node:module';
 import { execSync, execFileSync } from 'node:child_process';
@@ -213,6 +219,9 @@ async function load() {
 
 /** Back to the fixture as loaded, nothing open. */
 async function reset() {
+	// A failed test may have left a button or a key held down.
+	await page.mouse.up().catch( () => {} );
+	for ( const key of [ 'Shift', 'Alt', 'Control', 'Meta' ] ) await page.keyboard.up( key ).catch( () => {} );
 	await page.keyboard.press( 'Escape' );
 	await page.evaluate( () => {
 		try {
@@ -220,6 +229,8 @@ async function reset() {
 		} catch ( e ) { /* closed */ }
 		localStorage.removeItem( 'novaMotionPanel' );
 		localStorage.removeItem( 'novaMotionClipboard' );
+		localStorage.removeItem( 'novaMotionDockClipboard' );
+		localStorage.removeItem( 'novaMotionDockTiming' );
 		try {
 			elementorCommon.storage.remove( 'novaMotionClipboard' );
 		} catch ( e ) { /* none */ }
@@ -1355,6 +1366,614 @@ test( 'Dock: with no Pro and no probe loaded it opens and draws, and needs no ot
 	}
 } );
 
+// ── The dock's editing tools (Q-021b) ───────────────────────────────────────
+
+/** The pixels a second takes in the dock now: A's bar over the engine's own span for it. */
+const ppsNow = async () => {
+	for ( let i = 0; i < 40; i++ ) {
+		const pps = await page.evaluate( ( [ dock, a ] ) => {
+			const win = document.getElementById( 'elementor-preview-iframe' ).contentWindow;
+			const row = win.document.querySelector( '.elementor-element-' + dock )?._nmTimelineMap?.rows?.[ 0 ];
+			const bar = document.querySelector( `.nm-dock__line[data-id="${ a }"] .nm-dock__bar--in` );
+			return row && bar ? parseFloat( bar.style.width ) / ( row.in[ 1 ] - row.in[ 0 ] ) : 0;
+		}, [ DOCK, DA ] );
+		if ( pps > 0 ) return pps;
+		await pause( 150 );
+	}
+	throw new Fail( 'the dock’s scale is unknown: no row drawn' );
+};
+/** A bar's, grip's or lane's box, once it is drawn. */
+const boxOf = async ( selector ) => {
+	const loc = page.locator( selector ).first();
+	// The dock redraws now and then: a box read as it goes is read again.
+	for ( let i = 0; i < 40; i++ ) {
+		const box = await loc.boundingBox();
+		if ( box && box.width > 0 ) return box;
+		await pause( 150 );
+	}
+	throw new Fail( `nothing drawn at ${ selector }` );
+};
+const barBox = ( id, part = 'in' ) => boxOf( `.nm-dock__line[data-id="${ id }"] .nm-dock__bar--${ part }` );
+const gripBox = ( id, edge ) => boxOf( `.nm-dock__line[data-id="${ id }"] .nm-dock__bar--in .nm-dock__grip--${ edge }` );
+
+/** Press at a point, drag `dx` pixels right (in steps, so the pointer is followed) and, unless told not to, let go. */
+async function dragFrom( px, py, dx, { alt = false, release = true } = {} ) {
+	await page.mouse.move( px, py );
+	if ( alt ) await page.keyboard.down( 'Alt' );
+	await page.mouse.down();
+	await page.mouse.move( px + dx / 2, py, { steps: 4 } );
+	await page.mouse.move( px + dx, py, { steps: 4 } );
+	if ( release ) {
+		await page.mouse.up();
+		if ( alt ) await page.keyboard.up( 'Alt' );
+	}
+}
+
+/** Drag a bar by `dx` px from 20px inside its start (clear of the grips and the easing chip). */
+async function dragBar( id, dx, opts ) {
+	const box = await barBox( id );
+	await dragFrom( box.x + 20, box.y + box.height / 2, dx, opts );
+}
+
+const seconds = ( v ) => Math.round( Number( v ) * 1000 ) / 1000;
+const near = ( actual, expected, what, tolerance = 0.02 ) => ok( Math.abs( actual - expected ) <= tolerance, `${ what }: ${ actual }, expected ${ expected }` );
+const positionIs = ( id, value, what ) => until( ( [ i, v ] ) => v === ( elementor.getContainer( i ).settings.get( 'nm_position' ) || '' ), what, [ id, value ] );
+
+/** Wait until a row's In bar is drawn at `t` seconds (the dock redrew from the engine's rebuilt map). */
+const waitStart = async ( id, t ) => {
+	const pps = await ppsNow();
+	await until( ( [ i, left ] ) => {
+		const bar = document.querySelector( `.nm-dock__line[data-id="${ i }"] .nm-dock__bar--in` );
+		return bar && Math.abs( parseFloat( bar.style.left ) - left ) < 2 && ! bar.classList.contains( 'is-dragging' );
+	}, `${ id } drawn at ${ t }s`, [ id, 20 + t * pps ] );
+};
+
+test( 'Dock editing: dragging a bar changes the child’s start (Sequence Position), the dock redraws, one undo puts it back', async () => {
+	await openDock();
+	await pause( 600 );
+	const pps = await ppsNow();
+	await dragBar( DB, Math.round( 0.5 * pps ) );
+	await positionIs( DB, '1.3', 'B’s Sequence Position written as 1.3' );
+	eq( typeof await setting( DB, 'nm_position' ), 'string', 'a string, as the control and the engine read it' );
+	eq( await setting( DB, 'nm_duration' ), 0.5, 'its length is untouched' );
+	await waitStart( DB, 1.3 );
+	// The engine's own map agrees: the canvas rebuilt the Timeline.
+	await until( ( id ) => {
+		const rows = document.getElementById( 'elementor-preview-iframe' ).contentWindow.document.querySelector( '.elementor-element-' + id )._nmTimelineMap.rows;
+		return Math.abs( rows[ 1 ].in[ 0 ] - 1.3 ) < 0.005;
+	}, 'the engine’s map has B at 1.3', DOCK );
+	ok( ! await setting( DA, 'nm_position' ) && '1.5' === await setting( DC, 'nm_position' ), 'the other rows are untouched' );
+
+	await undo();
+	await positionIs( DB, '0.8', 'one undo puts B back at 0.8' );
+	await waitStart( DB, 0.8 );
+	// A click that never became a drag writes nothing.
+	const box = await barBox( DB );
+	await page.mouse.click( box.x + 20, box.y + box.height / 2 );
+	await pause( 300 );
+	eq( await setting( DB, 'nm_position' ), '0.8', 'a click on a bar writes nothing' );
+} );
+
+test( 'Dock editing: the grips change the duration (and the start); a left grip is one undo step for both settings', async () => {
+	await openDock();
+	await pause( 600 );
+	const pps = await ppsNow();
+
+	// A's right grip, +0.4s: Duration 1 → 1.4, its start untouched.
+	const end = await gripBox( DA, 'end' );
+	await dragFrom( end.x + end.width / 2, end.y + end.height / 2, Math.round( 0.4 * pps ), { alt: true } );
+	await until( ( i ) => Math.abs( elementor.getContainer( i ).settings.get( 'nm_duration' ) - 1.4 ) < 0.01, 'A’s Duration about 1.4', DA );
+	ok( ! await setting( DA, 'nm_position' ), 'A’s start is untouched' );
+	await undo();
+	await until( ( i ) => 1 === elementor.getContainer( i ).settings.get( 'nm_duration' ), 'undone: A lasts 1s again', DA );
+
+	// B's left grip, -0.2s: it starts at 0.6 and still ends at 1.3, in ONE command.
+	await waitStart( DB, 0.8 );
+	const start = await gripBox( DB, 'start' );
+	await dragFrom( start.x + start.width / 2, start.y + start.height / 2, -Math.round( 0.2 * pps ), { alt: true } );
+	await positionIs( DB, '0.6', 'B starts at 0.6' );
+	near( await setting( DB, 'nm_duration' ), 0.7, 'B’s Duration keeps its end where it was' );
+	await undo();
+	await until( ( i ) => '0.8' === elementor.getContainer( i ).settings.get( 'nm_position' ) && 0.5 === elementor.getContainer( i ).settings.get( 'nm_duration' ), 'one undo restores both the start and the length', DB );
+
+	// A bar never goes under the shortest length.
+	await waitStart( DB, 0.8 );
+	const right = await gripBox( DB, 'end' );
+	await dragFrom( right.x + right.width / 2, right.y + right.height / 2, -Math.round( 0.45 * pps ), { alt: true } );
+	await until( ( i ) => elementor.getContainer( i ).settings.get( 'nm_duration' ) < 0.5, 'B shortened', DB );
+	near( await setting( DB, 'nm_duration' ), 0.1, 'the shortest a bar gets: 0.1s', 0.001 );
+} );
+
+test( 'Dock editing: a staggered In has a handle for the gap between pieces; dragging it writes the gap and keeps Stagger on', async () => {
+	await setSettings( DB, { nm_type: 'split', nm_split_by: 'words', nm_stagger: 'yes', nm_stagger_duration: 0.1, title: 'one two three four five six' } );
+	await openDock();
+	await until( ( id ) => {
+		const row = document.getElementById( 'elementor-preview-iframe' ).contentWindow.document.querySelector( '.elementor-element-' + id )._nmTimelineMap.rows[ 1 ];
+		return row && row.pieces && row.pieces.n > 3;
+	}, 'B split into staggered pieces', DOCK );
+	await until( () => document.querySelector( '.nm-dock__stagger' ), 'the stagger handle drawn' );
+	eq( await page.locator( '.nm-dock__stagger' ).count(), 1, 'one handle, on the staggered row' );
+	// Elementor merges edits that come within a moment of each other into one history step.
+	await pause( 1400 );
+	const pps = await ppsNow();
+	const was = await setting( DB, 'nm_stagger_duration' );
+	const g = await boxOf( '.nm-dock__stagger' );
+	await dragFrom( g.x + g.width / 2, g.y + g.height / 2, Math.round( 0.5 * pps ), { alt: true } );
+	await until( ( [ i, w ] ) => Math.abs( elementor.getContainer( i ).settings.get( 'nm_stagger_duration' ) - w ) > 0.03, 'the gap between pieces changed', [ DB, was ] );
+	const now = await setting( DB, 'nm_stagger_duration' );
+	const n = await inCanvas( 'return w.document.querySelector( ".elementor-element-" + a )._nmTimelineMap.rows[ 1 ].pieces.n;', DOCK );
+	// The handle sits on the last piece: n-1 gaps share the distance dragged.
+	near( now - was, 0.5 / ( n - 1 ), 'the gap grew by the distance over the gaps', 0.01 );
+	eq( await setting( DB, 'nm_stagger' ), 'yes', 'Stagger stays on' );
+	await undo();
+	await until( ( [ i, w ] ) => Math.abs( elementor.getContainer( i ).settings.get( 'nm_stagger_duration' ) - w ) < 0.001, 'one undo', [ DB, was ] );
+} );
+
+test( 'Dock editing: an edge locks onto a marker or another bar’s edge, with a guide; Alt and Snap off turn it off', async () => {
+	await setSettings( DOCK, { nm_timeline_markers: '[{"t":1.03,"name":"Beat"}]' } );
+	await openDock();
+	await until( () => document.querySelector( '.nm-dock__marker' ), 'the marker drawn' );
+	await pause( 400 );
+	const pps = await ppsNow();
+
+	// B's start dragged to 1.0545s: the marker at 1.03 pulls it in, with a guide.
+	const box = await barBox( DB );
+	await dragFrom( box.x + 20, box.y + box.height / 2, 28, { release: false } );
+	eq( await page.locator( '.nm-dock__guide' ).count(), 1, 'a guide line shows while an edge is locked' );
+	const guideAt = await page.locator( '.nm-dock__guide' ).evaluate( ( n ) => parseFloat( n.style.left ) );
+	const nameWidth = await page.evaluate( () => parseFloat( document.querySelector( '.nm-dock' ).style.getPropertyValue( '--nm-dock-names' ) ) );
+	near( ( guideAt - nameWidth - 20 ) / pps, 1.03, 'the guide is on the marker', 0.005 );
+	ok( /1\.03/.test( await page.locator( '.nm-dock__tip' ).textContent() ), 'the tooltip says where it is' );
+	await page.mouse.up();
+	await positionIs( DB, '1.03', 'B starts on the marker, 1.03' );
+	await undo();
+	await positionIs( DB, '0.8', 'undone' );
+
+	// Alt held: no magnet, the grid (0.05s) only.
+	await waitStart( DB, 0.8 );
+	await dragBar( DB, 28, { alt: true } );
+	await positionIs( DB, '1.05', 'Alt: the grid, not the marker' );
+	await undo();
+	await positionIs( DB, '0.8', 'undone again' );
+
+	// Another bar's edge: A ends at 1.0; B's start dragged to 0.97 lands on it.
+	await waitStart( DB, 0.8 );
+	await setSettings( DOCK, { nm_timeline_markers: '' } );
+	await pause( 500 );
+	await dragBar( DB, Math.round( 0.17 * pps ) );
+	await positionIs( DB, '1', 'B’s start locked to A’s end' );
+	await undo();
+	await positionIs( DB, '0.8', 'undone once more' );
+
+	// Snap off turns the magnets off too: the position follows the pointer.
+	await waitStart( DB, 0.8 );
+	await page.locator( '.nm-dock__snap' ).click();
+	await dragBar( DB, Math.round( 0.17 * pps ) );
+	await until( ( i ) => '0.8' !== elementor.getContainer( i ).settings.get( 'nm_position' ), 'B moved with snap off', DB );
+	const free = Number( await setting( DB, 'nm_position' ) );
+	ok( 1 !== free && Math.abs( free - 0.97 ) < 0.02, `with Snap off it lands where the pointer is (${ free })` );
+	await page.locator( '.nm-dock__snap' ).click();
+} );
+
+test( 'Dock editing: shift-click and the rubber band pick rows; a picked bar drags them all; align, distribute, one after another and cascade are one undo each', async () => {
+	await openDock();
+	await pause( 600 );
+	const pps = await ppsNow();
+	const positions = () => page.evaluate( ( ids ) => ids.map( ( i ) => elementor.getContainer( i ).settings.get( 'nm_position' ) || '' ), [ DA, DB, DC ] );
+	const bothAre = ( b, c, what ) => until( ( [ x, y, vb, vc ] ) => vb === elementor.getContainer( x ).settings.get( 'nm_position' ) && vc === elementor.getContainer( y ).settings.get( 'nm_position' ), what, [ DB, DC, b, c ] );
+
+	// Shift-click two bars: both picked, a count in the footer.
+	const a = await barBox( DA );
+	const b = await barBox( DB );
+	await page.keyboard.down( 'Shift' );
+	await page.mouse.click( a.x + 20, a.y + a.height / 2 );
+	await page.mouse.click( b.x + 20, b.y + b.height / 2 );
+	await page.keyboard.up( 'Shift' );
+	await until( () => document.querySelectorAll( '.nm-dock__line.is-picked' ).length === 2, 'A and B picked' );
+	await until( () => /2 selected/.test( document.querySelector( '.nm-dock__facts' ).textContent ), 'the footer counts them' );
+
+	// Dragging one moves both, by the same step: one undo for both.
+	await dragBar( DA, Math.round( 0.3 * pps ), { alt: true } );
+	await positionIs( DA, '0.3', 'A moved by 0.3' );
+	eq( await positions(), [ '0.3', '1.1', '1.5' ], 'both moved, C did not' );
+	await undo();
+	await positionIs( DB, '0.8', 'ONE undo brings both back' );
+	await positionIs( DA, '', 'A is back too' );
+
+	// An edge of one of them changes both by as much.
+	await waitStart( DB, 0.8 );
+	const end = await gripBox( DA, 'end' );
+	await dragFrom( end.x + end.width / 2, end.y + end.height / 2, Math.round( 0.2 * pps ), { alt: true } );
+	await until( ( i ) => Math.abs( elementor.getContainer( i ).settings.get( 'nm_duration' ) - 1.2 ) < 0.01, 'A lasts 1.2', DA );
+	near( await setting( DB, 'nm_duration' ), 0.7, 'B grew by as much' );
+	await undo();
+	await until( ( i ) => 0.5 === elementor.getContainer( i ).settings.get( 'nm_duration' ), 'one undo for both lengths', DB );
+
+	// The rubber band picks all three.
+	await page.keyboard.press( 'Escape' );
+	await pause( 200 );
+	const c = await barBox( DC );
+	const lane = await boxOf( `.nm-dock__line[data-id="${ DA }"] .nm-dock__lane` );
+	await page.mouse.move( lane.x + 20 + 5.5 * pps, c.y + c.height + 14 );
+	await page.mouse.down();
+	await page.mouse.move( lane.x + 20 + 3 * pps, c.y, { steps: 5 } );
+	await page.mouse.move( lane.x + 20 + 0.4 * pps, a.y + 4, { steps: 5 } );
+	eq( await page.locator( '.nm-dock__marquee' ).count(), 1, 'the band is drawn' );
+	await page.mouse.up();
+	await until( () => document.querySelectorAll( '.nm-dock__line.is-picked' ).length === 3, 'the band picked three rows' );
+	await until( () => /3 selected/.test( document.querySelector( '.nm-dock__facts' ).textContent ), 'the footer counts three' );
+
+	const tool = ( name ) => page.locator( `.nm-dock__arrange-btn[title="${ name }"]` );
+	// Align starts: B and C go to A's start.
+	await tool( 'Align starts' ).click();
+	await bothAre( '0', '0', 'B and C at 0' );
+	eq( await positions(), [ '', '0', '0' ], 'starts aligned' );
+	await undo();
+	await bothAre( '0.8', '1.5', 'one undo' );
+
+	// Align ends: every bar ends where the last one does (2.5s).
+	await tool( 'Align ends' ).click();
+	await positionIs( DA, '1.5', 'A at 1.5 (it ends at 2.5)' );
+	eq( await positions(), [ '1.5', '2', '1.5' ], 'ends aligned' );
+	await undo();
+	await positionIs( DA, '', 'undone' );
+
+	// Distribute: starts evenly between the first and the last (0 … 1.5).
+	await tool( 'Distribute' ).click();
+	await positionIs( DB, '0.75', 'B at 0.75' );
+	await undo();
+	await positionIs( DB, '0.8', 'undone' );
+
+	// One after another: B starts when A ends.
+	await tool( 'One after another' ).click();
+	await positionIs( DB, '1', 'B at 1' );
+	eq( await positions(), [ '', '1', '1.5' ], 'in a chain: C already starts where B ends' );
+	await undo();
+	await positionIs( DB, '0.8', 'undone' );
+
+	// Cascade with its own gap.
+	const gap = page.locator( '.nm-dock__cascade-input' );
+	await gap.fill( '0.2' );
+	await gap.dispatchEvent( 'change' );
+	await page.locator( '.nm-dock__arrange-btn[title="Cascade"]' ).click();
+	await positionIs( DB, '0.2', 'B at 0.2' );
+	eq( await positions(), [ '', '0.2', '0.4' ], 'each 0.2s after the one before' );
+	eq( await page.evaluate( () => JSON.parse( localStorage.getItem( 'novaMotionDock' ) ).cascade ), 0.2, 'the gap is remembered' );
+	await undo();
+	await positionIs( DB, '0.8', 'undone' );
+	await page.evaluate( () => localStorage.removeItem( 'novaMotionDock' ) );
+} );
+
+test( 'Dock editing: Alt + arrows nudge the active or picked rows by the snap step, Shift by ten; never before 0', async () => {
+	await openDock();
+	await pause( 600 );
+	const b = await barBox( DB );
+	await page.mouse.click( b.x + 20, b.y + b.height / 2 );
+	await until( ( i ) => ( elementor.selection.getElements()[ 0 ] || {} ).id === i, 'B selected', DB );
+	await pause( 300 );
+	await page.locator( '.nm-dock' ).focus();
+	await page.keyboard.press( 'Alt+ArrowRight' );
+	await positionIs( DB, '0.85', 'nudged +0.05' );
+	await page.keyboard.press( 'Alt+ArrowLeft' );
+	await positionIs( DB, '0.8', 'nudged back' );
+	await page.keyboard.press( 'Alt+Shift+ArrowRight' );
+	await positionIs( DB, '1.3', 'Shift: ten steps, +0.5' );
+	await undo();
+	await positionIs( DB, '0.8', 'one undo' );
+
+	// Several picked: all move; the first never goes before 0.
+	await page.keyboard.down( 'Shift' );
+	const a = await barBox( DA );
+	await page.mouse.click( a.x + 20, a.y + a.height / 2 );
+	await page.keyboard.up( 'Shift' );
+	await pause( 300 );
+	await page.locator( '.nm-dock' ).focus();
+	await page.keyboard.press( 'Alt+ArrowLeft' );
+	await pause( 700 );
+	eq( await setting( DB, 'nm_position' ), '0.8', 'A is at 0: nothing moves before it' );
+	await page.keyboard.press( 'Alt+ArrowRight' );
+	await positionIs( DB, '0.85', 'both nudged' );
+	eq( await setting( DA, 'nm_position' ), '0.05', 'A with it' );
+} );
+
+test( 'Dock editing: copy and paste a part between rows (the target keeps its timing), delete a part; by menu and by keys; one undo each', async () => {
+	await setSettings( DB, { nm_effect: 'blur-in', nm_duration: 0.7 } );
+	await openDock();
+	await pause( 600 );
+
+	// Menu: Copy Animation In on B, Paste on C.
+	await page.locator( `.nm-dock__line[data-id="${ DB }"] .nm-dock__bar--in` ).click( { button: 'right', position: { x: 20, y: 10 } } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Copy Animation In' } ).click();
+	await page.locator( `.nm-dock__line[data-id="${ DC }"] .nm-dock__bar--in` ).click( { button: 'right', position: { x: 20, y: 10 } } );
+	const items = await until( () => [ ...document.querySelectorAll( '.nm-dock-menu__item' ) ].map( ( b ) => b.textContent.trim() ), 'C’s menu' );
+	ok( items.some( ( t ) => /Paste Animation In/.test( t ) ) && items.some( ( t ) => /Delete Animation In/.test( t ) ), 'copy, paste and delete are listed: ' + items.join( ' | ' ) );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Paste Animation In' } ).click();
+	await until( ( i ) => 'blur-in' === elementor.getContainer( i ).settings.get( 'nm_effect' ), 'C has B’s effect', DC );
+	eq( await setting( DC, 'nm_duration' ), 0.7, 'and B’s Duration' );
+	eq( await setting( DC, 'nm_position' ), '1.5', 'but keeps its own place in the sequence' );
+	eq( await setting( DC, 'nm_loop_on' ), 'yes', 'and its own loop' );
+	await undo();
+	await until( ( i ) => 'fade' === elementor.getContainer( i ).settings.get( 'nm_effect' ), 'one undo puts C back', DC );
+	eq( await setting( DC, 'nm_duration' ), 1, 'with its own Duration' );
+
+	// Delete Then Loop: the loop goes off, the entrance stays.
+	await page.locator( `.nm-dock__line[data-id="${ DC }"] .nm-dock__bar--loop` ).click( { button: 'right', position: { x: 100, y: 10 } } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Delete Then Loop' } ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_loop_on' ), 'the loop is off', DC );
+	eq( await setting( DC, 'nm_type' ), 'reveal', 'the entrance stays' );
+	await until( ( i ) => ! document.querySelector( `.nm-dock__line[data-id="${ i }"] .nm-dock__bar--loop` ), 'its bar is gone', DC );
+	// On the lane, Add Loop brings it back.
+	const lane = await boxOf( `.nm-dock__line[data-id="${ DC }"] .nm-dock__lane` );
+	await page.mouse.click( lane.x + 900, lane.y + lane.height / 2, { button: 'right' } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Add Loop' } ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_loop_on' ), 'Add Loop', DC );
+
+	// Keys: click B's bar, Ctrl+C; click A's, Ctrl+V; click A's again, Delete.
+	const b = await barBox( DB );
+	await page.mouse.click( b.x + 20, b.y + b.height / 2 );
+	await pause( 400 );
+	await page.locator( '.nm-dock' ).focus();
+	await page.keyboard.press( 'Control+c' );
+	eq( ( await page.evaluate( () => JSON.parse( localStorage.getItem( 'novaMotionDockClipboard' ) ) ) ).part, 'in', 'Ctrl+C copied the In' );
+	const a = await barBox( DA );
+	await page.mouse.click( a.x + 20, a.y + a.height / 2 );
+	await pause( 400 );
+	await page.locator( '.nm-dock' ).focus();
+	await page.keyboard.press( 'Control+v' );
+	await until( ( i ) => 'blur-in' === elementor.getContainer( i ).settings.get( 'nm_effect' ), 'Ctrl+V pasted it on A', DA );
+	await undo();
+	await until( ( i ) => 'fade' === elementor.getContainer( i ).settings.get( 'nm_effect' ), 'undone', DA );
+	await pause( 300 );
+	await page.locator( '.nm-dock' ).focus();
+	await page.keyboard.press( 'Delete' );
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_type' ), 'Delete took A’s entrance off', DA );
+	await undo();
+	await until( ( i ) => 'reveal' === elementor.getContainer( i ).settings.get( 'nm_type' ), 'and one undo brings it back', DA );
+	ok( await page.evaluate( ( i ) => !! elementor.getContainer( i ), DA ), 'the element itself was never deleted' );
+} );
+
+test( 'Dock editing: copy a Timeline’s timing, paste it on another Timeline row by row — one undo step', async () => {
+	const T2 = 'a100030';
+	const X = 'a100031';
+	const Y = 'a100032';
+	await page.evaluate( ( [ t, x, y ] ) => {
+		const doc = elementor.documents.getCurrent();
+		doc.history.setActive( false );
+		const heading = ( id, title, settings ) => ( { id, elType: 'widget', widgetType: 'heading', isInner: false, settings: Object.assign( { title, nm_type: 'reveal', nm_effect: 'fade' }, settings ), elements: [] } );
+		$e.run( 'document/elements/create', { container: elementor.getPreviewContainer(), model: { id: t, elType: 'container', isInner: false, settings: { _title: 'Second sequence', nm_type: 'timeline' }, elements: [ heading( x, 'X', { nm_position: '0.5', nm_duration: 0.6 } ), heading( y, 'Y', { nm_position: '2', nm_duration: 0.4 } ) ] }, options: { at: 9 } } );
+		doc.history.setActive( true );
+	}, [ T2, X, Y ] );
+	try {
+		await until( ( i ) => !! elementor.getContainer( i ), 'the second Timeline', Y, 20000 );
+		await openDock( DA );
+		await page.locator( '.nm-dock__ruler' ).click( { button: 'right', position: { x: 400, y: 12 } } );
+		const copyItems = await until( () => [ ...document.querySelectorAll( '.nm-dock-menu__item' ) ].map( ( b ) => b.textContent.trim() ), 'the ruler’s menu' );
+		ok( copyItems.some( ( t ) => /^Add marker here/.test( t ) ) && copyItems.includes( 'Copy this Timeline’s timing' ), 'the ruler’s menu: ' + copyItems.join( ' | ' ) );
+		await page.locator( '.nm-dock-menu__item', { hasText: 'Copy this Timeline’s timing' } ).click();
+		eq( ( await page.evaluate( () => JSON.parse( localStorage.getItem( 'novaMotionDockTiming' ) ) ) ).rows.length, 3, 'three rows copied' );
+
+		await select( X );
+		await until( ( id ) => document.querySelector( '.nm-dock__host' )?.textContent === 'Second sequence' && document.querySelector( `.nm-dock__line[data-id="${ id }"]` ), 'the dock on the second Timeline', X, 20000 );
+		await page.locator( '.nm-dock__ruler' ).click( { button: 'right', position: { x: 400, y: 12 } } );
+		await page.locator( '.nm-dock-menu__item', { hasText: 'Paste timing onto this Timeline' } ).click();
+		// Row 1 gets A's 0 → 1s, row 2 gets B's 0.8 → 1.3.
+		await positionIs( Y, '0.8', 'the second row starts where B did' );
+		eq( [ await setting( X, 'nm_position' ), await setting( X, 'nm_duration' ) ], [ '0', 1 ], 'the first row: A’s start and length' );
+		eq( [ await setting( Y, 'nm_position' ), seconds( await setting( Y, 'nm_duration' ) ) ], [ '0.8', 0.5 ], 'the second row: B’s' );
+		await undo();
+		await positionIs( Y, '2', 'ONE undo restores both rows' );
+		eq( [ await setting( X, 'nm_position' ), await setting( X, 'nm_duration' ) ], [ '0.5', 0.6 ], 'the first row as it was' );
+	} finally {
+		await page.evaluate( ( t ) => {
+			const doc = elementor.documents.getCurrent();
+			doc.history.setActive( false );
+			const c = elementor.getContainer( t );
+			if ( c ) $e.run( 'document/elements/delete', { container: c } );
+			doc.history.setActive( true );
+		}, T2 );
+	}
+} );
+
+test( 'Dock editing: a marker is added with M, named, dragged, renamed and deleted; it is saved with the Timeline, survives a reload and bars snap to it', async () => {
+	await openDock();
+	await pause( 600 );
+	const pps = await ppsNow();
+	await page.evaluate( () => window.novaMotion.dock.seekTo( 1.2 ) );
+	await page.locator( '.nm-dock' ).focus();
+	await page.keyboard.press( 'm' );
+	await until( () => document.querySelector( '.nm-dock__marker-input' ), 'the name field opens on the new marker' );
+	await page.keyboard.type( 'Click' );
+	await page.keyboard.press( 'Enter' );
+	await until( ( i ) => '[{"t":1.2,"name":"Click"}]' === elementor.getContainer( i ).settings.get( 'nm_timeline_markers' ), 'stored as [{"t":1.2,"name":"Click"}]', DOCK );
+	await until( () => document.querySelector( '.nm-dock__marker .nm-dock__marker-name' )?.textContent === 'Click', 'the flag says Click' );
+	eq( await page.locator( '.nm-dock__marker-line' ).count(), 1, 'a line down the lanes' );
+
+	// Not played on the page: the Timeline's attribute does not carry it.
+	ok( ! /Click/.test( JSON.stringify( await canvasAttrs( DOCK ) ) ), 'the canvas’s attributes do not carry markers' );
+
+	// Undo takes it away (and the dock shows that); redo brings it back.
+	await undo();
+	await until( ( i ) => ! elementor.getContainer( i ).settings.get( 'nm_timeline_markers' ), 'one undo removes the marker', DOCK );
+	await until( () => ! document.querySelector( '.nm-dock__marker' ), 'and the dock drops its flag' );
+	await page.evaluate( () => {
+		$e.run( 'document/history/redo' );
+	} );
+	await until( () => document.querySelector( '.nm-dock__marker' ), 'redo brings it back' );
+
+	// Dragged along the ruler, to the grid.
+	const flag = await boxOf( '.nm-dock__marker' );
+	await dragFrom( flag.x + 5, flag.y + 12, Math.round( 0.3 * pps ), { alt: true } );
+	await until( ( i ) => '[{"t":1.5,"name":"Click"}]' === elementor.getContainer( i ).settings.get( 'nm_timeline_markers' ), 'the marker moved to 1.5', DOCK );
+
+	// Double-click renames.
+	await page.locator( '.nm-dock__marker' ).dblclick();
+	await until( () => document.querySelector( '.nm-dock__marker-input' ), 'double-click opens the name' );
+	await page.keyboard.press( 'Control+a' );
+	await page.keyboard.type( 'Beat' );
+	await page.keyboard.press( 'Enter' );
+	await until( ( i ) => /"name":"Beat"/.test( elementor.getContainer( i ).settings.get( 'nm_timeline_markers' ) ), 'renamed', DOCK );
+
+	// Saved with the Timeline, and read back after a reload.
+	await saveDraft();
+	eq( stored( DOCK ).nm_timeline_markers, '[{"t":1.5,"name":"Beat"}]', 'stored in the page' );
+	await openEditor();
+	await until( ( i ) => !! elementor.getContainer( i ), 'the saved elements', DOCK, 20000 );
+	await openDock();
+	await until( () => document.querySelector( '.nm-dock__marker .nm-dock__marker-name' )?.textContent === 'Beat', 'after the reload the flag is still there' );
+	await pause( 500 );
+
+	// A bar snaps to it: B's start dragged to about 1.48s lands on 1.5.
+	const t = await barBox( DB );
+	await dragFrom( t.x + 20, t.y + t.height / 2, Math.round( 0.68 * pps ) );
+	await until( ( i ) => '0.8' !== elementor.getContainer( i ).settings.get( 'nm_position' ), 'B moved', DB );
+	eq( await setting( DB, 'nm_position' ), '1.5', 'a bar snaps to the saved marker' );
+
+	// Delete from the flag's menu.
+	await page.locator( '.nm-dock__marker' ).click( { button: 'right', position: { x: 5, y: 12 } } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Delete marker' } ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_timeline_markers' ), 'deleted: nothing stored', DOCK );
+	await until( () => ! document.querySelector( '.nm-dock__marker' ), 'and no flag' );
+	await saveDraft();
+	await openEditor();
+	await load();
+} );
+
+test( 'Dock editing: the A–B range loops the preview between A and B', async () => {
+	await openDock();
+	await pause( 600 );
+	const sample = () => page.evaluate( () => new Promise( ( resolve ) => {
+		const seen = [];
+		const t0 = performance.now();
+		const tick = () => {
+			seen.push( window.novaMotion.dock.time() );
+			if ( performance.now() - t0 < 3600 ) setTimeout( tick, 40 );
+			else resolve( seen );
+		};
+		tick();
+	} ) );
+
+	// Shift-drag on the ruler picks 0.5 → 1.5.
+	const from = await rulerAt( 0.5 );
+	const to = await rulerAt( 1.5 );
+	await page.keyboard.down( 'Shift' );
+	await page.mouse.move( from.x, from.y );
+	await page.mouse.down();
+	await page.mouse.move( to.x, to.y, { steps: 8 } );
+	await page.mouse.up();
+	await page.keyboard.up( 'Shift' );
+	await until( () => ! document.querySelector( '.nm-dock__band' ).hidden, 'the band shows' );
+	eq( await page.locator( '.nm-dock__ab' ).getAttribute( 'aria-pressed' ), 'true', 'the A–B button is on' );
+	eq( await page.evaluate( () => [ document.querySelector( '.nm-dock__band-handle--a' ).textContent, document.querySelector( '.nm-dock__band-handle--b' ).textContent ] ), [ 'A', 'B' ], 'handles A and B' );
+	near( await dockTime(), 0.5, 'the playhead is at A', 0.06 );
+
+	await page.locator( '.nm-dock__play' ).click();
+	const seen = await sample();
+	await page.locator( '.nm-dock__play' ).click();
+	const min = Math.min( ...seen );
+	const max = Math.max( ...seen );
+	ok( min >= 0.44, `it never plays before A (lowest ${ min })` );
+	ok( max <= 1.6, `it never plays past B (highest ${ max })` );
+	ok( max > 1.3, `it reaches B (highest ${ max })` );
+	const wraps = seen.filter( ( t, i ) => i && seen[ i - 1 ] - t > 0.5 ).length;
+	ok( wraps >= 2, `it went back to A more than once in 3.6s (${ wraps })` );
+
+	// A handle moves its end; the button turns it off, and play runs through again.
+	const handle = await boxOf( '.nm-dock__band-handle--b' );
+	const pps = await ppsNow();
+	await dragFrom( handle.x + 8, handle.y + 10, -Math.round( 0.5 * pps ) );
+	await pause( 200 );
+	near( await page.evaluate( () => parseFloat( document.querySelector( '.nm-dock__band' ).style.width ) ) / pps, 0.5, 'B moved to 1.0: the band is 0.5s wide', 0.06 );
+	await page.locator( '.nm-dock__ab' ).click();
+	ok( await page.evaluate( () => document.querySelector( '.nm-dock__band' ).hidden ), 'off: the band hides' );
+	await page.evaluate( () => window.novaMotion.dock.seekTo( 0 ) );
+	await page.locator( '.nm-dock__play' ).click();
+	await pause( 1600 );
+	ok( ( await dockTime() ) > 1.1, 'with it off the preview runs past B' );
+	await page.locator( '.nm-dock__play' ).click();
+} );
+
+test( 'Dock editing: after a save and a reload the page plays the new timing; its data-nm attributes match the canvas', async () => {
+	await openDock();
+	await pause( 600 );
+	const pps = await ppsNow();
+	await dragBar( DB, Math.round( 0.5 * pps ), { alt: true } );
+	await positionIs( DB, '1.3', 'B moved to 1.3' );
+	await waitStart( DB, 1.3 );
+	const end = await gripBox( DA, 'end' );
+	await dragFrom( end.x + end.width / 2, end.y + end.height / 2, Math.round( 0.4 * pps ), { alt: true } );
+	await until( ( i ) => Math.abs( elementor.getContainer( i ).settings.get( 'nm_duration' ) - 1.4 ) < 0.01, 'A lasts about 1.4', DA );
+	const aDuration = await setting( DA, 'nm_duration' );
+	await pause( 800 );
+
+	const canvasB = ( await canvasAttrs( DB ) )[ 'data-nm-motion' ];
+	const canvasA = ( await canvasAttrs( DA ) )[ 'data-nm-motion' ];
+	ok( /position: '1\.3'/.test( canvasB ), 'the canvas has B at 1.3: ' + canvasB );
+
+	await saveDraft();
+	eq( stored( DB ).nm_position, '1.3', 'stored: B’s Sequence Position' );
+	eq( stored( DA ).nm_duration, aDuration, 'stored: A’s Duration' );
+
+	const html = await ( await ctx.request.get( `${ SITE }/?page_id=${ pageId }&preview=true` ) ).text();
+	const attr = ( id ) => {
+		const tag = ( html.match( new RegExp( `<[^>]*elementor-element-${ id }[^>]*>` ) ) || [ '' ] )[ 0 ];
+		// The page also carries the scroll gate (scroll: true), which the canvas leaves out.
+		return ( tag.match( /data-nm-motion="([^"]*)"/ ) || [ '', '' ] )[ 1 ].replace( /&#0?39;|&apos;/g, '\'' ).replace( 'scroll: true; ', '' );
+	};
+	eq( attr( DB ), canvasB, 'B: the page’s data-nm-motion is the canvas’s' );
+	eq( attr( DA ), canvasA, 'A: the page’s data-nm-motion is the canvas’s' );
+
+	// The real page, in a browser: its Timeline is built from those attributes.
+	const front = await ctx.newPage();
+	try {
+		await front.goto( `${ SITE }/?page_id=${ pageId }&preview=true`, { waitUntil: 'load', timeout: 120000 } );
+		await front.waitForFunction( ( id ) => document.querySelector( '.elementor-element-' + id )?._nmTimelineMap, DOCK, { timeout: 30000 } );
+		const rows = await front.evaluate( ( id ) => document.querySelector( '.elementor-element-' + id )._nmTimelineMap.rows.map( ( r ) => r.in.map( ( n ) => Math.round( n * 1000 ) / 1000 ) ), DOCK );
+		near( rows[ 0 ][ 1 ], aDuration, 'the page plays A for its new length', 0.005 );
+		near( rows[ 1 ][ 0 ], 1.3, 'the page starts B at 1.3', 0.005 );
+		near( rows[ 1 ][ 1 ], 1.8, 'and ends it at 1.8', 0.005 );
+	} finally {
+		await front.close();
+	}
+	await openEditor();
+	await load();
+} );
+
+test( 'Dock editing: a registered part is dragged, committed, copied and deleted through the same seams (drag, commit, copy, remove, shift)', async () => {
+	await openDock();
+	await pause( 600 );
+	const pps = await ppsNow();
+
+	// The probe's bar sits at B's end (1.3 → 1.55). Dragged +0.3s the dock does the pointer and the part says what to write.
+	const probeBox = await boxOf( `.nm-dock__line[data-id="${ DB }"] .probe-bar` );
+	await dragFrom( probeBox.x + 6, probeBox.y + probeBox.height / 2, Math.round( 0.3 * pps ), { alt: true } );
+	await until( ( i ) => !! elementor.getContainer( i ).settings.get( 'nm_probe_at' ), 'the part’s commit wrote its setting', DB );
+	eq( await setting( DB, 'nm_probe_at' ), '1.6', 'where the part said: its new start' );
+	eq( await setting( DB, 'nm_position' ), '0.8', 'and the In’s settings are untouched' );
+	await undo();
+	await until( ( i ) => ! elementor.getContainer( i ).settings.get( 'nm_probe_at' ), 'one undo', DB );
+
+	// Its menu: Copy, Paste, Delete, from the part’s copy and remove.
+	await setSettings( DB, { nm_probe_at: '1.4' } );
+	await page.locator( `.nm-dock__line[data-id="${ DB }"] .probe-bar` ).click( { button: 'right' } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Copy Probe' } ).click();
+	await page.locator( `.nm-dock__line[data-id="${ DA }"] .probe-bar` ).click( { button: 'right' } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Paste Probe' } ).click();
+	await until( ( i ) => '1.4' === elementor.getContainer( i ).settings.get( 'nm_probe_at' ), 'pasted what the part said to copy', DA );
+	await page.locator( `.nm-dock__line[data-id="${ DA }"] .probe-bar` ).click( { button: 'right' } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Delete Probe' } ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_probe_at' ), 'what its remove said', DA );
+
+	// A part's shift runs when a whole element is moved (a nudge).
+	const b = await barBox( DB );
+	await page.mouse.click( b.x + 20, b.y + b.height / 2 );
+	await pause( 400 );
+	await page.locator( '.nm-dock' ).focus();
+	await page.keyboard.press( 'Alt+ArrowRight' );
+	await positionIs( DB, '0.85', 'nudged' );
+	eq( await setting( DB, 'nm_probe_shifted' ), '0.05', 'the part added what moves with the element' );
+} );
+
+
 // ── Screenshots for a person to look at (only with --shots) ─────────────────
 
 if ( SHOTS ) {
@@ -1413,6 +2032,62 @@ if ( SHOTS ) {
 			const menu = await page.locator( '.nm-dock-menu' ).boundingBox();
 			if ( menu ) await page.screenshot( { path: path.join( SHOTS, `dock-menu-${ theme }.png` ), clip: { x: Math.max( 0, menu.x - 20 ), y: Math.max( 0, menu.y - 20 ), width: menu.width + 40, height: menu.height + 40 } } );
 			await page.keyboard.press( 'Escape' );
+		}
+	} );
+}
+
+if ( SHOTS ) {
+	test( 'Screens: the Timeline dock editing, light and dark — dragging with a guide, markers, the A–B range', async () => {
+		const dir = path.join( SHOTS, 'dock' );
+		fs.mkdirSync( dir, { recursive: true } );
+		for ( const theme of [ 'light', 'dark' ] ) {
+			await setTheme( theme );
+			await setSettings( DOCK, { nm_timeline_markers: '[{"t":1.03,"name":"Beat"},{"t":2.2,"name":"Outro"}]' } );
+			await openDock( DB );
+			await until( () => document.querySelectorAll( '.nm-dock__marker' ).length === 2, 'the markers' );
+			await page.evaluate( () => window.novaMotion.dock.seekTo( 0 ) );
+			await pause( 500 );
+			const clip = async ( name ) => {
+				const box = await page.locator( '.nm-dock' ).boundingBox();
+				await page.screenshot( { path: path.join( dir, `${ name }-${ theme }.png` ), clip: { x: box.x, y: box.y, width: box.width, height: box.height } } );
+			};
+
+			// Dragging B towards the marker: the guide and the tooltip.
+			const b = await barBox( DB );
+			await dragFrom( b.x + 20, b.y + b.height / 2, 28, { release: false } );
+			await pause( 200 );
+			await clip( 'drag-guide' );
+			await page.mouse.up();
+			await pause( 600 );
+
+			// Markers.
+			await clip( 'markers' );
+
+			// The A-B range.
+			const from = await rulerAt( 0.5 );
+			const to = await rulerAt( 1.6 );
+			await page.keyboard.down( 'Shift' );
+			await page.mouse.move( from.x, from.y );
+			await page.mouse.down();
+			await page.mouse.move( to.x, to.y, { steps: 8 } );
+			await page.mouse.up();
+			await page.keyboard.up( 'Shift' );
+			await pause( 400 );
+			await clip( 'range' );
+			await page.locator( '.nm-dock__ab' ).click();
+
+			// Several rows picked: the footer's tools.
+			const a = await barBox( DA );
+			const c = await barBox( DC );
+			await page.keyboard.down( 'Shift' );
+			await page.mouse.click( a.x + 20, a.y + a.height / 2 );
+			await page.mouse.click( c.x + 20, c.y + c.height / 2 );
+			await page.keyboard.up( 'Shift' );
+			await pause( 400 );
+			await clip( 'picked' );
+			await page.keyboard.press( 'Escape' );
+			await setSettings( DOCK, { nm_timeline_markers: '' } );
+			await load();
 		}
 	} );
 }
@@ -1500,7 +2175,7 @@ try {
 		} catch ( e ) {
 			failed++;
 			if ( SHOTS ) await page.screenshot( { path: path.join( SHOTS, `FAIL-${ t.name.replace( /[^a-z0-9]+/gi, '-' ).slice( 0, 60 ) }.png` ) } ).catch( () => {} );
-			console.log( `  FAIL  ${ t.name }\n        ${ e instanceof Fail ? e.message : e.stack.split( '\n' ).slice( 0, 3 ).join( '\n        ' ) }` );
+			console.log( `  FAIL  ${ t.name }\n        ${ e instanceof Fail ? e.message : e.stack.split( '\n' ).slice( 0, 14 ).join( '\n        ' ) }` );
 		}
 		await reset().catch( () => {} );
 	}

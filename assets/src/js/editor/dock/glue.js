@@ -8,7 +8,7 @@
  *
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
  * lines 231-389 (selected, timelineOf, presetOf, effectOf, entranceOf, write,
- * soon, listenTo, reveal).
+ * soon, listenTo, reveal) and 2985-3020 (batch, flushHistory).
  */
 import { __, sprintf } from '../../lib/i18n.js';
 import { get, nameOf, optionLabel, selected, timelineOf } from '../elementor.js';
@@ -130,6 +130,46 @@ export function write( container, settings ) {
 		options: { external: true },
 	} );
 	soon( container );
+}
+
+/**
+ * Several writes as ONE undo step: a gesture that changes more than one
+ * element (a group drag, Paste timing, Align) must undo in one go.
+ *
+ * Elementor closes a settings command's history step lazily, and a command
+ * that follows joins the step that is still open, all under the step the
+ * FIRST of them began in. So the waiting ones are logged before the step
+ * opens (an edit just before keeps its own step) and again before it closes
+ * (this step's writes land in it). Without that, a Delete straight after a
+ * drag joined the drag's step, and one undo brought nothing back.
+ *
+ * @param {() => void} fn The writes.
+ */
+export function batch( fn ) {
+	let log = null;
+	flushHistory();
+	try {
+		log = window.$e.internal( 'document/history/start-log', { type: 'change', title: __( 'Timeline', 'novamotion' ) } );
+	} catch ( e ) {}
+
+	try {
+		fn();
+		flushHistory();
+		if ( null !== log ) window.$e.internal( 'document/history/end-log', { id: log } );
+	} catch ( e ) {
+		if ( null !== log ) {
+			try {
+				window.$e.internal( 'document/history/delete-log', { id: log } );
+			} catch ( x ) {}
+		}
+	}
+}
+
+/** Log the settings writes still waiting as transactions (see batch()). */
+function flushHistory() {
+	try {
+		window.$e.internal( 'document/history/end-transaction' );
+	} catch ( e ) {}
 }
 
 /** A Timeline rebuilt in the canvas: redraw from its new map at once. */

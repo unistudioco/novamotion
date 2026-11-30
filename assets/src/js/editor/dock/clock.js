@@ -9,11 +9,11 @@
  *
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
  * lines 3461-3639 (the clock) and 5631-5700 (playFrom, cueRow, playPending).
- * The A-B range in tick() and togglePlay() is Q-021b's.
+ * The A-B range in tick() (4 lines of 3574-3590) and togglePlay() (3514-3535).
  */
 import { __ } from '../../lib/i18n.js';
 import { playIcon } from './icons.js';
-import { lab, modeDef, nw, state, ui, x } from './state.js';
+import { inRange, lab, modeDef, nw, state, ui, x } from './state.js';
 import { el, fmt } from './util.js';
 
 /** The Timeline's clock handle, or nothing while it is being rebuilt. */
@@ -63,8 +63,16 @@ export function togglePlay() {
 	ensureVisible();
 	hold( true );
 	if ( timeline.paused() || ! timeline.isActive() ) {
-		if ( timeline.progress() >= 1 && ! state.map.repeat ) timeline.restart();
-		else timeline.play();
+		// With an A-B range on, play starts at A unless the playhead is inside it.
+		const r = inRange();
+		if ( r && ( timeline.time() < r.a || timeline.time() >= r.b - 0.01 ) ) {
+			timeline.time( r.a, false );
+			timeline.play();
+		} else if ( timeline.progress() >= 1 && ! state.map.repeat ) {
+			timeline.restart();
+		} else {
+			timeline.play();
+		}
 		state.playing = true;
 	} else {
 		state.playing = false;
@@ -132,7 +140,13 @@ export function tick() {
 	// An edit's preview waits for its rebuild (cueRow()); if none comes, play anyway.
 	if ( state.pending && Date.now() - state.pending.since > 1500 ) playPending();
 
-	if ( running && ended && ! state.map.repeat ) {
+	// A-B: playing past B (or a repeat landing before A) goes back to A.
+	const r = inRange();
+	if ( r && running && ( t >= r.b || t < r.a - 0.05 || ended ) ) {
+		timeline.time( r.a, false );
+		if ( timeline.paused() || ! timeline.isActive() ) timeline.play();
+		t = r.a;
+	} else if ( running && ended && ! state.map.repeat ) {
 		if ( state.loop ) {
 			// Repeat the preview of a Timeline that plays once.
 			timeline.restart();

@@ -4,7 +4,8 @@
  * the few tools without one are the stroke icons below, sized by their box.
  *
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
- * lines 70-140. Only the icons the free dock draws.
+ * lines 70-140. Only the icons the free dock draws (with the editing tools':
+ * copy, paste, trash, add, flag, edit and the A-B drawing).
  */
 import { DRAWN } from './icons-drawn.js';
 import { el } from './util.js';
@@ -18,11 +19,17 @@ const STROKE = {
 	play: '<path d="M5 3.5v9l7-4.5z"/>',
 	dock: '<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M2.5 9.5h11"/>',
 	float: '<rect x="2.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M8.5 2.5h5v5"/>',
+	copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/>',
+	paste: '<rect x="3.5" y="3" width="9" height="11" rx="1.5"/><path d="M6 3V2.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1V3M6 7.5h4M6 10h2.5"/>',
+	trash: '<path d="M3 4.5h10M6.5 4.5V3a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v1.5M4.5 4.5l.6 8.1a1.5 1.5 0 0 0 1.5 1.4h2.8a1.5 1.5 0 0 0 1.5-1.4l.6-8.1"/>',
+	add: '<circle cx="8" cy="8" r="5.5"/><path d="M8 5.5v5M5.5 8h5"/>',
+	flag: '<path d="M4 14V2.5M4 3h7.5l-2 2.5 2 2.5H4"/>',
+	edit: '<path d="M10.5 2.5 13.5 5.5 6 13H3v-3z"/><path d="m9 4 3 3"/>',
 	ease: '<path d="M2.5 13.5C7 13.5 6 2.5 13.5 2.5"/><path d="M2.5 2.5v11h11" stroke-opacity=".35"/>',
 };
 
 // The dock's own names for the drawn icons.
-const NAMED = { back: 'prev', next: 'next', loop: 'repeat', snap: 'snap', float: 'floating-panel' };
+const NAMED = { back: 'prev', next: 'next', loop: 'repeat', snap: 'snap', float: 'floating-panel', ab: 'ab' };
 
 function drawn( name, size ) {
 	const found = DRAWN[ NAMED[ name ] || name ];

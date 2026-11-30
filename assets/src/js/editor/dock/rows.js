@@ -10,17 +10,22 @@
  *
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
  * lines 820-1283 (drawRows and its helpers), 3226-3340 (markActive,
- * drawPieces), 3340-3460 (loopName, markSelected, facts). Left out: scene
- * heads, keyframes, tracks, the graph, clips, the Out bar and the scroll
- * range (NovaMotion Pro's); markers, the A-B band, the stagger grip and the
- * bar grips, multi-select and arrange (Q-021b).
+ * drawPieces), 3340-3460 (loopName, markSelected, facts), with the editing
+ * tools' marks: markers and the A-B band (951-970), the In bar's grips
+ * (1057), the stagger grip (3294), and the picked rows (2783-2805, 3392).
+ * Left out: scene heads, keyframes, tracks, the graph, clips, the Out bar
+ * and the scroll range (NovaMotion Pro's).
  */
 import { __, sprintf } from '../../lib/i18n.js';
 import { sample } from '../curves.js';
 import { optionLabel } from '../elementor.js';
 import { barEase } from './ease.js';
+import { editable } from './commit.js';
 import { containerOf, effectOf, entranceOf, nameOf, reveal, selected, setting } from './glue.js';
 import { icon } from './icons.js';
+import { drawMarkers } from './markers.js';
+import { markPicked, pickedIds } from './picks.js';
+import { buildBand, drawRange } from './range.js';
 import { partList } from './registry.js';
 import { hooks, lab, modeDef, nw, position, state, ui, x } from './state.js';
 import { el, fmt, round, trim } from './util.js';
@@ -70,7 +75,7 @@ function drawOverlaps() {
 }
 
 /** A waterfall of the pieces of a staggered In, inside its bar. */
-function drawPieces( bar, row ) {
+function drawPieces( bar, lane, row ) {
 	const p = row.pieces;
 	const total = Math.max( 0.0001, row.in[ 1 ] - row.in[ 0 ] );
 	const shown = Math.min( p.n, MAX_PIECES );
@@ -89,6 +94,13 @@ function drawPieces( bar, row ) {
 
 	bar.classList.add( 'has-pieces' );
 	bar.title = sprintf( __( '%s pieces', 'novamotion' ), p.n ) + ' · ' + sprintf( __( '%s apart', 'novamotion' ), lab( p.each ) ) + ' · ' + sprintf( __( '%s each', 'novamotion' ), lab( p.dur ) );
+
+	// A handle at the last piece's start sets how far apart the pieces are.
+	if ( editable() ) {
+		const grip = el( 'span', 'nm-dock__stagger', { title: __( 'Drag to change how far apart the pieces start', 'novamotion' ) } );
+		grip.style.left = x( row.in[ 0 ] + p.each * ( p.n - 1 ) ) + 'px';
+		lane.appendChild( grip );
+	}
 }
 
 /** Where along 0..1 a piece starts under a stagger easing: the curve's own value at `t`. */
@@ -162,6 +174,11 @@ function drawRuler( width ) {
 	rulerLine.appendChild( ruler );
 	ui.track.appendChild( rulerLine );
 	ui.ruler = ruler;
+
+	// Named markers: a flag on the ruler, a line down the lanes. The A-B
+	// range: a band on the ruler, a shade down the lanes.
+	drawMarkers( ruler );
+	buildBand( ruler );
 	return major;
 }
 
@@ -237,12 +254,17 @@ function drawRows() {
 
 		const inBar = el( 'div', 'nm-dock__bar nm-dock__bar--in' );
 		position( inBar, row.in[ 0 ], row.in[ 1 ] );
+		// Edge handles: the bar's length (what the free tools can change here).
+		if ( editable() ) {
+			inBar.appendChild( el( 'span', 'nm-dock__grip nm-dock__grip--start' ) );
+			inBar.appendChild( el( 'span', 'nm-dock__grip nm-dock__grip--end' ) );
+		}
 		inBar.dataset.part = 'in';
 		lane.appendChild( inBar );
 		barEase( inBar, id, 'in', container );
 
 		// Staggered pieces: a waterfall inside the bar.
-		if ( row.pieces && row.pieces.n > 1 ) drawPieces( inBar, row );
+		if ( row.pieces && row.pieces.n > 1 ) drawPieces( inBar, lane, row );
 
 		if ( row.loop ) {
 			const endless = ! Number.isFinite( row.loop[ 1 ] );
@@ -295,6 +317,8 @@ function drawRows() {
 	ui.mapDrawn = map;
 	markSelected();
 	markActive();
+	markPicked();
+	drawRange();
 	hooks.tick();
 }
 
@@ -310,15 +334,21 @@ export function markActive() {
 }
 
 /**
- * With a row selected, every other row's bars go grey: the colours stay on
- * what is being worked on. With the Timeline itself selected, or nothing,
- * everything keeps its colours.
+ * With a row selected (or several picked), every other row's bars go grey:
+ * the colours stay on what is being worked on. With the Timeline itself
+ * selected, or nothing, everything keeps its colours.
  */
 function markFocus() {
-	const focus = state.selectedId && ui.rows[ state.selectedId ] ? state.selectedId : null;
-	ui.root.classList.toggle( 'has-focus', !! focus );
+	if ( ! ui.root ) return;
+	const picked = pickedIds();
+	const focus = {};
+	if ( picked.length > 1 ) picked.forEach( ( id ) => {
+		focus[ id ] = true;
+	} );
+	else if ( state.selectedId && ui.rows[ state.selectedId ] ) focus[ state.selectedId ] = true;
+	ui.root.classList.toggle( 'has-focus', Object.keys( focus ).length > 0 );
 	Object.keys( ui.rows ).forEach( ( id ) => {
-		ui.rows[ id ].line.classList.toggle( 'is-focus', id === focus );
+		ui.rows[ id ].line.classList.toggle( 'is-focus', !! focus[ id ] );
 	} );
 }
 
@@ -339,6 +369,12 @@ export function markSelected() {
 export function facts() {
 	const box = ui.facts;
 	box.textContent = '';
+
+	// Several rows picked: the footer offers align, distribute and cascade.
+	if ( pickedIds().length > 1 ) {
+		hooks.arrange( box );
+		return;
+	}
 
 	const entry = state.selectedId && ui.rows[ state.selectedId ];
 	if ( ! entry ) {
@@ -370,3 +406,7 @@ export const entryOf = ( node ) => {
 };
 
 hooks.draw = draw;
+hooks.focus = () => {
+	markFocus();
+	facts();
+};

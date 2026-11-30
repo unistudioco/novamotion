@@ -7,19 +7,28 @@
  * (registerTool) sit before Snap.
  *
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
- * lines 417-627 (build, mount) and 4602-4972 (bind). Left out: the Clips /
- * Graph switch, Add keyframe, Route, A-B (Q-021b), the bar drags, markers,
- * copy / paste and delete of a part, and the keyframe and clip handlers.
+ * lines 417-627 (build, mount) and 4602-4972 (bind), with the editing tools'
+ * wiring: the A-B button (455, 4609), the press on the track (4857-4898),
+ * the ruler's right-click menu (4768), double-click (4611) and the keys
+ * (4905-4965). Left out, NovaMotion Pro's: the Clips / Graph switch, Add
+ * keyframe, Route, and the keyframe, track and clip handlers.
  */
 import { __ } from '../../lib/i18n.js';
 import { watchEditorTheme } from '../theme.js';
+import { copyPart, deletePart, pastePart } from './copy-paste.js';
 import { seek, stepTo, tick, togglePlay, release, tl } from './clock.js';
+import { editable } from './commit.js';
+import { nudge, startDrag, startMarkerDrag, startMarquee, startStaggerDrag } from './drag.js';
+import { openEasing } from './ease.js';
 import { entryOf, draw, markActive } from './rows.js';
 import { reveal, write } from './glue.js';
 import { icon, playIcon } from './icons.js';
 import { applyHeight, applyMode, clampBox, reflectTools, setFloating, setZoom, show, startCorner, startMove, startResize } from './layout.js';
+import { addMarker, openRulerMenu, renameMarker } from './markers.js';
 import { closeMenu, currentMenu, openMenu } from './menu.js';
+import { pickOnly } from './picks.js';
 import { startScrub, timeAt, track } from './pointer.js';
+import { startRange, toggleRange } from './range.js';
 import { changed, partList, toolList } from './registry.js';
 import { NAMES_MAX, NAMES_MIN, PPS_MAX, PPS_MIN, SPEEDS, hooks, save, snapped, state, step, ui } from './state.js';
 import { el } from './util.js';
@@ -89,8 +98,9 @@ function build() {
 	const play = button( 'nm-dock__play', __( 'Play', 'novamotion' ), playIcon( false ) );
 	const next = button( 'nm-dock__btn', __( 'Next element', 'novamotion' ), icon( 'next', 14 ) );
 	const loop = button( 'nm-dock__btn', __( 'Repeat the preview', 'novamotion' ), icon( 'loop', 16 ) );
+	const ab = button( 'nm-dock__btn nm-dock__ab', __( 'Loop a range (A–B). Shift-drag on the ruler to pick one, drag its ends to change it.', 'novamotion' ), icon( 'ab', 16 ) );
 	const speed = button( 'nm-dock__btn nm-dock__speed', __( 'Playback speed', 'novamotion' ), '1x' );
-	[ back, play, next, time, loop, speed ].forEach( ( n ) => transport.appendChild( n ) );
+	[ back, play, next, time, loop, ab, speed ].forEach( ( n ) => transport.appendChild( n ) );
 
 	const tools = el( 'div', 'nm-dock__tools' );
 	const extra = el( 'span', 'nm-dock__extra' );
@@ -136,7 +146,7 @@ function build() {
 	root.appendChild( foot );
 
 	Object.assign( ui, {
-		root, resize, host, chip, time, back, play, next, loop, speed, snap, snapValue, floatBtn, head, zoomIn, zoomOut, collapse, close, extra, legend,
+		root, resize, host, chip, time, back, play, next, loop, ab, speed, snap, snapValue, floatBtn, head, zoomIn, zoomOut, collapse, close, extra, legend,
 		message, messageText, messageAction, body, track: trackEl, facts, rows: {}, playhead: null, flag: null, mapDrawn: null,
 	} );
 
@@ -174,6 +184,8 @@ function bind() {
 		reflectTools();
 		save();
 	} );
+
+	ui.ab.addEventListener( 'click', toggleRange );
 
 	ui.speed.addEventListener( 'click', () => {
 		state.speed = SPEEDS[ ( SPEEDS.indexOf( state.speed ) + 1 ) % SPEEDS.length ];
@@ -222,8 +234,13 @@ function bind() {
 	} );
 
 	ui.track.addEventListener( 'contextmenu', ( event ) => {
+		if ( event.target.closest( '.nm-dock__ruler' ) ) {
+			event.preventDefault();
+			openRulerMenu( event.clientX, event.clientY );
+			return;
+		}
 		const entry = entryOf( event.target );
-		if ( ! entry || event.target.closest( '.nm-dock__ruler' ) ) return;
+		if ( ! entry ) return;
 		event.preventDefault();
 
 		const bar = event.target.closest( '.nm-dock__bar' );
@@ -233,6 +250,19 @@ function bind() {
 			markActive();
 		}
 		openMenu( event.clientX, event.clientY, entry, part, { t: snapped( timeAt( event.clientX ) ) } );
+	} );
+
+	// Double-click: a marker's name, or an In bar's easing.
+	ui.track.addEventListener( 'dblclick', ( event ) => {
+		const flag = event.target.closest( '.nm-dock__marker' );
+		if ( flag ) {
+			renameMarker( Number( flag.getAttribute( 'data-marker' ) ) );
+			return;
+		}
+		if ( event.target.closest( '.nm-dock__name, .nm-dock__ruler, .nm-dock__bar-ease' ) ) return;
+		const entry = entryOf( event.target );
+		const bar = event.target.closest( '.nm-dock__bar--in' );
+		if ( entry && bar ) openEasing( event.clientX, bar.getBoundingClientRect().top, entry, 'in' );
 	} );
 
 	// A press on a bar selects its element and marks the bar.
@@ -327,20 +357,77 @@ function bind() {
 		} );
 	}, true );
 
+	// A press on the lanes: the stagger grip, a marker, a bar or its grip, the
+	// A-B band, the ruler (scrub), or empty lane (the rubber band).
 	ui.track.addEventListener( 'pointerdown', ( event ) => {
 		if ( 0 !== event.button ) return;
+		const grip = event.target.closest( '.nm-dock__stagger' );
+		if ( grip ) {
+			startStaggerDrag( event, grip );
+			return;
+		}
+		const flag = event.target.closest( '.nm-dock__marker' );
+		if ( flag && ! event.target.closest( '.nm-dock__marker-input' ) ) {
+			startMarkerDrag( event, flag );
+			return;
+		}
+		const bar = event.target.closest( '.nm-dock__bar' );
+		if ( bar && ! bar.classList.contains( 'is-locked' ) ) {
+			startDrag( event, bar );
+			return;
+		}
+		if ( event.target.closest( '.nm-dock__band' ) || ( event.shiftKey && event.target.closest( '.nm-dock__ruler' ) ) ) {
+			startRange( event );
+			return;
+		}
 		if ( event.target.closest( '.nm-dock__ruler' ) ) startScrub( event );
+		else if ( event.target.closest( '.nm-dock__lane' ) ) startMarquee( event );
 	} );
 
-	// Keyboard, while the dock has focus: space plays, arrows step, Escape
-	// lets go of what is marked.
+	// Keyboard, while the dock has focus: space plays, arrows step, Alt +
+	// arrows nudge, M adds a marker, Copy / Paste / Delete act on the active
+	// bar (those three never reach Elementor's own shortcuts, which would
+	// copy or delete the element), Escape lets go of what is marked.
 	ui.root.addEventListener( 'keydown', ( event ) => {
 		if ( event.target.closest( 'input' ) ) return;
+		const mod = event.metaKey || event.ctrlKey;
+		const key = String( event.key ).toLowerCase();
+
+		if ( mod && ( 'c' === key || 'v' === key ) ) {
+			event.preventDefault();
+			event.stopPropagation();
+			const entry = editable() && state.active && ui.rows[ state.active.id ];
+			if ( entry && 'c' === key ) copyPart( entry, state.active.part );
+			if ( entry && 'v' === key ) pastePart( entry );
+			return;
+		}
+
+		if ( 'delete' === key || 'backspace' === key ) {
+			event.preventDefault();
+			event.stopPropagation();
+			const target = editable() && state.active && ui.rows[ state.active.id ];
+			if ( target ) deletePart( target, state.active.part );
+			return;
+		}
 
 		if ( 'Escape' === event.key ) {
 			if ( currentMenu() ) return;
 			state.active = null;
 			markActive();
+			pickOnly( null );
+			return;
+		}
+
+		if ( editable() && event.altKey && ( 'arrowleft' === key || 'arrowright' === key ) ) {
+			event.preventDefault();
+			event.stopPropagation();
+			nudge( 'arrowright' === key ? 1 : -1, event.shiftKey, step() );
+			return;
+		}
+
+		if ( 'm' === key && ! mod && ! event.altKey ) {
+			event.preventDefault();
+			addMarker( state.time );
 			return;
 		}
 

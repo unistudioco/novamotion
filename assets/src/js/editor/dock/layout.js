@@ -11,7 +11,8 @@
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
  * lines 480-819 (show, defaultBox, clampBox, applyMode, setFloating,
  * dockZone, startMove, startCorner, applyHeight, reflectTools, setZoom) and
- * 4551-4600 (startResize). The Route, Graph and A-B tools are not in it.
+ * 4551-4600 (startResize), with the A-B tool's state (808). The Route and
+ * Graph tools are NovaMotion Pro's.
  */
 import { __, sprintf } from '../../lib/i18n.js';
 import { icon } from './icons.js';
@@ -317,6 +318,8 @@ export function reflectTools() {
 	const tip = sprintf( state.snap ? __( 'Snapping to %s', 'novamotion' ) : __( 'Snap to %s', 'novamotion' ), unit );
 	ui.snap.setAttribute( 'title', tip );
 	ui.snap.setAttribute( 'aria-label', tip );
+	ui.ab.classList.toggle( 'is-on', state.rangeOn );
+	ui.ab.setAttribute( 'aria-pressed', state.rangeOn ? 'true' : 'false' );
 }
 
 export function setZoom( pps ) {

@@ -1319,3 +1319,342 @@ button.nm-dock__name:hover {
     line-height: 1;
     pointer-events: none;
 }
+
+/*
+ * The editing tools (Q-021b). Behaviour: dock/drag.js, markers.js, range.js,
+ * arrange.js. Ported from the same file (@62ac893), free parts only: the Out
+ * bar's, clips' and keyframes' grips and handles are NovaMotion Pro's.
+ */
+
+/* ── Focus ────────────────────────────────────────────────────────────────
+   With a row selected (or several picked), the others' bars go grey until
+   they are selected (rows.js, markFocus). Hovering one shows its colours
+   again, as a preview. */
+
+.nm-dock.has-focus .nm-dock__line:not(.is-focus):not(.nm-dock__line--ruler):not(:hover) .nm-dock__bar:not(.is-active) {
+    background: var(--nm-dock-mute);
+    color: transparent;
+    box-shadow: none;
+}
+
+.nm-dock.has-focus .nm-dock__line:not(.is-focus):not(.nm-dock__line--ruler):not(:hover) :is(.nm-dock__ease, .nm-dock__overlap, .nm-dock__piece, .nm-dock__stagger) {
+    visibility: hidden;
+}
+
+/* ── Dragging a bar: its grips, the tooltip, the guide ───────────────────── */
+
+.nm-dock__grip {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 8px;
+    cursor: ew-resize;
+}
+
+.nm-dock__grip::after {
+    content: "";
+    position: absolute;
+    top: 5px;
+    bottom: 5px;
+    left: 3px;
+    width: 2px;
+    border-radius: 1px;
+    background: currentColor;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+
+.nm-dock__grip--start {
+    left: 0;
+}
+
+.nm-dock__grip--end {
+    right: 0;
+}
+
+.nm-dock__bar:hover .nm-dock__grip::after,
+.nm-dock__line.is-selected .nm-dock__grip::after,
+.nm-dock__line.is-picked .nm-dock__grip::after,
+.nm-dock__bar.is-dragging .nm-dock__grip::after {
+    opacity: 0.85;
+}
+
+/* Tooltip while dragging */
+.nm-dock__tip {
+    position: absolute;
+    z-index: 13;
+    top: 0;
+    transform: translate(-50%, calc(-100% - 6px));
+    padding: 3px 7px;
+    border-radius: 5px;
+    background: var(--nm-dock-ink);
+    color: var(--nm-dock-bg);
+    font-family: var(--nm-dock-mono);
+    font-size: 11px;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+/* ── Magnetic edges ─────────────────────────────────────────────────────── */
+
+.nm-dock__guide {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    border-left: 1px dashed var(--nm-dock-ink);
+    opacity: 0.75;
+    pointer-events: none;
+    z-index: 5;
+}
+
+/* ── The stagger handle ─────────────────────────────────────────────────── */
+
+/* The gap between pieces: the handle sits where the last piece starts. */
+.nm-dock__stagger {
+    position: absolute;
+    top: 3px;
+    width: 10px;
+    height: 26px;
+    margin-left: -5px;
+    z-index: 3;
+    cursor: ew-resize;
+}
+
+.nm-dock__stagger::after {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--nm-dock-ink);
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+
+.nm-dock__line:hover .nm-dock__stagger::after,
+.nm-dock__line.is-selected .nm-dock__stagger::after {
+    opacity: 0.8;
+}
+
+/* ── Several rows selected ──────────────────────────────────────────────── */
+
+.nm-dock__marquee {
+    position: absolute;
+    z-index: 4;
+    border: 1px solid var(--nm-dock-accent);
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--nm-dock-accent) 12%, transparent);
+    pointer-events: none;
+}
+
+.nm-dock__line.is-picked .nm-dock__name,
+.nm-dock__line.is-picked .nm-dock__lane {
+    background-color: color-mix(in srgb, var(--nm-dock-accent) 9%, var(--nm-dock-bg));
+}
+
+.nm-dock__line.is-picked .nm-dock__dot {
+    background: var(--nm-dock-accent);
+}
+
+.nm-dock__line.is-picked .nm-dock__bar--in {
+    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--nm-dock-ink) 40%, transparent);
+}
+
+/* ── Align, distribute and cascade (footer, several selected) ────────────── */
+
+.nm-dock__arrange {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.nm-dock__arrange-btn {
+    height: 24px;
+    padding: 0 8px 0 6px;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--nm-dock-muted);
+    font-size: 11.5px;
+    white-space: nowrap;
+}
+
+.nm-dock__arrange-btn:hover {
+    color: var(--nm-dock-ink);
+    background: var(--nm-dock-bg2);
+}
+
+@container nm-dock (max-width: 900px) {
+    .nm-dock__arrange-btn > span:last-child {
+        display: none;
+    }
+}
+
+/* Cascade, with the picked rows' arrange tools: a gap and a button. */
+.nm-dock__cascade {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 6px;
+    padding-left: 10px;
+    border-left: 1px solid var(--nm-dock-line);
+}
+
+.nm-dock .nm-dock__cascade-input {
+    width: 52px;
+    height: 22px;
+    min-height: 0;
+    padding: 0 6px;
+    border: 1px solid var(--nm-dock-line);
+    border-radius: var(--nm-dock-radius);
+    background: var(--nm-dock-bg);
+    box-shadow: none;
+    color: var(--nm-dock-ink);
+    font: 500 11.5px var(--nm-dock-mono);
+}
+
+.nm-dock__cascade-unit {
+    font-size: 11px;
+    color: var(--nm-dock-faint);
+}
+
+/* ── A-B loop ───────────────────────────────────────────────────────────── */
+
+.nm-dock__band {
+    position: absolute;
+    top: 3px;
+    height: 20px;
+    border-radius: var(--nm-dock-radius);
+    background: color-mix(in srgb, var(--nm-dock-accent) 40%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nm-dock-accent) 55%, transparent);
+    cursor: grab;
+    z-index: 1;
+}
+
+.nm-dock__band[hidden],
+.nm-dock__shade[hidden] {
+    display: none;
+}
+
+.nm-dock__band-handle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 5px;
+    background: var(--nm-dock-accent);
+    color: var(--nm-dock-on-accent);
+    font-size: 10px;
+    font-weight: 600;
+    cursor: ew-resize;
+}
+
+.nm-dock__band-handle--a {
+    left: -8px;
+}
+
+.nm-dock__band-handle--b {
+    right: -8px;
+}
+
+.nm-dock__shade {
+    position: absolute;
+    top: 28px;
+    bottom: 0;
+    background: color-mix(in srgb, var(--nm-dock-accent) 7%, transparent);
+    border-left: 1px dashed color-mix(in srgb, var(--nm-dock-accent) 60%, transparent);
+    border-right: 1px dashed color-mix(in srgb, var(--nm-dock-accent) 60%, transparent);
+    pointer-events: none;
+    z-index: 0;
+}
+
+/* ── Markers ───────────────────────────────────────────────────────────────
+   A named moment: a flag on the ruler (drag it, double-click to rename) and
+   a dashed line down the lanes, under the bars. */
+
+.nm-dock__marker {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 9;
+    width: 10px;
+    margin-left: -5px;
+    cursor: grab;
+}
+
+/* Its pole on the ruler, continuing the line down the lanes. */
+.nm-dock__marker::before {
+    content: "";
+    position: absolute;
+    top: 6px;
+    bottom: 0;
+    left: 4px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--nm-dock-marker);
+}
+
+/* The name hangs to the right, clear of the time badge (centred on the
+   playhead), joined to the pole. */
+.nm-dock__marker-name {
+    position: absolute;
+    top: 6px;
+    left: 30px;
+    max-width: 120px;
+    height: 16px;
+    padding: 0 6px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--nm-dock-marker) 22%, var(--nm-dock-bg));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nm-dock-marker) 55%, transparent);
+    color: var(--nm-dock-ink);
+    font-size: 11px;
+    line-height: 16px;
+    white-space: nowrap;
+}
+
+.nm-dock__marker-name::before {
+    content: "";
+    position: absolute;
+    top: 7.5px;
+    right: 100%;
+    width: 20px;
+    height: 1px;
+    background: color-mix(in srgb, var(--nm-dock-marker) 60%, transparent);
+}
+
+.nm-dock__marker .nm-dock__marker-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nm-dock__marker-input {
+    position: absolute;
+    inset: 4px auto auto 30px;
+    width: 140px;
+    height: 20px;
+    padding: 0 6px;
+    border: 1px solid var(--nm-dock-marker);
+    border-radius: 4px;
+    background: var(--nm-dock-bg);
+    color: var(--nm-dock-ink);
+    font: inherit;
+    font-size: 11px;
+    outline: none;
+}
+
+.nm-dock__marker-line {
+    position: absolute;
+    top: 28px;
+    bottom: 0;
+    width: 0;
+    border-left: 1px dashed color-mix(in srgb, var(--nm-dock-marker) 70%, transparent);
+    pointer-events: none;
+    z-index: 1;
+}

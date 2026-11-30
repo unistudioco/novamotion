@@ -31,8 +31,10 @@
  *
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
  * lines 5736-5775 (the API) and the whole of the free dock as ES modules;
- * see the other files here. The editing tools (drag, copy / paste timing,
- * markers, align, A-B) are the next task's (Q-021b).
+ * see the other files here. The editing tools: drag.js (bars, grips,
+ * stagger, marquee), commit.js (what a gesture writes), magnet.js, markers.js,
+ * range.js (A-B), arrange.js, copy-paste.js (copy / paste / delete a part,
+ * copy / paste timing), picks.js.
  */
 import '../../../css/dock.css';
 import { cueRow, playFrom, seek, tick } from './clock.js';

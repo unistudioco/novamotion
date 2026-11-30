@@ -4,9 +4,9 @@
  * with the dock's nodes.
  *
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
- * lines 36-230 (state, save, the time helpers). The state of what Pro or the
- * editing tools bring (keyframes, clips, the graph, the A-B range, markers,
- * multi-select) is not in it.
+ * lines 36-230 (state, save, the time helpers), with the editing tools'
+ * state (the A-B range, the selected rows, the cascade gap: 190-219).
+ * What Pro brings (keyframes, clips, the graph, the route) is not in it.
  */
 import { fmt } from './util.js';
 import { modes } from './registry.js';
@@ -19,6 +19,10 @@ export const NAMES_MIN = 232;
 export const NAMES_MAX = 480;
 export const PPS_MIN = 40;
 export const PPS_MAX = 400;
+/** The shortest a bar may be dragged to, seconds (the Duration control's own minimum). */
+export const MIN_DURATION = 0.1;
+/** How close an edge comes to a magnet before it locks, px. */
+export const MAGNET_PX = 8;
 
 function load() {
 	try {
@@ -44,6 +48,8 @@ export const state = {
 	// The Elements column's width: dragged, remembered, never under NAMES_MIN.
 	names: Math.min( NAMES_MAX, Math.max( NAMES_MIN, Number( saved.names ) || NAMES_MIN ) ),
 	snap: false !== saved.snap,
+	// Cascade's gap: how long after the one before each row starts, seconds.
+	cascade: Number.isFinite( Number( saved.cascade ) ) && Number( saved.cascade ) >= 0 ? Number( saved.cascade ) : 0.08,
 	loop: false !== saved.loop,
 	speed: 1,
 	host: null, // Elementor container of what the dock follows
@@ -62,7 +68,14 @@ export const state = {
 	// A play a rebuild interrupted, to pick up once drawn: { at, stop }.
 	resume: null,
 	time: 0,
+	// The gesture in progress ({ ... } while a bar, grip or group is dragged):
+	// nothing redraws the lanes meanwhile.
 	drag: null,
+	// The A-B loop range { a, b } (seconds) and whether it loops the preview.
+	range: null,
+	rangeOn: false,
+	// Rows selected together (id -> true): moved, aligned and nudged as one.
+	picked: {},
 	shown: false,
 	active: null, // { id, part } — the bar the menu acts on
 	mode: 'time', // 'time' (a Timeline) or the name of a registered mode
@@ -78,6 +91,10 @@ export const hooks = {
 	draw: () => {},
 	tick: () => {},
 	closeMenu: () => {},
+	// The footer's align / distribute / cascade tools (arrange.js) for several picked rows.
+	arrange: ( box ) => {},
+	// Mark which rows hold the focus and say what is selected (rows.js).
+	focus: () => {},
 };
 
 export function save() {
@@ -90,6 +107,7 @@ export function save() {
 			height: state.height,
 			pps: state.pps,
 			snap: state.snap,
+			cascade: state.cascade,
 			loop: state.loop,
 			names: state.names,
 		} ) );
@@ -103,6 +121,9 @@ export const modeDef = () => ( 'time' === state.mode ? null : modes.get( state.m
 export const step = () => modeDef()?.step || SNAP;
 
 export const snapped = ( t ) => ( state.snap ? Math.round( t / step() ) * step() : t );
+
+/** The A-B range that loops the preview now, or null. */
+export const inRange = () => ( state.rangeOn && state.range ? state.range : null );
 
 /** A time as the dock shows it: seconds, or what the mode says. */
 export const lab = ( t ) => ( modeDef()?.label ? modeDef().label( t ) : fmt( t ) + 's' );

@@ -1,21 +1,26 @@
 /**
  * The dock's right-click menu and the popover the easing picker shares.
  *
- * Free items: play the element, and (on an In bar) pick its easing.
- * NovaMotion Pro and the editing tools add theirs with `registerMenu`
- * (registry.js).
+ * Free items: align / distribute / cascade for several picked rows, play
+ * the element, (on an In bar) pick its easing, copy / paste / delete a part,
+ * Paste and Add Loop on the lane. NovaMotion Pro adds its own with
+ * `registerMenu` (registry.js).
  *
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
  * lines 5977-6060 (menuAt, closeMenu) and 6242-6340 (openMenu), the free
- * items only: copy / paste / delete a part, Add Out / Loop, arrange,
- * clips and keyframes are NovaMotion Pro's or Q-021b's.
+ * items only: Add Out, clips, keyframes, tracks and presets are NovaMotion
+ * Pro's.
  */
-import { __ } from '../../lib/i18n.js';
+import { __, sprintf } from '../../lib/i18n.js';
+import { arrangeItems } from './arrange.js';
 import { playFrom, tick } from './clock.js';
-import { nameOf } from './glue.js';
+import { clipboard, copyPart, copyable, deletePart, partName, pastePart } from './copy-paste.js';
+import { editable } from './commit.js';
+import { nameOf, write } from './glue.js';
+import { pickedIds } from './picks.js';
 import { icon } from './icons.js';
-import { menuList, partOf } from './registry.js';
-import { hooks, ui } from './state.js';
+import { menuList } from './registry.js';
+import { hooks, state, ui } from './state.js';
 import { el } from './util.js';
 import { openEasing } from './ease.js';
 
@@ -123,13 +128,6 @@ export function menuAt( clientX, clientY, title, items ) {
 	node.querySelector( '.nm-dock-menu__item:not([disabled])' )?.focus( { preventScroll: true } );
 }
 
-/** The part of a row a menu is about, as a name. */
-const partName = ( part ) => {
-	if ( 'loop' === part ) return __( 'Then Loop', 'novamotion' );
-	if ( 'in' === part ) return __( 'Animation In', 'novamotion' );
-	return partOf( part )?.label || '';
-};
-
 /**
  * The menu of a row (or of one of its bars).
  *
@@ -140,18 +138,47 @@ const partName = ( part ) => {
  * @param {Object}      [extra] Whatever the bar's own handler passes on.
  */
 export function openMenu( clientX, clientY, entry, part, extra = {} ) {
-	const items = [
-		{
-			icon: 'play',
-			label: __( 'Play this element', 'novamotion' ),
-			action: () => {
-				playFrom( entry.container.id );
-				tick();
-			},
+	const mac = /Mac|iPhone|iPad/.test( navigator.platform || '' );
+	const mod = mac ? '⌘' : 'Ctrl+';
+	const clip = clipboard();
+	const items = [];
+
+	// Several rows picked, this one among them: line them up.
+	if ( pickedIds().length > 1 && state.picked[ entry.container.id ] && editable() ) {
+		items.push( ...arrangeItems(), 'sep' );
+	}
+
+	items.push( {
+		icon: 'play',
+		label: __( 'Play this element', 'novamotion' ),
+		action: () => {
+			playFrom( entry.container.id );
+			tick();
 		},
-	];
+	} );
 	if ( 'in' === part ) {
 		items.push( { icon: 'ease', label: __( 'Easing…', 'novamotion' ), action: () => openEasing( clientX, clientY, entry, 'in' ) } );
+	}
+
+	// Copy, paste and delete a part; on the lane itself, paste and add a loop.
+	if ( editable() ) {
+		if ( part && copyable( part ) ) {
+			items.push(
+				'sep',
+				{ icon: 'copy', label: sprintf( __( 'Copy %s', 'novamotion' ), partName( part ) ), keys: mod + 'C', action: () => copyPart( entry, part ) },
+				{ icon: 'paste', label: sprintf( __( 'Paste %s', 'novamotion' ), partName( clip ? clip.part : part ) ), keys: mod + 'V', disabled: ! clip, action: () => pastePart( entry ) },
+				'sep',
+				{ icon: 'trash', label: sprintf( __( 'Delete %s', 'novamotion' ), partName( part ) ), keys: mac ? '⌫' : 'Del', danger: true, action: () => deletePart( entry, part ) }
+			);
+		} else if ( ! part ) {
+			items.push(
+				'sep',
+				{ icon: 'paste', label: sprintf( __( 'Paste %s', 'novamotion' ), clip ? partName( clip.part ) : __( 'Animation', 'novamotion' ) ), keys: mod + 'V', disabled: ! clip, action: () => pastePart( entry ) }
+			);
+			if ( ! entry.row.loop && 'time' === state.mode ) {
+				items.push( { icon: 'add', label: __( 'Add Loop', 'novamotion' ), action: () => write( entry.container, { nm_loop_on: 'yes' } ) } );
+			}
+		}
 	}
 
 	menuList().forEach( ( provide ) => {

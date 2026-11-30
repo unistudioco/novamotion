@@ -12,8 +12,9 @@
  *
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
  * lines 3866-4013 (update, frame), 5700-5735 (reopen, motionMode) and
- * 6340-6377 (start). Scroll mode is a registered mode here; the A-B range
- * and the markers' redraw are Q-021b's.
+ * 6340-6377 (start), with the editing tools' parts: the picked rows reset
+ * with the Timeline (3889), the A-B range kept inside it (3978) and the
+ * markers redrawn after an undo (4000). Scroll mode is a registered mode here.
  */
 import { __ } from '../../lib/i18n.js';
 import { optionLabel } from '../elementor.js';
@@ -21,6 +22,7 @@ import { mount } from './build.js';
 import { playPending, release, seek, tick, togglePlay } from './clock.js';
 import { listenTo, nameOf, nodeOf, selected, setting, timelineOf } from './glue.js';
 import { applyHeight, reflectTools, show } from './layout.js';
+import { markersRaw } from './markers.js';
 import { modes } from './registry.js';
 import { draw, markSelected } from './rows.js';
 import { hooks, save, state, ui } from './state.js';
@@ -66,6 +68,7 @@ export function update() {
 		state.host = host;
 		state.mode = mode;
 		state.map = null;
+		state.picked = {};
 		ui.mapDrawn = null;
 		ui.root.classList.toggle( 'is-' + mode, 'time' !== mode );
 		reflectTools();
@@ -146,6 +149,11 @@ export function update() {
 			showMessage( __( 'Nothing in this Timeline animates yet: give a child element an effect.', 'novamotion' ), false );
 		}
 
+		// The A-B range stays inside the round.
+		if ( state.range && state.range.b > map.round ) {
+			state.range = { a: Math.min( state.range.a, Math.max( 0, map.round - 0.1 ) ), b: map.round };
+		}
+
 		if ( ! state.drag ) draw();
 
 		// The rebuild an edit's preview was waiting for (cueRow()), or one
@@ -164,6 +172,10 @@ export function update() {
 			togglePlay();
 			state.stopAt = resume.stop;
 		}
+	} else if ( ! state.drag && ui.markersDrawn !== markersRaw() ) {
+		// Markers never rebuild the Timeline (render_type none): an undo of
+		// one only shows here.
+		draw();
 	} else if ( sel && sel.id !== state.selectedId ) {
 		markSelected();
 	}

@@ -343,6 +343,19 @@ final class EntranceTab {
 			)
 		);
 
+		// The dock's named markers on its ruler: `[{"t":1.2,"name":"Click"}]`
+		// (seconds, in time order, names up to 40 characters), '' for none.
+		// Editor-only: nothing reads them on the page, so a change never
+		// re-renders the element. Stored data: the key and the format are kept.
+		$element->add_control(
+			'nm_timeline_markers',
+			array(
+				'type'        => Controls_Manager::HIDDEN,
+				'default'     => '',
+				'render_type' => 'none',
+			)
+		);
+
 		$element->add_control(
 			'nm_timeline_trigger',
 			array(

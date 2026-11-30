@@ -82,6 +82,17 @@ dock.registerPart( 'probe', {
 		bar.dataset.part = 'probe';
 		lane.appendChild( bar );
 	},
+	// The editing tools' seams (Q-021b): the dock does the dragging, the part
+	// says where its bar is and what a drag writes; Copy and Delete too.
+	drag: ( entry ) => [ entry.row.in[ 1 ], entry.row.in[ 1 ] + 0.25 ],
+	commit( d, settings ) {
+		if ( 'probe' === d.part ) settings.nm_probe_at = String( d.now[ 0 ] );
+	},
+	shift( entry, delta, settings ) {
+		settings.nm_probe_shifted = String( delta );
+	},
+	copy: () => ( { keys: [ 'nm_probe_at' ] } ),
+	remove: () => ( { nm_probe_at: '' } ),
 } );
 
 dock.registerTool( { id: 'probe', icon: 'plus', label: 'Probe tool', action: () => tally.tool++ } );
