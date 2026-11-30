@@ -22,7 +22,10 @@ done
 # \bnk[_-] catches nk_, nk-, data-nk-, --nk- and .nk- but not "link-" or "bank_".
 PATTERN='\bnk[_-]|\bNK_|NovaKit|novakit|nkCore|nkMotion'
 
-if matches=$(grep -rnIE "$PATTERN" "${PATHS[@]}" 2>/dev/null); then
+# tests/control-keys.json is the rename map itself (source control key →
+# NovaMotion key, for the editor port and the one-off demo converter): its
+# left-hand side IS the NovaKit name. It never ships (/tests is in .distignore).
+if matches=$(grep -rnIE "$PATTERN" "${PATHS[@]}" 2>/dev/null | grep -v '^tests/control-keys\.json:'); then
 	echo "Prefix check failed — NovaKit names found (rename them, engineer plan §3):"
 	echo "$matches" | sed 's/^/  /'
 	exit 1

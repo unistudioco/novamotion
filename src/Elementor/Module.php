@@ -1,0 +1,454 @@
+<?php
+/**
+ * NovaMotion — the Advanced-tab section on every classic element.
+ *
+ * @package NovaMotion
+ */
+
+declare( strict_types = 1 );
+
+namespace NovaMotion\Elementor;
+
+use Elementor\Controls_Manager;
+use NovaMotion\Support\Assets;
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Builds the NovaMotion section and writes its attributes at render.
+ *
+ * Three tabs, each one layer, combinable across tabs:
+ *
+ *   Entrance     how it arrives: Reveal, Split Text or Timeline, from the
+ *                effect library or Customize; Then Loop.     (EntranceTab)
+ *   Interaction  under the pointer: Hover or Click, Mouse Track, 3D Tilt,
+ *                Magnetic.                                    (InteractionTab)
+ *   Scroll       Sticky, Velocity Skew.                       (ScrollTab)
+ *
+ * When two layers want the same property at the same time, Conflicts decides
+ * who keeps it. Vocabulary holds every named motion, and PHP resolves them
+ * into plain motion kit values here, so the frontend engine stays a dumb
+ * executor.
+ *
+ * Elementor Pro's equivalents of Sticky, Scrolling and Mouse Effects are
+ * Pro-only; Elementor Free's own Motion Effects section is left as it is.
+ * V4 atomic elements drop these attributes (engineer plan §4.7); they get
+ * their motion from a JSON map after 1.0.
+ *
+ * Pages with motion load the frontend script; pages without load nothing.
+ */
+final class Module {
+
+	/**
+	 * The Entrance tab.
+	 *
+	 * @var EntranceTab|null
+	 */
+	private static ?EntranceTab $entrance = null;
+
+	/**
+	 * The Interaction tab.
+	 *
+	 * @var InteractionTab|null
+	 */
+	private static ?InteractionTab $interaction = null;
+
+	/**
+	 * The Scroll tab.
+	 *
+	 * @var ScrollTab|null
+	 */
+	private static ?ScrollTab $scroll = null;
+
+	/**
+	 * Whether the frontend script is already enqueued for this page.
+	 *
+	 * @var bool
+	 */
+	private static bool $enqueued = false;
+
+	/**
+	 * Whether the frontend script is registered, with its config.
+	 *
+	 * @var bool
+	 */
+	private static bool $registered = false;
+
+	/**
+	 * Register the control injection, the render hook and the frontend script.
+	 *
+	 * NovaMotion sits directly after the Advanced tab's Layout section —
+	 * `_section_style` on the shared `common` stack every classic widget merges
+	 * in, `section_layout` on the Container's own stack (`common` never reaches
+	 * it).
+	 */
+	public static function register(): void {
+		add_action( 'elementor/element/common/_section_style/after_section_end', array( self::class, 'register_controls' ) );
+		add_action( 'elementor/element/container/section_layout/after_section_end', array( self::class, 'register_controls' ) );
+		add_action( 'elementor/frontend/before_render', array( self::class, 'apply_attributes' ) );
+		add_action( 'wp_enqueue_scripts', array( self::class, 'register_frontend' ) );
+		add_filter( 'elementor/frontend/the_content', array( self::class, 'scan_content' ) );
+	}
+
+	/**
+	 * The three tab builders, made on first use.
+	 */
+	private static function tabs(): void {
+		self::$entrance    ??= new EntranceTab();
+		self::$interaction ??= new InteractionTab();
+		self::$scroll      ??= new ScrollTab();
+	}
+
+	/**
+	 * Add the "NovaMotion" section to the Advanced tab.
+	 *
+	 * @param \Elementor\Controls_Stack $element The control stack being built.
+	 */
+	public static function register_controls( $element ): void {
+		self::tabs();
+
+		$container = 'container' === $element->get_name();
+
+		$element->start_controls_section(
+			'nm_section_motion',
+			array(
+				'label' => esc_html__( 'NovaMotion', 'novamotion' ),
+				'tab'   => Controls_Manager::TAB_ADVANCED,
+			)
+		);
+
+		$element->start_controls_tabs( 'nm_tabs' );
+
+		$element->start_controls_tab(
+			'nm_tab_entrance',
+			array( 'label' => esc_html__( 'Entrance', 'novamotion' ) )
+		);
+		self::$entrance->register( $element );
+		self::extend( $element, 'entrance', $container );
+		$element->end_controls_tab();
+
+		$element->start_controls_tab(
+			'nm_tab_interaction',
+			array( 'label' => esc_html__( 'Interaction', 'novamotion' ) )
+		);
+		self::$interaction->register( $element );
+		self::extend( $element, 'interaction', $container );
+		$element->end_controls_tab();
+
+		$element->start_controls_tab(
+			'nm_tab_scroll',
+			array( 'label' => esc_html__( 'Scroll', 'novamotion' ) )
+		);
+		self::$scroll->register( $element, $container );
+		self::extend( $element, 'scroll', $container );
+		$element->end_controls_tab();
+
+		$element->end_controls_tabs();
+
+		self::register_shared_controls( $element );
+		self::extend( $element, 'shared', $container );
+
+		$element->end_controls_section();
+	}
+
+	/**
+	 * Let extensions add their controls after NovaMotion's own.
+	 *
+	 * @param \Elementor\Controls_Stack $element   The control stack being built.
+	 * @param string                    $tab       'entrance', 'interaction', 'scroll', or 'shared' (below the tabs).
+	 * @param bool                      $container Whether the element is a Container.
+	 */
+	private static function extend( $element, string $tab, bool $container ): void {
+		/**
+		 * Add controls to the NovaMotion section, after NovaMotion's own.
+		 *
+		 * Fires once per tab while the tab is open — 'entrance', 'interaction',
+		 * 'scroll' — and once more with 'shared' for the controls below the
+		 * tabs, after "Turn off on mobile". A control that belongs higher up
+		 * goes there with `$element->start_injection()`; one that replaces a
+		 * NovaMotion control removes it with `$element->remove_control()`.
+		 *
+		 * Control keys are stored in every page: prefix them, and never rename
+		 * one after release.
+		 *
+		 * @param \Elementor\Controls_Stack $element      The control stack being built.
+		 * @param string                    $tab          Which part of the section is open.
+		 * @param bool                      $is_container Whether the element is a Container.
+		 */
+		do_action( 'novamotion_register_controls', $element, $tab, $container );
+	}
+
+	/**
+	 * Below the tabs: the devices motion runs on.
+	 *
+	 * @param \Elementor\Controls_Stack $element The control stack being built.
+	 */
+	private static function register_shared_controls( $element ): void {
+		$element->add_control(
+			'nm_mobile_off',
+			array(
+				'label'        => esc_html__( 'Turn off on mobile', 'novamotion' ),
+				'type'         => Controls_Manager::SWITCHER,
+				'return_value' => 'yes',
+				'default'      => '',
+				'separator'    => 'before',
+				'description'  => esc_html__( 'Applies to everything in all three tabs. On phones the element simply shows, without motion.', 'novamotion' ),
+			)
+		);
+	}
+
+	/**
+	 * Write each tab's attributes right before the element renders.
+	 *
+	 * @param \Elementor\Element_Base $element The element about to render.
+	 */
+	public static function apply_attributes( $element ): void {
+		$settings = $element->get_settings_for_display();
+
+		if ( ! is_array( $settings ) ) {
+			return;
+		}
+
+		$settings = self::entrance_start( $element, $settings );
+
+		self::tabs();
+
+		$container = 'container' === $element->get_name();
+		$resolved  = ( new Conflicts() )->resolve( $settings, $container );
+		$media     = self::media_query( $settings );
+
+		$attrs = array_merge(
+			self::$entrance->apply( $element, $settings, $resolved, $media ),
+			self::$interaction->apply( $element, $settings, $resolved, $media ),
+			self::$scroll->apply( $element, $settings, $resolved, $media, $container )
+		);
+
+		/**
+		 * The last word on the attributes written on one element's wrapper.
+		 *
+		 * Runs for every classic element, with or without NovaMotion's own
+		 * motion. An extension adds the attributes of its own effects here, or
+		 * adds a key to one of NovaMotion's values (each is a `key: value;`
+		 * list, so appending stays well-formed). Values are escaped when
+		 * Elementor prints them. Writing any `data-nm-*` attribute loads the
+		 * frontend script on the page.
+		 *
+		 * @param array<string, string>   $attrs    Attribute name => value.
+		 * @param array<string, mixed>    $settings The element's display settings.
+		 * @param \Elementor\Element_Base $element  The element about to render.
+		 */
+		$attrs  = self::attributes( apply_filters( 'novamotion_resolve', $attrs, $settings, $element ) );
+		$motion = false;
+
+		foreach ( $attrs as $name => $value ) {
+			$element->add_render_attribute( '_wrapper', $name, $value );
+
+			if ( str_starts_with( $name, 'data-nm-' ) ) {
+				$motion = true;
+			}
+		}
+
+		if ( $motion ) {
+			self::enqueue_frontend();
+		}
+	}
+
+	/**
+	 * The filtered attributes that can be written: a valid name and a
+	 * scalar value. Anything else an extension returned is left out.
+	 *
+	 * @param mixed $filtered What the filter returned.
+	 * @return array<string, string>
+	 */
+	private static function attributes( mixed $filtered ): array {
+		$attrs = array();
+
+		foreach ( is_array( $filtered ) ? $filtered : array() as $name => $value ) {
+			if ( is_string( $name ) && preg_match( '/^[a-z][a-z0-9_.:-]*$/', $name ) && is_scalar( $value ) ) {
+				$attrs[ $name ] = (string) $value;
+			}
+		}
+
+		return $attrs;
+	}
+
+	/**
+	 * Register the frontend — window.novaMotion, the kit and the engine — and
+	 * its config, on every page. Registering loads nothing; enqueue_frontend()
+	 * does, on a page that has motion.
+	 *
+	 * Registered up front, not when the first element renders: Elementor's
+	 * element cache prints a cached page without rendering its elements
+	 * (`elementor/frontend/before_render` never fires) and enqueues the
+	 * handles the first render enqueued instead — which works only for a
+	 * handle that is registered.
+	 */
+	public static function register_frontend(): void {
+		if ( self::$registered ) {
+			return;
+		}
+		self::$registered = true;
+
+		$handle = Assets::register( 'frontend' );
+
+		/**
+		 * Data for `window.novaMotion.config`, read by the frontend and by
+		 * extensions that run on it.
+		 *
+		 * @param array<string, mixed> $config Config; 'version' is NovaMotion's version.
+		 */
+		$config = apply_filters( 'novamotion_frontend_config', array( 'version' => NOVAMOTION_VERSION ) );
+
+		wp_add_inline_script(
+			$handle,
+			'window.novaMotion=Object.assign(window.novaMotion||{},{config:' . self::config_json( $config ) . '});',
+			'before'
+		);
+	}
+
+	/**
+	 * Load the frontend for Elementor content that carries motion, whether it
+	 * was just rendered or came out of Elementor's element cache.
+	 *
+	 * The render hook alone misses one case: a cached document whose first
+	 * render found the script already enqueued (by a header template rendered
+	 * before it), so Elementor did not record the handle with its cache.
+	 *
+	 * @param mixed $content The document's HTML (a string, unless another filter broke it).
+	 * @return mixed The content, unchanged.
+	 */
+	public static function scan_content( mixed $content ): mixed {
+		if ( is_string( $content ) && str_contains( $content, 'data-nm-' ) ) {
+			self::enqueue_frontend();
+		}
+
+		return $content;
+	}
+
+	/**
+	 * Load the frontend on a page that has motion.
+	 *
+	 * Enqueued while the content renders, after `wp_head`, so WordPress prints
+	 * it in the footer, as a module script (Support\Assets).
+	 */
+	private static function enqueue_frontend(): void {
+		if ( self::$enqueued ) {
+			return;
+		}
+		self::$enqueued = true;
+
+		self::register_frontend();
+
+		wp_enqueue_script( Assets::FRONTEND );
+		wp_enqueue_style( Assets::FRONTEND );
+
+		/**
+		 * This page has motion and NovaMotion's frontend is enqueued.
+		 *
+		 * Runs once per request, while the content renders (scripts enqueued
+		 * here print in the footer). NovaMotion Pro enqueues its own runtime
+		 * here, depending on `novamotion-frontend`.
+		 */
+		do_action( 'novamotion_enqueue_frontend' );
+	}
+
+	/**
+	 * The filtered config as a JSON object; '{}' if an extension returned
+	 * something that is not an array or cannot be encoded.
+	 *
+	 * @param mixed $config What the filter returned.
+	 */
+	private static function config_json( mixed $config ): string {
+		$json = is_array( $config ) ? wp_json_encode( (object) $config ) : false;
+
+		return is_string( $json ) ? $json : '{}';
+	}
+
+	/**
+	 * When an entrance starts, after what renders it has had its say, decided once
+	 * so that every tab and the conflict rules read the same thing.
+	 *
+	 * @param \Elementor\Element_Base $element  The element about to render.
+	 * @param array<string, mixed>    $settings Its display settings.
+	 * @return array<string, mixed>
+	 */
+	private static function entrance_start( $element, array $settings ): array {
+		if ( ! in_array( (string) ( $settings['nm_type'] ?? '' ), array( 'reveal', 'split' ), true ) ) {
+			return $settings;
+		}
+
+		$starts = (string) ( $settings['nm_starts'] ?? 'view' );
+
+		/**
+		 * When an element's entrance starts. NovaMotion starts every entrance
+		 * when it is scrolled into view ('view'). Something that renders the
+		 * element may claim it: 'intro' plays it once the page intro has
+		 * cleared; 'stage' hands it to the host that renders it (an item that
+		 * becomes active, a panel that opens), which writes its own
+		 * attributes — NovaMotion then writes no entrance for it.
+		 *
+		 * @param string                  $starts  'view', or the element's own `nm_starts` setting.
+		 * @param \Elementor\Element_Base $element The element about to render.
+		 */
+		$filtered = (string) apply_filters( 'novamotion_entrance_starts', $starts, $element );
+
+		if ( in_array( $filtered, EntranceTab::STARTS, true ) ) {
+			$settings['nm_starts'] = $filtered;
+		}
+
+		return $settings;
+	}
+
+	/**
+	 * Turn "Turn off on mobile" into a CSS media query for the engine's
+	 * `media:` key, or '' when motion should run everywhere.
+	 *
+	 * A real media query rather than a device name keeps the engine
+	 * framework-agnostic: it hands the string straight to the browser's
+	 * matchMedia() and needs to know nothing about Elementor's breakpoints
+	 * (which buyers can change — hence reading them here rather than
+	 * hardcoding 767).
+	 *
+	 * @param array<string, mixed> $settings Element display settings.
+	 */
+	private static function media_query( array $settings ): string {
+		$query = self::mobile_off_query( $settings );
+
+		/**
+		 * The media query an element's motion runs under ('' = everywhere).
+		 *
+		 * NovaMotion Pro replaces "Turn off on mobile" with a choice of
+		 * devices and answers here; the query goes to the browser's
+		 * matchMedia() as it is.
+		 *
+		 * @param string               $query    The query from the free switch.
+		 * @param array<string, mixed> $settings The element's display settings.
+		 */
+		return (string) apply_filters( 'novamotion_media_query', $query, $settings );
+	}
+
+	/**
+	 * "Turn off on mobile": run only above Elementor's mobile breakpoint.
+	 *
+	 * @param array<string, mixed> $settings Element display settings.
+	 */
+	private static function mobile_off_query( array $settings ): string {
+		if ( 'yes' !== ( $settings['nm_mobile_off'] ?? '' ) ) {
+			return '';
+		}
+
+		$mobile_max = 767;
+
+		// Elementor builds its breakpoints manager during `elementor/init`,
+		// long before any element renders.
+		if ( class_exists( '\Elementor\Plugin' ) && did_action( 'elementor/init' ) ) {
+			$active = \Elementor\Plugin::instance()->breakpoints->get_active_breakpoints();
+
+			if ( isset( $active['mobile'] ) && method_exists( $active['mobile'], 'get_value' ) ) {
+				$mobile_max = (int) $active['mobile']->get_value();
+			}
+		}
+
+		return '(min-width: ' . ( $mobile_max + 1 ) . 'px)';
+	}
+}

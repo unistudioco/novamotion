@@ -59,6 +59,8 @@ final class Plugin {
 			return;
 		}
 
+		Elementor\Module::register();
+
 		/**
 		 * NovaMotion is booted and Elementor is loaded. NovaMotion Pro and other
 		 * extensions register themselves here.
