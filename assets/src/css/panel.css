@@ -1,0 +1,1594 @@
+/*
+ * NovaMotion — the floating Motion panel in the Elementor editor
+ * (assets/src/js/editor/), and the summary at the top of the NovaMotion
+ * section in Elementor's own panel.
+ *
+ * Values from the design: Inter Medium (or the system font), 13px labels,
+ * 11.5px values, 10px uppercase headings, 26px fields with 6px corners, a
+ * 16px panel corner, #2857f3 for what is active, #1f2124 for the dark panel.
+ * Light or dark follows Elementor's UI Theme (data-theme on the root, set by
+ * theme.js).
+ *
+ * Everything is scoped under .nm-panel: this lives in Elementor's own window
+ * and must neither style it nor be styled by it. The few rules for
+ * Elementor's panel (the summary, the fold, the warning slots) are scoped
+ * under #elementor-panel and NovaMotion's own classes.
+ *
+ * Ported from ns-framework assets/src/css/motion-editor.css
+ * (@62ac893), free parts: the keyframes, tracks, units, device, media and
+ * icon rules are NovaMotion Pro's.
+ */
+
+.nm-panel {
+	--nm-panel-bg: #1f2124;
+	--nm-panel-border: rgba(139, 139, 139, 0.25);
+	--nm-panel-divider: rgba(134, 134, 134, 0.2);
+	--nm-panel-divider-soft: rgba(131, 131, 131, 0.15);
+	--nm-panel-title: rgba(213, 216, 220, 0.66);
+	--nm-panel-head: rgba(213, 216, 220, 0.62);
+	--nm-panel-label: #d5d8dc;
+	--nm-panel-value: #ffffff;
+	--nm-panel-placeholder: rgba(255, 255, 255, 0.56);
+	--nm-panel-field: rgba(131, 131, 131, 0.15);
+	--nm-panel-outline: rgba(131, 131, 131, 0.3);
+	--nm-panel-tab: rgba(133, 133, 133, 0.1);
+	--nm-panel-tab-on: rgba(131, 131, 131, 0.2);
+	--nm-panel-accent: #2857f3;
+	--nm-panel-accent-text: #8aa6ff;
+	--nm-panel-icon: #d5d8dc;
+	--nm-panel-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+	--nm-panel-drop: rgba(40, 87, 243, 0.18);
+	--nm-panel-pop: #2e3033;
+	--nm-panel-opt-on: rgba(131, 131, 131, 0.15);
+	--nm-panel-unit-text: #efa5e5;
+	--nm-panel-unit-list: #3b3c3f;
+	--nm-panel-unit-edge: rgba(133, 133, 133, 0.3);
+	--nm-panel-unit-off: #868686;
+	--nm-panel-unit-on: rgba(133, 133, 133, 0.16);
+	--nm-panel-swatch-edge: rgba(255, 255, 255, 0.34);
+	--nm-panel-field-hover: rgba(126, 126, 126, 0.4);
+	--nm-panel-tile: #2857f3;
+	--nm-panel-tile-mark: rgba(255, 255, 255, 0.92);
+	--nm-panel-tile-edge: rgba(255, 255, 255, 0.22);
+	/* Structure's width; resizable, the shell writes the person's own. */
+	--nm-panel-width: 300px;
+	--nm-panel-radius: 16px;
+	--nm-panel-font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+	position: fixed;
+	/* Over the canvas and Structure (100), under Elementor's own menus and
+	   dialogs (its top bar's Publish menu is a popover at 1300). */
+	z-index: 1250;
+	top: 80px;
+	left: 0;
+	width: var(--nm-panel-width);
+	max-height: calc(100vh - 24px);
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	background: var(--nm-panel-bg);
+	border: 1px solid var(--nm-panel-border);
+	border-radius: var(--nm-panel-radius);
+	box-shadow: var(--nm-panel-shadow);
+	overflow: hidden;
+	color: var(--nm-panel-label);
+	font: 500 13px/1.3 var(--nm-panel-font);
+	-webkit-font-smoothing: antialiased;
+	text-align: left;
+}
+
+.nm-panel[data-theme="light"] {
+	--nm-panel-bg: #ffffff;
+	--nm-panel-pop: #f5f5f7;
+	--nm-panel-opt-on: rgba(131, 131, 131, 0.14);
+	--nm-panel-unit-text: #b0368f;
+	--nm-panel-unit-list: #ffffff;
+	--nm-panel-unit-edge: rgba(131, 131, 131, 0.3);
+	--nm-panel-unit-off: #7a7a7a;
+	--nm-panel-unit-on: rgba(131, 131, 131, 0.14);
+	--nm-panel-swatch-edge: rgba(0, 0, 0, 0.14);
+	--nm-panel-field-hover: rgba(126, 126, 126, 0.35);
+	/* The tile the other way round in light: a pale tile, the mark in the accent. */
+	--nm-panel-tile: #ffffff;
+	--nm-panel-tile-mark: #2857f3;
+	--nm-panel-tile-edge: rgba(0, 0, 0, 0.12);
+	--nm-panel-divider-soft: rgba(131, 131, 131, 0.14);
+	/* Figma's title and headings are rgba(0,0,0,.4): darkened to pass AA (4.5:1). */
+	--nm-panel-title: rgba(0, 0, 0, 0.6);
+	--nm-panel-head: rgba(0, 0, 0, 0.56);
+	--nm-panel-label: #4c4c4c;
+	--nm-panel-value: #1f2124;
+	--nm-panel-placeholder: rgba(0, 0, 0, 0.58);
+	--nm-panel-field: rgba(131, 131, 131, 0.1);
+	--nm-panel-tab: rgba(131, 131, 131, 0.1);
+	--nm-panel-tab-on: rgba(131, 131, 131, 0.16);
+	--nm-panel-accent-text: #2857f3;
+	--nm-panel-icon: #4c4c4c;
+	--nm-panel-shadow: 0 16px 48px rgba(16, 24, 40, 0.14);
+}
+
+.nm-panel[hidden] {
+	display: none;
+}
+
+.nm-panel *,
+.nm-panel *::before,
+.nm-panel *::after {
+	box-sizing: border-box;
+}
+
+/* Elementor styles bare buttons and inputs in its window: start ours from nothing. */
+.nm-panel :where(button) {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	line-height: inherit;
+	cursor: pointer;
+}
+
+.nm-panel :where(button):focus-visible {
+	outline: 2px solid var(--nm-panel-accent);
+	outline-offset: 1px;
+}
+
+/*
+ * Docked: in Elementor's own row after the canvas. The canvas makes room the
+ * way it does for a docked Structure: Elementor sizes it from
+ * --e-preview-width (editor.css, body.elementor-navigator-docked), so the
+ * body class here takes the panel's width off that too, Structure or not.
+ */
+body.nm-panel-docked {
+	--e-preview-width: calc(100% - var(--e-editor-panel-width, 300px) - var(--nm-panel-dock-width, 300px));
+}
+
+body.nm-panel-docked.elementor-navigator-docked {
+	--e-preview-width: calc(100% - var(--e-editor-panel-width, 300px) - var(--e-editor-navigator-width, 0px) - var(--nm-panel-dock-width, 300px));
+}
+
+.nm-panel.is-docked {
+	position: relative;
+	top: auto !important;
+	left: auto !important;
+	flex: none;
+	height: 100%;
+	max-height: none;
+	border-width: 0 0 0 1px;
+	border-radius: 0;
+	box-shadow: none;
+}
+
+/* Structure docked beside it: a line between the two. */
+body.elementor-navigator-docked .nm-panel.is-docked {
+	border-right-width: 1px;
+}
+
+.nm-panel.is-dragging {
+	user-select: none;
+	cursor: grabbing;
+}
+
+/*
+ * Resizing, as Structure resizes: docked, by its left edge; floating, by
+ * either side and the bottom. The handles are invisible strips on the edges.
+ */
+.nm-panel__resize {
+	position: absolute;
+	z-index: 3;
+	touch-action: none;
+}
+
+.nm-panel__resize--w,
+.nm-panel__resize--e {
+	top: 0;
+	bottom: 0;
+	width: 6px;
+	cursor: ew-resize;
+}
+
+/* Inside the edges: the panel clips what overflows it. */
+.nm-panel__resize--w {
+	left: 0;
+}
+
+.nm-panel__resize--e {
+	right: 0;
+}
+
+.nm-panel__resize--s {
+	left: 0;
+	right: 0;
+	bottom: 0;
+	height: 6px;
+	cursor: ns-resize;
+}
+
+.nm-panel.is-docked .nm-panel__resize--e,
+.nm-panel.is-docked .nm-panel__resize--s {
+	display: none;
+}
+
+.nm-panel__resize--w:hover,
+.nm-panel.is-resizing .nm-panel__resize--w {
+	box-shadow: inset 2px 0 0 var(--nm-panel-accent);
+}
+
+.nm-panel.is-resizing {
+	user-select: none;
+}
+
+/* While dragged near the right edge: where it will dock. */
+.nm-panel-drop {
+	position: fixed;
+	z-index: 1249;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	width: var(--nm-panel-dock-width, 300px);
+	background: rgba(40, 87, 243, 0.12);
+	border-left: 2px solid #2857f3;
+	pointer-events: none;
+}
+
+.nm-panel-drop[hidden] {
+	display: none;
+}
+
+/* ── Header ─────────────────────────────────────────────────────────────── */
+
+.nm-panel__head {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 48px;
+	padding: 0 16px 0 16px;
+	border-bottom: 1px solid var(--nm-panel-divider);
+	cursor: grab;
+}
+
+.nm-panel.is-docked .nm-panel__head {
+	cursor: default;
+}
+
+.nm-panel__title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--nm-panel-title);
+	font-size: 13px;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.nm-panel__title b {
+	font-weight: 500;
+	color: var(--nm-panel-label);
+}
+
+.nm-panel__btn {
+	flex: none;
+	width: 26px;
+	height: 26px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 6px;
+	color: var(--nm-panel-icon);
+}
+
+.nm-panel__btn--sm {
+	width: 24px;
+	height: 24px;
+}
+
+.nm-panel__btn:hover,
+.nm-panel__btn.is-on {
+	background: var(--nm-panel-tab-on);
+}
+
+.nm-panel__btn[disabled] {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.nm-panel__btn[disabled]:hover {
+	background: none;
+}
+
+.nm-panel-icon {
+	display: block;
+	flex: none;
+}
+
+/* ── Body ───────────────────────────────────────────────────────────────── */
+
+.nm-panel__body {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+}
+
+.nm-panel__section {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 14px 16px 16px;
+}
+
+.nm-panel__section + .nm-panel__section {
+	border-top: 1px solid var(--nm-panel-divider-soft);
+}
+
+.nm-panel__section-head {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	height: 26px;
+}
+
+.nm-panel__section-title {
+	flex: 1;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--nm-panel-value);
+}
+
+.nm-panel__empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	height: 86px;
+	border: 1px dashed var(--nm-panel-outline);
+	border-radius: 8px;
+	color: var(--nm-panel-placeholder);
+	font-size: 12px;
+}
+
+.nm-panel__primary {
+	height: 28px;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0 12px !important;
+	border-radius: 6px;
+	background: var(--nm-panel-accent) !important;
+	color: #ffffff !important;
+	font-size: 12px !important;
+}
+
+/* ── Views ──────────────────────────────────────────────────────────────── */
+
+.nm-panel {
+	--nm-panel-track: rgba(131, 131, 131, 0.3);
+	--nm-panel-graph: rgba(0, 0, 0, 0.22);
+	--nm-panel-curve: rgba(213, 216, 220, 0.75);
+	--nm-panel-end: rgba(213, 216, 220, 0.7);
+}
+
+.nm-panel[data-theme="light"] {
+	--nm-panel-track: rgba(131, 131, 131, 0.25);
+	--nm-panel-graph: rgba(131, 131, 131, 0.1);
+	--nm-panel-curve: rgba(31, 33, 36, 0.45);
+	--nm-panel-end: rgba(31, 33, 36, 0.35);
+}
+
+.nm-panel__view {
+	flex: 1 1 auto;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.nm-panel__head--sub {
+	padding: 0 10px;
+}
+
+.nm-panel__title--center {
+	text-align: center;
+	color: var(--nm-panel-value);
+}
+
+.nm-panel__section--tight {
+	padding-top: 10px;
+	padding-bottom: 12px;
+}
+
+.nm-panel__grow {
+	flex: 1;
+}
+
+.nm-panel__note {
+	margin: 0;
+	font-size: 11px;
+	color: var(--nm-panel-placeholder);
+}
+
+/* ── The effects list ───────────────────────────────────────────────────── */
+
+.nm-panel__effect {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.nm-panel__item,
+.nm-panel__pick {
+	flex: 1;
+	min-width: 0;
+	height: 30px;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 8px !important;
+	border: 1px solid var(--nm-panel-outline) !important;
+	border-radius: 7px;
+	font-size: 12.5px !important;
+	color: var(--nm-panel-value) !important;
+	text-align: left;
+}
+
+.nm-panel__item:hover {
+	background: var(--nm-panel-tab-on) !important;
+}
+
+.nm-panel__item-icon {
+	display: inline-flex;
+	flex: none;
+	color: var(--nm-panel-icon);
+	opacity: 0.85;
+}
+
+.nm-panel__item-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+/* The eye shows on hover and focus, and always on a hidden effect. */
+.nm-panel__eye {
+	opacity: 0;
+}
+
+.nm-panel__effect:hover .nm-panel__eye,
+.nm-panel__effect:focus-within .nm-panel__eye,
+.nm-panel__effect.is-off .nm-panel__eye {
+	opacity: 1;
+}
+
+.nm-panel__effect.is-off .nm-panel__item {
+	color: var(--nm-panel-placeholder) !important;
+}
+
+.nm-panel__effect.is-off .nm-panel__item-icon {
+	opacity: 0.45;
+}
+
+.nm-panel__empty .nm-panel__primary {
+	margin-top: 2px;
+}
+
+.nm-panel__foot {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 10px 16px 12px;
+	border-top: 1px solid var(--nm-panel-divider);
+}
+
+.nm-panel__ghost {
+	height: 26px;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0 10px !important;
+	border: 1px solid var(--nm-panel-outline) !important;
+	border-radius: 6px;
+	color: var(--nm-panel-value) !important;
+	font-size: 11.5px !important;
+}
+
+.nm-panel__ghost:hover {
+	background: var(--nm-panel-tab-on) !important;
+}
+
+.nm-panel__ghost[disabled] {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.nm-panel__btn--box {
+	background: var(--nm-panel-field);
+	/* Drawn as a field: no border at rest, on hover, the accent on focus. */
+	border: 1px solid transparent !important;
+	transition: border-color 0.12s ease;
+}
+
+.nm-panel__btn--box:hover {
+	border-color: var(--nm-panel-field-hover) !important;
+}
+
+.nm-panel__btn--box:focus-visible {
+	outline: none;
+	border-color: var(--nm-panel-accent) !important;
+}
+
+
+/* ── Add, presets ───────────────────────────────────────────────────────── */
+
+.nm-panel__search {
+	flex: none;
+	margin: 12px 16px 4px;
+	height: 26px;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0 8px;
+	border-radius: 6px;
+	background: var(--nm-panel-field);
+	border: 1px solid transparent;
+	transition: border-color 0.12s ease;
+	color: var(--nm-panel-placeholder);
+}
+
+.nm-panel .nm-panel__search:hover {
+	border-color: var(--nm-panel-field-hover);
+}
+
+.nm-panel .nm-panel__search:focus-within {
+	border-color: var(--nm-panel-accent);
+}
+
+.nm-panel .nm-panel__search input {
+	flex: 1;
+	min-width: 0;
+	height: auto;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+	background: transparent;
+	font: 500 11.5px/1 var(--nm-panel-font);
+	color: var(--nm-panel-value);
+	outline: none;
+}
+
+.nm-panel__search input::placeholder {
+	color: var(--nm-panel-placeholder);
+}
+
+.nm-panel__group {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	padding: 8px 10px 6px;
+}
+
+.nm-panel__group + .nm-panel__group {
+	border-top: 1px solid var(--nm-panel-divider-soft);
+}
+
+.nm-panel__group-head {
+	padding: 4px 6px 6px;
+	font-size: 10px;
+	letter-spacing: 0.4px;
+	text-transform: uppercase;
+	color: var(--nm-panel-head);
+}
+
+.nm-panel__pick {
+	flex: none;
+	width: 100%;
+	gap: 10px;
+	padding: 0 6px !important;
+	border-color: transparent !important;
+	border-radius: 6px;
+}
+
+.nm-panel__pick:hover,
+.nm-panel__pick:focus-visible {
+	background: var(--nm-panel-tab-on) !important;
+}
+
+.nm-panel__pick[disabled] {
+	opacity: 0.45;
+	cursor: default;
+	background: none !important;
+}
+
+/* ── An effect's editor ─────────────────────────────────────────────────── */
+
+.nm-panel__group--fields {
+	gap: 12px;
+	padding: 16px;
+}
+
+.nm-panel__group--fields .nm-panel__group-head {
+	padding: 0;
+}
+
+.nm-panel__row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 26px;
+}
+
+.nm-panel__label {
+	flex: 1 1 0;
+	min-width: 0;
+	font-size: 13px;
+	color: var(--nm-panel-label);
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.nm-panel__ctl {
+	flex: 1 1 0;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+
+.nm-panel__ctl--end {
+	justify-content: flex-end;
+}
+
+.nm-panel .nm-panel__fld {
+	flex: 1;
+	min-width: 0;
+	height: 26px;
+	min-height: 0;
+	margin: 0;
+	padding: 0 8px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	border-radius: 6px;
+	background: var(--nm-panel-field);
+	/* No border at rest: it shows on hover, and in the accent on focus. */
+	border: 1px solid transparent;
+	box-shadow: none;
+	transition: border-color 0.12s ease;
+	font: 500 11.5px/1 var(--nm-panel-font);
+	color: var(--nm-panel-value);
+	text-align: left;
+	cursor: pointer;
+}
+
+.nm-panel select.nm-panel__fld {
+	appearance: none;
+	-webkit-appearance: none;
+	padding-right: 24px;
+	background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+	background-position: calc(100% - 12px) 11px, calc(100% - 8px) 11px;
+	background-size: 4px 4px;
+	background-repeat: no-repeat;
+}
+
+.nm-panel select.nm-panel__fld option {
+	color: #1f2124;
+	background: #ffffff;
+}
+
+.nm-panel .nm-panel__fld:hover {
+	border-color: var(--nm-panel-field-hover);
+}
+
+.nm-panel .nm-panel__fld:focus-within,
+.nm-panel select.nm-panel__fld:focus {
+	outline: none;
+	border-color: var(--nm-panel-accent);
+}
+
+.nm-panel__fld--input {
+	cursor: text;
+}
+
+.nm-panel .nm-panel__fld--input input {
+	flex: 1;
+	min-width: 0;
+	width: 100%;
+	height: auto;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+	background: transparent;
+	font: inherit;
+	color: inherit;
+	outline: none;
+	font-variant-numeric: tabular-nums;
+}
+
+.nm-panel .nm-panel__fld--input input:disabled {
+	color: var(--nm-panel-placeholder);
+}
+
+.nm-panel__unit {
+	flex: none;
+	font-size: 10.5px;
+	color: var(--nm-panel-placeholder);
+}
+
+.nm-panel__fld--link {
+	color: var(--nm-panel-accent-text) !important;
+}
+
+/* A slider row: the number, then its track. */
+.nm-panel .nm-panel__range {
+	flex: 1 1 0;
+	width: auto;
+	min-width: 32px;
+	height: 16px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+	outline: none;
+	background: transparent;
+	appearance: none;
+	-webkit-appearance: none;
+	cursor: pointer;
+}
+
+.nm-panel .nm-panel__range:focus-visible::-webkit-slider-thumb {
+	box-shadow: 0 0 0 3px rgba(40, 87, 243, 0.45);
+}
+
+/*
+ * Every control takes the same half of the row, so they all line up: beside
+ * a track the number is 64px and the track takes the rest; X and Y share it.
+ */
+.nm-panel .nm-panel__fld--short {
+	flex: 0 0 64px;
+	width: 64px;
+}
+
+.nm-panel__row--pair .nm-panel__fld--input {
+	flex: 1 1 0;
+}
+
+.nm-panel .nm-panel__range::-webkit-slider-runnable-track {
+	height: 3px;
+	border-radius: 2px;
+	background: var(--nm-panel-track);
+}
+
+.nm-panel .nm-panel__range::-moz-range-track {
+	height: 3px;
+	border-radius: 2px;
+	background: var(--nm-panel-track);
+}
+
+.nm-panel .nm-panel__range::-webkit-slider-thumb {
+	-webkit-appearance: none;
+	width: 12px;
+	height: 12px;
+	margin-top: -4.5px;
+	border: 0;
+	border-radius: 50%;
+	background: #ffffff;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.nm-panel .nm-panel__range::-moz-range-thumb {
+	width: 12px;
+	height: 12px;
+	border: 0;
+	border-radius: 50%;
+	background: #ffffff;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.nm-panel__seg {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	border-radius: 6px;
+	background: var(--nm-panel-tab);
+}
+
+.nm-panel__seg button {
+	flex: 1 1 0;
+	min-width: 0;
+	height: 24px;
+	display: flex !important;
+	align-items: center;
+	justify-content: center;
+	padding: 0 6px !important;
+	border-radius: 5px;
+	font-size: 11.5px !important;
+	color: var(--nm-panel-value) !important;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.nm-panel__seg button.is-on {
+	background: var(--nm-panel-accent) !important;
+	color: #ffffff !important;
+}
+
+.nm-panel__switch {
+	position: relative;
+	flex: none;
+	width: 28px;
+	height: 16px;
+	border-radius: 8px;
+	background: var(--nm-panel-tab) !important;
+	border: 1px solid var(--nm-panel-outline) !important;
+}
+
+.nm-panel__switch i {
+	position: absolute;
+	top: 2px;
+	left: 2px;
+	width: 10px;
+	height: 10px;
+	border-radius: 50%;
+	background: var(--nm-panel-placeholder);
+	transition: transform 0.15s ease;
+}
+
+.nm-panel__switch[aria-checked="true"] {
+	background: var(--nm-panel-accent) !important;
+	border-color: var(--nm-panel-accent) !important;
+}
+
+.nm-panel__switch[aria-checked="true"] i {
+	background: #ffffff;
+	transform: translateX(12px);
+}
+
+/* ── Easing ─────────────────────────────────────────────────────────────── */
+
+.nm-panel__ease {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 12px 16px 16px;
+}
+
+.nm-panel__ease > select.nm-panel__fld {
+	flex: none;
+	height: 28px;
+	font-size: 12px;
+}
+
+.nm-panel__tabs {
+	display: flex;
+	border: 1px solid var(--nm-panel-outline);
+	border-radius: 6px;
+	background: var(--nm-panel-tab);
+}
+
+.nm-panel__tabs button {
+	flex: 1;
+	height: 26px;
+	border-radius: 5px;
+	font-size: 12px !important;
+	color: var(--nm-panel-placeholder) !important;
+}
+
+.nm-panel__tabs button.is-on {
+	background: var(--nm-panel-tab-on) !important;
+	color: var(--nm-panel-value) !important;
+	box-shadow: inset 0 0 0 1px var(--nm-panel-outline);
+}
+
+.nm-panel__graph {
+	position: relative;
+	border-radius: 8px;
+	background: var(--nm-panel-graph);
+}
+
+.nm-panel__graph svg {
+	display: block;
+	width: 100%;
+	height: auto;
+	overflow: visible;
+}
+
+.nm-panel__graph-arm {
+	stroke: var(--nm-panel-accent);
+	stroke-width: 2;
+}
+
+.nm-panel__graph-curve {
+	fill: none;
+	stroke: var(--nm-panel-curve);
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.nm-panel__graph-end {
+	fill: var(--nm-panel-end);
+}
+
+.nm-panel__graph-handle {
+	fill: var(--nm-panel-accent);
+	cursor: grab;
+	touch-action: none;
+}
+
+.nm-panel__graph-handle:hover {
+	stroke: rgba(40, 87, 243, 0.35);
+	stroke-width: 6;
+}
+
+.nm-panel__graph-handle:active {
+	cursor: grabbing;
+}
+
+/* ── In Elementor's panel: the Motion section's summary ─────────────────── */
+
+.nm-panel-summary {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.nm-panel-summary__list {
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--e-a-color-txt, #515962);
+}
+
+.nm-panel-summary__list.is-empty {
+	color: var(--e-a-color-txt-muted, #818a96);
+}
+
+.nm-panel-summary__open {
+	align-self: flex-start;
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	height: 28px;
+	padding: 0 10px;
+	border: 1px solid var(--e-a-border-color-bold, #d5d8dc);
+	border-radius: 4px;
+	background: transparent;
+	color: var(--e-a-color-txt, #515962);
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+	transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.nm-panel-summary__open:hover {
+	background: var(--e-a-bg-hover, rgba(0, 0, 0, 0.04));
+	border-color: var(--e-a-border-color-focus, #9da5ae);
+}
+
+.nm-panel-summary__open:focus-visible {
+	outline: 2px solid #2857f3;
+	outline-offset: 1px;
+}
+
+.nm-panel-summary__open kbd {
+	padding: 0 4px;
+	border-radius: 3px;
+	background: var(--e-a-bg-hover, rgba(0, 0, 0, 0.06));
+	font: inherit;
+	font-size: 11px;
+	opacity: 0.8;
+}
+
+.elementor-control-nm-flash {
+	animation: nm-panel-flash 1.2s ease;
+}
+
+@keyframes nm-panel-flash {
+	0%,
+	40% {
+		background: rgba(40, 87, 243, 0.14);
+	}
+
+	100% {
+		background: transparent;
+	}
+}
+
+/* The easing editor's rows: label, then its control at the end. */
+.nm-panel__ease-rows {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+
+.nm-panel__graph {
+	padding: 4px 0;
+}
+
+.nm-panel__ease .nm-panel__tabs {
+	padding: 2px;
+}
+
+/* Preview: the square rides the bar with the easing and Time. */
+.nm-panel__ride {
+	position: relative;
+	flex: 1;
+	height: 28px;
+	padding: 0 !important;
+	border-radius: 8px;
+	background: var(--nm-panel-accent) !important;
+	overflow: hidden;
+}
+
+.nm-panel__ride i {
+	position: absolute;
+	top: 4px;
+	left: 4px;
+	width: 20px;
+	height: 20px;
+	border-radius: 5px;
+	background: #ffffff;
+	will-change: transform;
+}
+
+/* Floating, the bottom edge resizes: three dots say so. */
+.nm-panel__grip {
+	display: flex;
+	justify-content: center;
+	background: var(--nm-panel-graph);
+	color: var(--nm-panel-placeholder);
+	height: 12px;
+	pointer-events: none;
+	width: 100%;
+	z-index: 2;
+}
+
+.nm-panel__grip > * {
+	margin-top: -2px;
+}
+
+.nm-panel.is-docked .nm-panel__grip {
+	display: none;
+}
+
+.nm-panel:not(.is-docked) .nm-panel__resize--s {
+	height: 10px;
+}
+
+/*
+ * While the panel docks, undocks or is resized, Elementor's own 0.5s width
+ * transition on the canvas and its panel is off: the canvas takes its new
+ * width at once, so nothing is squeezed while it catches up.
+ */
+body.nm-panel-moving #elementor-preview,
+body.nm-panel-moving #elementor-panel {
+	transition: none !important;
+}
+
+.nm-panel__color {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.nm-panel .nm-panel__swatch {
+	flex: none;
+	width: 26px;
+	height: 26px;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	border: 1px solid var(--nm-panel-swatch-edge) !important;
+	border-radius: 6px;
+	background: var(--nm-panel-field);
+	box-shadow: none;
+	cursor: pointer;
+}
+
+.nm-panel button.nm-panel__swatch:focus-visible {
+	outline: 2px solid var(--nm-panel-accent);
+	outline-offset: 1px;
+}
+
+/* None, or its own colour: a struck-through swatch. */
+.nm-panel .nm-panel__swatch.is-own {
+	background: linear-gradient(135deg, transparent 46%, var(--nm-panel-placeholder) 47% 53%, transparent 54%), var(--nm-panel-field);
+}
+
+/* ── In Elementor's panel: the Motion section, folded ───────────────────── */
+
+.nm-panel-summary__actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.nm-panel-summary__more {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--e-a-color-txt-muted, #818a96);
+	font: inherit;
+	font-size: 11.5px;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+
+.nm-panel-summary__more:hover {
+	color: var(--e-a-color-txt, #515962);
+}
+
+/* The summary's own section, its controls folded (summary.js marks them). */
+#elementor-panel .nm-panel-folded > .nm-panel-fold-item {
+	display: none !important;
+}
+
+/* A clip in the list: its name, then when it starts. */
+.nm-panel__item-meta {
+	flex: none;
+	font-size: 11px;
+	color: var(--nm-panel-placeholder);
+	font-variant-numeric: tabular-nums;
+}
+
+/* Floating, it is never shorter than this (the shell's resize keeps to it too). */
+.nm-panel:not(.is-docked) {
+	min-height: 330px;
+}
+
+/* ── Help: a "?" beside a label, its words in one floating tip ─────────── */
+
+.nm-panel__label {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+}
+
+.nm-panel__label > span:first-child {
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.nm-panel__help {
+	flex: none;
+	width: 14px;
+	height: 14px;
+	display: inline-flex !important;
+	align-items: center;
+	justify-content: center;
+	padding: 0 !important;
+	border: 1px solid var(--nm-panel-outline) !important;
+	border-radius: 50%;
+	font-size: 9.5px !important;
+	font-weight: 600;
+	line-height: 1 !important;
+	color: var(--nm-panel-placeholder) !important;
+	cursor: help !important;
+}
+
+.nm-panel__help:hover,
+.nm-panel__help:focus-visible {
+	color: var(--nm-panel-value) !important;
+	border-color: var(--nm-panel-placeholder) !important;
+}
+
+/* Fixed: the panel's body scrolls, and would clip a tip on its last rows. */
+.nm-panel__tip {
+	position: fixed;
+	z-index: 10000;
+	max-width: 240px;
+	padding: 7px 9px;
+	border-radius: 7px;
+	background: #111214;
+	color: #e8eaed;
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+	font-size: 11.5px;
+	font-weight: 400;
+	line-height: 1.45;
+	pointer-events: none;
+}
+
+.nm-panel[data-theme="light"] .nm-panel__tip {
+	background: #1f2124;
+	color: #ffffff;
+}
+
+/* ── Sequence: what the Timeline plays, in order ───────────────────────── */
+
+.nm-panel__seq {
+	flex: none;
+	width: 100%;
+}
+
+.nm-panel__seq-dot {
+	flex: none;
+	width: 6px;
+	height: 6px;
+	margin: 0 3px;
+	border-radius: 50%;
+	background: var(--nm-panel-accent);
+}
+
+/* ── The panel's select: a button and its floating listbox ─────────────── */
+
+.nm-panel .nm-panel__select {
+	gap: 6px;
+	cursor: pointer;
+}
+
+.nm-panel__select-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.nm-panel__caret {
+	flex: none;
+	opacity: 0.7;
+}
+
+.nm-panel__select[aria-expanded="true"] {
+	border-color: var(--nm-panel-accent) !important;
+}
+
+.nm-panel__select[aria-expanded="true"] .nm-panel__caret {
+	transform: rotate(180deg);
+}
+
+.nm-panel__menu {
+	position: fixed;
+	z-index: 10001;
+	max-width: 280px;
+	overflow-y: auto;
+	padding: 4px;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	border: 1px solid var(--nm-panel-border);
+	border-radius: 8px;
+	background: var(--nm-panel-pop);
+	box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+	outline: none;
+	font: 500 11.5px/1.2 var(--nm-panel-font);
+	color: var(--nm-panel-label);
+}
+
+.nm-panel__menu.has-tiles {
+	max-width: none;
+}
+
+.nm-panel__menu.has-head {
+	padding: 0 4px 12px;
+}
+
+.nm-panel[data-theme="light"] .nm-panel__menu,
+.nm-panel[data-theme="light"] .nm-panel__picker {
+	box-shadow: 0 14px 40px rgba(16, 24, 40, 0.18);
+}
+
+.nm-panel__menu-head {
+	flex: none;
+	padding: 12px 4px 8px;
+	font-size: 13px;
+	color: var(--nm-panel-label);
+}
+
+.nm-panel__opt {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 26px;
+	padding: 6px 12px;
+	border-radius: 4px;
+	cursor: pointer;
+}
+
+.nm-panel__opt.is-active {
+	background: var(--nm-panel-opt-on);
+}
+
+.nm-panel__opt[aria-selected="true"] {
+	color: var(--nm-panel-accent-text);
+}
+
+.nm-panel__opt-dot {
+	flex: none;
+	width: 12px;
+	height: 12px;
+	border: 1px solid var(--nm-panel-swatch-edge);
+	border-radius: 3px;
+}
+
+.nm-panel__opt-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.nm-panel__opt-check {
+	flex: none;
+}
+
+/* The colour picker: a shade square, a hue strip, the hex. */
+.nm-panel__picker {
+	position: fixed;
+	z-index: 10001;
+	width: 200px;
+	padding: 8px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	border: 1px solid var(--nm-panel-border);
+	border-radius: 8px;
+	background: var(--nm-panel-pop);
+	box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+}
+
+.nm-panel__sv {
+	position: relative;
+	height: 120px;
+	border-radius: 4px;
+	background-image: linear-gradient(to top, #000000, transparent), linear-gradient(to right, #ffffff, transparent);
+	cursor: crosshair;
+	touch-action: none;
+	outline: none;
+}
+
+.nm-panel__hue {
+	position: relative;
+	height: 10px;
+	margin: 0 5px;
+	border-radius: 5px;
+	background: linear-gradient(to right, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
+	cursor: pointer;
+	touch-action: none;
+	outline: none;
+}
+
+.nm-panel__sv i,
+.nm-panel__hue i {
+	position: absolute;
+	width: 12px;
+	height: 12px;
+	margin: -6px 0 0 -6px;
+	border: 2px solid #ffffff;
+	border-radius: 50%;
+	box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.4);
+	pointer-events: none;
+}
+
+.nm-panel__hue i {
+	top: 50%;
+}
+
+.nm-panel__sv:focus-visible i,
+.nm-panel__hue:focus-visible i {
+	box-shadow: 0 0 0 2px var(--nm-panel-accent), 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+.nm-panel__pick-row {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.nm-panel__pick-row .nm-panel__swatch {
+	cursor: default;
+}
+
+.nm-panel__note {
+	margin: -6px 0 0;
+	font-size: 11.5px;
+	color: var(--nm-panel-placeholder);
+}
+
+
+/* ── Preset tiles: each preset acting out its own motion ──────────────────
+   One animation for every tile: a tile's preset sets the custom properties
+   it starts from (fields.js tileOf()), and it comes to rest, holds, and
+   plays again. Transform, opacity, a small blur and a clip on a 10px
+   square: the compositor's work, nothing laid out again. Tiles scrolled out
+   of the list are still (`.is-still`); the list is gone once it closes;
+   Reduced Motion shows each at rest. */
+.nm-panel__tile {
+	flex: none;
+	width: 32px;
+	height: 26px;
+	border-radius: 5px;
+	background: var(--nm-panel-tile);
+	box-shadow: inset 0 0 0 1px var(--nm-panel-tile-edge);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	perspective: 60px;
+}
+
+.nm-panel__tile b {
+	display: block;
+	width: 10px;
+	height: 10px;
+	border-radius: 2px;
+	background: var(--nm-panel-tile-mark);
+	transform-origin: var(--tor, 50% 50%);
+	animation: nm-panel-tile 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+	will-change: transform, opacity;
+}
+
+.nm-panel__tile.is-still b {
+	animation-play-state: paused;
+}
+
+.nm-panel__tile--sm {
+	width: 26px;
+	height: 20px;
+	border-radius: 4px;
+}
+
+.nm-panel__tile--sm b {
+	width: 8px;
+	height: 8px;
+}
+
+@keyframes nm-panel-tile {
+	0%,
+	12% {
+		opacity: var(--to, 1);
+		transform: translate(var(--tx, 0), var(--ty, 0)) rotate(var(--tr, 0deg)) rotateX(var(--trx, 0deg)) rotateY(var(--try, 0deg)) skew(var(--tkx, 0deg), var(--tky, 0deg)) scale(var(--ts, 1));
+		filter: blur(var(--tb, 0px));
+		clip-path: var(--tc, inset(0 0 0 0));
+	}
+
+	62%,
+	100% {
+		opacity: 1;
+		transform: translate(0, 0) rotate(0deg) rotateX(0deg) rotateY(0deg) skew(0deg, 0deg) scale(1);
+		filter: blur(0px);
+		clip-path: var(--tce, inset(0 0 0 0));
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.nm-panel__tile b {
+		animation: none;
+	}
+}
+
+/* The Preset field: the chosen preset's tile, then its name. */
+.nm-panel .nm-panel__select--tile {
+	padding-left: 2px;
+	gap: 8px;
+}
+
+.nm-panel__select--tile .nm-panel__select-text {
+	flex: 1;
+}
+
+/* The list's search field. */
+.nm-panel__menu-search {
+	position: sticky;
+	top: -4px;
+	z-index: 1;
+	flex: none;
+	display: flex;
+	margin: -4px -4px 2px;
+	padding: 6px 12px 4px;
+	background: var(--nm-panel-pop);
+}
+
+.nm-panel .nm-panel__menu-search input {
+	flex: 1;
+	min-width: 0;
+	height: 26px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	box-shadow: none;
+	background: none;
+	font: 500 11.5px/1 var(--nm-panel-font);
+	color: var(--nm-panel-value);
+	outline: none;
+}
+
+.nm-panel .nm-panel__menu-search input::placeholder {
+	color: var(--nm-panel-placeholder);
+}
+
+.nm-panel__menu-none {
+	padding: 8px 12px 10px;
+	font-size: 11.5px;
+	color: var(--nm-panel-placeholder);
+}
+
+/* With tiles, a roomier row. */
+.nm-panel__opt:has(.nm-panel__tile) {
+	gap: 10px;
+	padding: 2px 8px 2px 2px;
+	border-radius: 7px;
+}
+
+/* ── NovaMotion Pro, at the end of the Add list (D-42) ─────────────────────
+   A name and a "Pro" badge; pressed, one line about it and a link. Never a
+   control that looks usable and is not. */
+
+.nm-panel__teaser {
+	display: flex;
+	flex-direction: column;
+}
+
+.nm-panel__teaser .nm-panel__item-name {
+	flex: 1;
+}
+
+.nm-panel__badge {
+	flex: none;
+	padding: 1px 6px;
+	border-radius: 999px;
+	background: var(--nm-panel-tab-on);
+	color: var(--nm-panel-accent-text);
+	font-size: 9.5px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.nm-panel__teaser-body {
+	padding: 2px 8px 10px 32px;
+	font-size: 11.5px;
+	line-height: 1.45;
+	color: var(--nm-panel-label);
+}
+
+.nm-panel__teaser-body p {
+	margin: 0 0 6px;
+}
+
+.nm-panel .nm-panel__teaser-link {
+	color: var(--nm-panel-accent-text);
+	font-weight: 600;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.nm-panel .nm-panel__teaser-link:focus-visible {
+	outline: 2px solid var(--nm-panel-accent);
+	outline-offset: 2px;
+	border-radius: 2px;
+}
+
+/* An extension's slot in the list, when nothing fills it. */
+.nm-panel__slot:empty {
+	display: none;
+}
+
+/* ── In Elementor's panel: the conflict slots at the end of each tab ───────
+   (nm_warn_*, filled by the conflicts explainer). Empty, they take no room. */
+
+#elementor-panel .elementor-control:has(> .elementor-control-content .nm-warnings:empty) {
+	display: none;
+}

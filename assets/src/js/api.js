@@ -28,8 +28,23 @@
  * scroll scenes (15), sticky, entrances, interactions, scroll animations (60),
  * keyframes (70), loops, then the effects loaded on demand (mouse, velocity).
  *
- * The editor adds `novaMotion.panel` (the Motion panel's extension points)
- * in its own bundle.
+ * Two windows, two objects. This one is the page's (the site, Preview and
+ * the editor's canvas). The Elementor editor's own window has its own
+ * `window.novaMotion`, from the `novamotion-editor` bundle (editor.js):
+ *
+ *   novaMotion.config                  the editor config (novamotion_editor_config)
+ *   novaMotion.panel                   the Motion panel's extension points —
+ *                                      registerEffectKind, addEntry, registerConflict,
+ *                                      registerPreset, registerField, registerRoute,
+ *                                      registerEase, registerView, registerSection,
+ *                                      registerIcon, sharedRows, on, open, close,
+ *                                      refresh, ui (editor/registry.js documents each)
+ *   novaMotion.editor                  selected, get, write, writeMany, controlsOf,
+ *                                      visible, timelineOf, replay
+ *   novaMotion.clipboard               has, copy, paste, reset, targets, typeHasMotion
+ *
+ * From the editor, the canvas's object is
+ * document.getElementById( 'elementor-preview-iframe' ).contentWindow.novaMotion.
  */
 import * as kit from './kit/index.js';
 import { registerType, typeNames, initMotionEngine, initMotionEngineScoped, destroyMotionEngineScoped, initMotionEngineCopy } from './engine/index.js';

@@ -11,6 +11,7 @@ namespace NovaMotion\Elementor;
 
 use Elementor\Controls_Manager;
 use NovaMotion\Support\Assets;
+use NovaMotion\Support\ElementorContext;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -89,6 +90,8 @@ final class Module {
 		add_action( 'elementor/frontend/before_render', array( self::class, 'apply_attributes' ) );
 		add_action( 'wp_enqueue_scripts', array( self::class, 'register_frontend' ) );
 		add_filter( 'elementor/frontend/the_content', array( self::class, 'scan_content' ) );
+
+		EditorAssets::register();
 	}
 
 	/**
@@ -118,6 +121,8 @@ final class Module {
 			)
 		);
 
+		self::register_summary( $element );
+
 		$element->start_controls_tabs( 'nm_tabs' );
 
 		$element->start_controls_tab(
@@ -126,6 +131,7 @@ final class Module {
 		);
 		self::$entrance->register( $element );
 		self::extend( $element, 'entrance', $container );
+		self::register_warnings( $element, 'entrance' );
 		$element->end_controls_tab();
 
 		$element->start_controls_tab(
@@ -134,6 +140,7 @@ final class Module {
 		);
 		self::$interaction->register( $element );
 		self::extend( $element, 'interaction', $container );
+		self::register_warnings( $element, 'interaction' );
 		$element->end_controls_tab();
 
 		$element->start_controls_tab(
@@ -142,6 +149,7 @@ final class Module {
 		);
 		self::$scroll->register( $element, $container );
 		self::extend( $element, 'scroll', $container );
+		self::register_warnings( $element, 'scroll' );
 		$element->end_controls_tab();
 
 		$element->end_controls_tabs();
@@ -150,6 +158,55 @@ final class Module {
 		self::extend( $element, 'shared', $container );
 
 		$element->end_controls_section();
+	}
+
+	/**
+	 * The element's effects at a glance, the way into the Motion panel, and
+	 * the switch that folds the controls below away (the Motion panel edits
+	 * them). assets/src/js/editor/summary.js fills the list in and folds;
+	 * without it, nothing is folded. Editor-only markup: a raw HTML control
+	 * stores nothing.
+	 *
+	 * @param \Elementor\Controls_Stack $element The control stack being built.
+	 */
+	private static function register_summary( $element ): void {
+		$element->add_control(
+			'nm_summary',
+			array(
+				'type' => Controls_Manager::RAW_HTML,
+				'raw'  => sprintf(
+					'<div class="nm-panel-summary"><span class="nm-panel-summary__list"></span>'
+					. '<span class="nm-panel-summary__actions"><button type="button" class="nm-panel-summary__open">%1$s <kbd>%2$s</kbd></button>'
+					. '<button type="button" class="nm-panel-summary__more" aria-expanded="true">%3$s</button></span></div>',
+					esc_html__( 'Open the Motion panel', 'novamotion' ),
+					/* translators: the keyboard shortcut that opens the Motion panel: Option (Alt) + M. */
+					esc_html__( '⌥M', 'novamotion' ),
+					esc_html__( 'Hide the controls', 'novamotion' )
+				),
+			)
+		);
+	}
+
+	/**
+	 * The last control of a tab: an empty slot where the editor explains what
+	 * the conflict rules skip in it (and why). Editor-only markup: a raw HTML
+	 * control stores nothing, and an empty slot takes no room (panel.css).
+	 *
+	 * After the extensions' controls, so the explanation stays at the end of
+	 * the tab whatever an extension adds.
+	 *
+	 * @param \Elementor\Controls_Stack $element The control stack being built.
+	 * @param string                    $tab     'entrance', 'interaction' or 'scroll'.
+	 */
+	private static function register_warnings( $element, string $tab ): void {
+		$element->add_control(
+			'nm_warn_' . $tab,
+			array(
+				'type'            => Controls_Manager::RAW_HTML,
+				'raw'             => '<div class="nm-warnings" data-nm-warnings="' . esc_attr( $tab ) . '"></div>',
+				'content_classes' => 'nm-warnings-wrap',
+			)
+		);
 	}
 
 	/**
@@ -165,7 +222,7 @@ final class Module {
 		 *
 		 * Fires once per tab while the tab is open — 'entrance', 'interaction',
 		 * 'scroll' — and once more with 'shared' for the controls below the
-		 * tabs, after "Turn off on mobile". A control that belongs higher up
+		 * tabs, after "Live Preview in Editor". A control that belongs higher up
 		 * goes there with `$element->start_injection()`; one that replaces a
 		 * NovaMotion control removes it with `$element->remove_control()`.
 		 *
@@ -180,11 +237,26 @@ final class Module {
 	}
 
 	/**
-	 * Below the tabs: the devices motion runs on.
+	 * Below the tabs: the Motion panel's hidden effects, the devices motion
+	 * runs on, and live preview in the editor canvas.
 	 *
 	 * @param \Elementor\Controls_Stack $element The control stack being built.
 	 */
 	private static function register_shared_controls( $element ): void {
+		// The Motion panel's hidden effects (its eye button): each one the
+		// panel switched off, with the value that switches it back on, as
+		// "kind:value" pairs ("sticky:yes,appear:reveal"). The eye switches
+		// the effect itself off, so the page renders nothing for it; this only
+		// remembers how to switch it back on. Stored in the page (D-40).
+		$element->add_control(
+			'nm_off',
+			array(
+				'type'        => Controls_Manager::HIDDEN,
+				'default'     => '',
+				'render_type' => 'none',
+			)
+		);
+
 		$element->add_control(
 			'nm_mobile_off',
 			array(
@@ -194,6 +266,22 @@ final class Module {
 				'default'      => '',
 				'separator'    => 'before',
 				'description'  => esc_html__( 'Applies to everything in all three tabs. On phones the element simply shows, without motion.', 'novamotion' ),
+			)
+		);
+
+		// Stored in the page (D-41). Only the editor canvas reads it.
+		$element->add_control(
+			'nm_editor_preview',
+			array(
+				'label'        => esc_html__( 'Live Preview in Editor', 'novamotion' ),
+				'type'         => Controls_Manager::SWITCHER,
+				'return_value' => 'yes',
+				'default'      => 'yes',
+				'description'  => esc_html__(
+					// phpcs:ignore Generic.Files.LineLength.MaxExceeded -- a translatable string cannot be split.
+					'Play the Entrance, Hover/Click and Mouse effects in the editor canvas. Turn off if the editor feels slow — the frontend and Preview always play them.',
+					'novamotion'
+				),
 			)
 		);
 	}
@@ -217,10 +305,11 @@ final class Module {
 		$container = 'container' === $element->get_name();
 		$resolved  = ( new Conflicts() )->resolve( $settings, $container );
 		$media     = self::media_query( $settings );
+		$preview   = self::previews( $settings );
 
 		$attrs = array_merge(
-			self::$entrance->apply( $element, $settings, $resolved, $media ),
-			self::$interaction->apply( $element, $settings, $resolved, $media ),
+			$preview ? self::$entrance->apply( $element, $settings, $resolved, $media ) : array(),
+			$preview ? self::$interaction->apply( $element, $settings, $resolved, $media ) : array(),
 			self::$scroll->apply( $element, $settings, $resolved, $media, $container )
 		);
 
@@ -252,6 +341,23 @@ final class Module {
 		if ( $motion ) {
 			self::enqueue_frontend();
 		}
+	}
+
+	/**
+	 * Whether the element's Entrance and Interaction play where it renders:
+	 * always on the site and in Preview; in the editor canvas only while its
+	 * "Live Preview in Editor" is on (the default). Scroll effects keep
+	 * running, as the source's canvas did.
+	 *
+	 * This covers what PHP renders into the canvas (a header or footer
+	 * template shown around the document being edited). The document being
+	 * edited is drawn by Elementor in JavaScript, where this render hook never
+	 * runs; the canvas bridge reads the same switch there.
+	 *
+	 * @param array<string, mixed> $settings Element display settings.
+	 */
+	private static function previews( array $settings ): bool {
+		return 'yes' === ( $settings['nm_editor_preview'] ?? 'yes' ) || ! ElementorContext::is_editor_canvas();
 	}
 
 	/**

@@ -62,6 +62,7 @@ export default defineConfig( {
 		rolldownOptions: {
 			input: {
 				frontend: 'assets/src/js/frontend.js',
+				editor: 'assets/src/js/editor.js',
 			},
 		},
 	},

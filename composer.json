@@ -37,7 +37,8 @@
 		"plugin-check": "bash bin/plugin-check.sh",
 		"checks": [
 			"bash bin/check-prefixes.sh",
-			"python3 bin/check-motion-seam.py"
+			"python3 bin/check-motion-seam.py",
+			"python3 bin/build-motion-icons.py --check"
 		],
 		"test": [
 			"@lint",
@@ -51,7 +52,7 @@
 		"lint:fix": "Fix what PHPCBF can fix automatically.",
 		"analyse": "PHPStan level 6 with WordPress stubs.",
 		"plugin-check": "Run the official Plugin Check on the release zip, against the dev site (bin/dev-site.sh).",
-		"checks": "No NovaKit prefixes; Anime.js imported only inside assets/src/js/kit/.",
+		"checks": "No NovaKit prefixes; Anime.js imported only inside assets/src/js/kit/; the panel's icons module matches its SVGs.",
 		"test": "Every static gate.",
 		"make-pot": "Regenerate languages/novamotion.pot from the PHP and JS source (needs WP-CLI)."
 	}

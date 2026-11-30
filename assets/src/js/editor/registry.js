@@ -1,0 +1,280 @@
+/**
+ * `novaMotion.panel` — the Motion panel's extension points.
+ *
+ * The free panel is built from these same tables: its own effect kinds, Add
+ * entries and presets are registered here first (effects.js, presets.js),
+ * and NovaMotion Pro adds its own beside them. Nothing in the free panel
+ * knows a Pro feature by name; a kind, a row type or a view that nobody
+ * registered simply is not there.
+ *
+ *   registerEffectKind( id, def )      an effect the panel lists, adds, edits and removes
+ *       def: { label, group, key, on, active( c ), icon( c ), name( c ), owns( name ),
+ *              groups, needs( c ), needsText, playable, add, blockedBy( c ), pins( c ),
+ *              after, listed }
+ *         key       the setting that turns it on (or ( c ) => key)
+ *         on        the value written to add it ('yes' when not given; or ( c ) => value)
+ *         active    whether it is on (else: key is 'yes' and its control shows)
+ *         owns      the settings that belong to it (reset when it is removed)
+ *         groups    its editor: [ [ heading, [ control names ] ], … ]
+ *         add       more values written when it is added (or ( c ) => values)
+ *         blockedBy why it cannot be added next to what is on ('' when it can)
+ *         pins      true when it pins the element (Sticky and the Mouse effects clash with it)
+ *         after     the kind it is listed after (else last)
+ *         listed    false: not offered in the Add list (only kept in the effects list)
+ *       Registering an id that exists extends that kind: `owns` is added to its
+ *       own, `groups` may be a function of the kind's groups, the rest replaces.
+ *   addEntry( group, { kind, label, icon, values } )   an Add-list entry (values may be ( c ) => values)
+ *   registerConflict( kind, ( c, entry ) => reason )   one more reason a kind cannot be added
+ *   registerPreset( group, { label, icon, values } )   a Motion preset
+ *   registerField( match( name, control ), def )       how a row is drawn
+ *       def: { type, row( c, name, control ), template }   a row type of its own
+ *            (Alpine markup for `r`, shown when `r.type === type`), or
+ *            { label, optionLabels }                       the panel's words for a row
+ *       A name starting with '@' is a row with no control (row() returns it or null).
+ *   registerRoute( prefix, { set( c, name, value ), setNumber( c, name, value ) } )
+ *                                     writes for rows named `prefix…` (rows with no control)
+ *   registerEase( owner, { value( c ), set( c, key, value ), duration( c ), css( c, value ) } )
+ *                                     an easing that is its own data: openEase( owner + ':ease' )
+ *       owner '*': css( c, name, value ) draws a value the named list does not know
+ *   registerView( id, { template, data(), onSelect( c, changed, view ), onChange( c ), keys( event ) } )
+ *       template  Alpine markup inside the view (panel.ui has the panel's parts)
+ *       data      state and methods merged into the panel's component (getters kept;
+ *                 an init() runs after the panel's own)
+ *       onSelect  another element was selected: the view to show ('' for the panel's choice)
+ *       onChange  the element's settings changed
+ *       keys      a key pressed inside the panel while the view shows: true when handled
+ *   registerSection( where, { template, data() } )   'head' (list toolbar), 'list' (after
+ *                                     Effects), 'ease' (under the named easings), 'drawer'
+ *   registerIcon( name, svgInner )     an icon for the above (16x16, currentColor)
+ *   sharedRows( names )                more rows under the effects (also: ( list ) => list)
+ *   on( 'open' | 'close' | 'select' | 'change', fn )
+ *   open( at?, effect? ), close(), refresh()
+ *   ui                                 the panel's markup helpers, for templates
+ *
+ * Register before the panel is built: NovaMotion builds it once the editor
+ * has started and every script has run (editor.js), so a script that
+ * depends on `novamotion-editor` and registers when it runs is in time. A
+ * view, section or row type registered later makes the panel rebuild, with a
+ * warning in the console.
+ */
+import { addIcon } from './icons.js';
+
+const kinds = new Map();
+const kindOrder = [];
+const addGroups = [];
+const presetGroups = [];
+const conflicts = new Map();
+const fields = [];
+const routes = [];
+const eases = new Map();
+const views = new Map();
+const sections = { head: [], list: [], ease: [], drawer: [] };
+let shared = [];
+const listeners = new Map();
+
+/** What the panel hands the registry once it is built (panel.js). */
+let host = null;
+
+const isFn = ( f ) => 'function' === typeof f;
+
+/** Something that changes the panel's markup arrived after it was built. */
+function late( what ) {
+	if ( ! host ) return;
+	// eslint-disable-next-line no-console
+	console.warn( `NovaMotion: ${ what } was registered after the Motion panel was built; it is rebuilt. Register when your script runs.` );
+	host.rebuild();
+}
+
+function group( list, id, head ) {
+	let g = list.find( ( x ) => x.id === id );
+	if ( ! g ) {
+		g = { id, head: head || id, items: [] };
+		list.push( g );
+	}
+	return g;
+}
+
+// ── Effect kinds ─────────────────────────────────────────────────────────
+
+export function registerEffectKind( id, def = {} ) {
+	if ( ! id || ! def || 'object' !== typeof def ) return;
+	const had = kinds.get( id );
+	if ( had ) {
+		const next = Object.assign( {}, had, def );
+		if ( def.owns && had.owns ) next.owns = ( name ) => had.owns( name ) || def.owns( name );
+		if ( isFn( def.groups ) ) next.groups = def.groups( had.groups || [] );
+		kinds.set( id, next );
+		host?.touch();
+		return;
+	}
+	const kind = Object.assign( { label: id, icon: () => '', owns: () => false, groups: [] }, def );
+	kinds.set( id, kind );
+	const after = def.after ? kindOrder.indexOf( def.after ) : -1;
+	if ( after > -1 ) kindOrder.splice( after + 1, 0, id );
+	else kindOrder.push( id );
+	if ( false !== def.listed && kind.group ) addEntry( kind.group, { kind: id } );
+	host?.touch();
+}
+
+/** The kinds, in the order they are listed. */
+export const allKinds = () => kindOrder.map( ( id ) => [ id, kinds.get( id ) ] );
+export const kindOf = ( id ) => kinds.get( id ) || null;
+
+/** Name a group of the Add list (the free groups are named in effects.js). */
+export function defineAddGroup( id, head ) {
+	group( addGroups, id, head ).head = head;
+}
+
+export function addEntry( groupId, entry ) {
+	if ( ! entry || ! entry.kind ) return;
+	group( addGroups, groupId ).items.push( entry );
+	host?.touch();
+}
+
+export const addList = () => addGroups;
+
+export function registerConflict( kind, fn ) {
+	if ( ! isFn( fn ) ) return;
+	if ( ! conflicts.has( kind ) ) conflicts.set( kind, [] );
+	conflicts.get( kind ).push( fn );
+}
+
+/** The extra reasons registered for a kind, the first that applies, or ''. */
+export function extraConflict( kind, c, entry ) {
+	for ( const fn of conflicts.get( kind ) || [] ) {
+		const why = fn( c, entry );
+		if ( why ) return String( why );
+	}
+	return '';
+}
+
+// ── Presets ──────────────────────────────────────────────────────────────
+
+export function definePresetGroup( id, head ) {
+	group( presetGroups, id, head ).head = head;
+}
+
+export function registerPreset( groupId, preset ) {
+	if ( ! preset || ! preset.label || ! preset.values ) return;
+	group( presetGroups, groupId ).items.push( preset );
+	host?.touch();
+}
+
+export const presetList = () => presetGroups;
+
+// ── Rows ─────────────────────────────────────────────────────────────────
+
+export function registerField( match, def = {} ) {
+	if ( ! isFn( match ) || ! def ) return;
+	fields.push( { match, def } );
+	if ( def.template ) late( `the row type "${ def.type }"` );
+}
+
+/** The registered field for a row, the last registered first. */
+export function fieldFor( name, control ) {
+	for ( let i = fields.length - 1; i >= 0; i-- ) {
+		if ( fields[ i ].match( name, control ) ) return fields[ i ].def;
+	}
+	return null;
+}
+
+/** The row types with markup of their own. */
+export const fieldTemplates = () => fields.map( ( f ) => f.def ).filter( ( d ) => d.type && d.template );
+
+export function registerRoute( prefix, def ) {
+	if ( ! prefix || ! def ) return;
+	routes.push( { prefix: String( prefix ), def } );
+}
+
+export function routeFor( name ) {
+	const n = String( name || '' );
+	return routes.find( ( r ) => n.startsWith( r.prefix ) ) || null;
+}
+
+export function registerEase( owner, def ) {
+	if ( ! owner || ! def ) return;
+	eases.set( String( owner ), def );
+}
+
+export const easeFor = ( owner ) => eases.get( owner ) || null;
+
+export function sharedRows( names ) {
+	if ( isFn( names ) ) shared = names( shared.slice() ) || shared;
+	else if ( Array.isArray( names ) ) names.forEach( ( n ) => ! shared.includes( n ) && shared.push( n ) );
+	host?.touch();
+	return shared.slice();
+}
+
+// ── Views and sections ───────────────────────────────────────────────────
+
+export function registerView( id, def ) {
+	if ( ! id || ! def || [ 'list', 'add', 'presets', 'edit', 'pop', 'ease' ].includes( id ) ) return;
+	views.set( id, def );
+	late( `the view "${ id }"` );
+}
+
+export const viewOf = ( id ) => views.get( id ) || null;
+export const allViews = () => [ ...views.entries() ];
+
+export function registerSection( where, def ) {
+	if ( ! sections[ where ] || ! def ) return;
+	sections[ where ].push( def );
+	late( `a "${ where }" section` );
+}
+
+export const sectionsAt = ( where ) => sections[ where ] || [];
+
+export function registerIcon( name, body ) {
+	addIcon( name, body );
+}
+
+// ── Events and the panel itself ──────────────────────────────────────────
+
+export function on( event, fn ) {
+	if ( ! isFn( fn ) ) return () => {};
+	if ( ! listeners.has( event ) ) listeners.set( event, new Set() );
+	listeners.get( event ).add( fn );
+	return () => listeners.get( event )?.delete( fn );
+}
+
+export function emit( event, ...args ) {
+	listeners.get( event )?.forEach( ( fn ) => {
+		try {
+			fn( ...args );
+		} catch ( error ) {
+			// eslint-disable-next-line no-console
+			console.error( `NovaMotion: a panel "${ event }" listener failed`, error );
+		}
+	} );
+}
+
+/**
+ * The panel, once built: { open( at, effect ), close(), refresh(), touch(),
+ * rebuild() }. `touch` re-reads what the panel shows; `rebuild` makes its
+ * markup again.
+ */
+export function attach( panel ) {
+	host = panel;
+}
+
+/** The public object: window.novaMotion.panel. */
+export function api( ui ) {
+	return {
+		registerEffectKind,
+		addEntry,
+		registerConflict,
+		registerPreset,
+		registerField,
+		registerRoute,
+		registerEase,
+		registerView,
+		registerSection,
+		registerIcon,
+		sharedRows,
+		on,
+		open: ( at, effect ) => host?.open( at, effect ),
+		close: () => host?.close(),
+		refresh: () => host?.refresh(),
+		ui,
+	};
+}

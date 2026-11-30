@@ -1,0 +1,98 @@
+<?php
+/**
+ * Plugin Name: NovaMotion Pro Probe (tests only)
+ * Description: Proves NovaMotion's panel extension points from outside, the way NovaMotion Pro will use them. Never shipped: tests/ is in .distignore. tests/editor/run.mjs activates it for the editor tests and deactivates it after.
+ * Version:     0.0.0
+ * Requires Plugins: novamotion
+ * License:     GPL-2.0-or-later
+ *
+ * @package NovaMotion
+ */
+
+declare( strict_types = 1 );
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Its controls, in NovaMotion's Scroll tab: what a Pro kind would bring.
+ * (Pro stores its own keys the same way: prefixed, permanent.)
+ */
+add_action(
+	'novamotion_register_controls',
+	static function ( $element, string $tab ): void {
+		if ( 'scroll' !== $tab ) {
+			return;
+		}
+		$element->add_control(
+			'nm_probe_on',
+			array(
+				'label'        => 'Probe Wiggle',
+				'type'         => \Elementor\Controls_Manager::SWITCHER,
+				'return_value' => 'yes',
+				'default'      => '',
+			)
+		);
+		$element->add_control(
+			'nm_probe_amount',
+			array(
+				'label'     => 'Amount',
+				'type'      => \Elementor\Controls_Manager::NUMBER,
+				'default'   => 5,
+				'min'       => 0,
+				'max'       => 20,
+				'condition' => array( 'nm_probe_on' => 'yes' ),
+			)
+		);
+		$element->add_control(
+			'nm_probe_mode',
+			array(
+				'label'     => 'Dial',
+				'type'      => \Elementor\Controls_Manager::SELECT,
+				'default'   => 'a',
+				'options'   => array(
+					'a' => 'A',
+					'b' => 'B',
+				),
+				'condition' => array( 'nm_probe_on' => 'yes' ),
+			)
+		);
+	},
+	10,
+	2
+);
+
+/**
+ * The panel's Pro teasers go away while "Pro" is active — here, while the
+ * test switches the option on (so both cases can be tested with one probe).
+ */
+add_filter(
+	'novamotion_editor_config',
+	static function ( array $config ): array {
+		if ( get_option( 'novamotion_probe_hide_teasers' ) ) {
+			$config['pro']['teasers'] = array();
+		}
+		$config['probe'] = array( 'greeting' => 'from PHP' );
+		return $config;
+	}
+);
+
+/**
+ * Its editor script, after NovaMotion's: a module like it, so it runs after
+ * it and before the panel is built.
+ */
+add_action(
+	'elementor/editor/after_enqueue_scripts',
+	static function (): void {
+		wp_enqueue_script( 'novamotion-probe-editor', plugins_url( 'pro-probe.js', __FILE__ ), array( 'novamotion-editor' ), '0.0.0', true );
+	},
+	20
+);
+
+add_filter(
+	'script_loader_tag',
+	static function ( string $tag, string $handle ): string {
+		return 'novamotion-probe-editor' === $handle ? str_replace( '<script ', '<script type="module" ', $tag ) : $tag;
+	},
+	10,
+	2
+);
