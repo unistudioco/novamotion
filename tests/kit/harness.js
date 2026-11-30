@@ -1,0 +1,10 @@
+/**
+ * Exposes the motion kit to the test runner (tests/kit/run.mjs).
+ *
+ * Ported from ns-framework novakit-core/tests/motion-kit/harness.js
+ * (@62ac893); the engine's runtimes join here as they are ported.
+ */
+import * as kit from '../../assets/src/js/kit/index.js';
+
+window.kit = kit;
+window.kitReady = true;

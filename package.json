@@ -7,7 +7,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "test:kit": "node tests/kit/run.mjs"
   },
   "devDependencies": {
     "vite": "^8.3.8"
