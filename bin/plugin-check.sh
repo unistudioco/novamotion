@@ -22,7 +22,12 @@ if [[ -f .dev.env ]]; then
 fi
 : "${NOVAMOTION_WP_PATH:?Run bin/dev-site.sh first (it writes .dev.env)}"
 
-WP=(wp --path="$NOVAMOTION_WP_PATH")
+WP=(wp)
+if [[ -n "${NOVAMOTION_MYSQL_SOCKET:-}" ]]; then
+	# Local (localwp.com) runs MySQL on a socket; WP-CLI needs to be told.
+	WP=(php -d "mysqli.default_socket=${NOVAMOTION_MYSQL_SOCKET}" -d memory_limit=1G "$(command -v wp)")
+fi
+WP+=(--path="$NOVAMOTION_WP_PATH")
 [[ "$(id -u)" -eq 0 ]] && WP+=(--allow-root)
 
 bash "$ROOT/bin/build-zip.sh" "$@"
