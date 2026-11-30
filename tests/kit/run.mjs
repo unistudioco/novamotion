@@ -878,7 +878,7 @@ test( 'Engine registry: a registered type runs, a broken one does not stop the o
         console.error = original;
         return { types: window.novaMotion.engine.types(), ran: window.ran, errors, hold: document.documentElement.classList.contains( 'nm-motion-hold' ) };
     } );
-    ok( r.types.join() === 'timelines,sticky,probe-broken,entrances,interactions,loops,mouse,probe,velocity', 'run order: ' + r.types.join() );
+    ok( r.types.join() === 'timelines,sticky,probe-broken,entrances,interactions,scroll-effects,loops,mouse,probe,velocity', 'run order: ' + r.types.join() );
     ok( r.ran[ 0 ] === true, 'the probe type ran on the document' );
     ok( 1 === r.errors.length && /probe-broken/.test( r.errors[ 0 ] ), 'the broken type is reported: ' + r.errors.join( ' | ' ) );
     ok( ! r.hold, 'the first-paint hold is lifted' );
@@ -1067,6 +1067,269 @@ test( 'Mouse and Velocity Skew stay still for visitors who prefer less motion', 
     await startEngine( page, 2 );
     await realFrames( page );
     ok( await page.evaluate( () => ! $( '#t .nm-tilt-glare' ) && ! $( '#t' ).style.transition && ! $( '#v' ).style.transition ), 'neither built' );
+    return page;
+} );
+
+// ── Scroll Effects (engine/scroll-effects.js) ──────────────────────────────
+// New code, not a port. Expected numbers are worked out here from the
+// definitions (the constants are written out again on purpose, so changing
+// the module's constants fails these tests until the owner re-decides them):
+// speed 1 = 10 % of vh of travel, 36 deg, 0.05 scale, 1 px blur, 0.1 opacity.
+// Stage: 1000 px of space, the 200 px element (document top 1000), then 4000 px
+// of page, in a 1200 x 800 viewport: the pass runs from scrollY 200 (top at the
+// viewport's bottom) to 1200 (bottom at its top), rest at 700.
+
+const SFX_PAGE = ( attr, spacer = 1000 ) => `<div style="height:${ spacer }px"></div><div id="e" style="height:200px;background:#5b4bea" data-nm-scroll="${ attr }"></div><div class="tall"></div>`;
+
+/** The scroll-effects chunk, watched from here. */
+function sfxFetches( page ) {
+    if ( ! page.sfxFetches ) {
+        page.sfxFetches = [];
+        page.on( 'requestfinished', ( r ) => {
+            if ( /engine\/scroll-effects\.js/.test( r.url() ) ) page.sfxFetches.push( r.url() );
+        } );
+    }
+    return page.sfxFetches;
+}
+
+/** Start the engine and wait for the Scroll Effects chunk (the page's own timers wait on the paused clock). */
+async function startScrollEffects( page ) {
+    const loaded = sfxFetches( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    for ( let i = 0; i < 100 && ! loaded.length; i++ ) await page.waitForTimeout( 50 );
+    await page.waitForTimeout( 100 );
+    await frames( page, 1 );
+}
+
+/** An element's pose, read from its computed style. */
+const poseOf = ( page, sel = '#e' ) => page.evaluate( ( s ) => {
+    const cs = getComputedStyle( document.querySelector( s ) );
+    const m = new DOMMatrixReadOnly( cs.transform );
+    const blur = /blur\(([\d.]+)px\)/.exec( cs.filter );
+    return { x: m.m41, y: m.m42, rot: Math.atan2( m.b, m.a ) * 180 / Math.PI, scale: Math.hypot( m.a, m.b ), opacity: Number( cs.opacity ), blur: blur ? Number( blur[ 1 ] ) : 0 };
+}, sel );
+
+const sfxScenes = ( page ) => page.evaluate( () => window.kit.allScenes().length );
+
+/** Settle the scrub after a scroll. */
+const settle = ( page ) => step( page, 1.5 );
+
+test( 'Scroll Effects parseRows: clamps, drops what it does not know, reads relative', async () => {
+    const page = await fresh();
+    await page.evaluate( () => window.loadScrollEffects() );
+    const r = await page.evaluate( () => {
+        const { parseRows } = window.scrollEffects;
+        const attr = ( cfg ) => parseRows( cfg );
+        return {
+            plain: attr( { y: 'up 4 0 100', fade: 'in 4 20 80', relative: 'page' } ),
+            clamped: attr( { y: 'down 99 -5 500', rot: 'ccw -3 99 100', x: 'right 5 70 20' } ),
+            unknown: attr( { y: 'sideways 4 0 100', bogus: 'up 4 0 100', keyframes: 'a b c', media: '(min-width: 1px)', scale: 'up-down 2 10 90' } ),
+            defaults: attr( { blur: 'out-in' } ),
+            none: attr( {} ),
+        };
+    } );
+    ok( 2 === r.plain.length && 'y' === r.plain[ 0 ].row && 'fade' === r.plain[ 1 ].row, 'known rows read' );
+    ok( JSON.stringify( r.plain[ 1 ] ) === JSON.stringify( { row: 'fade', dir: 'in', speed: 4, from: 20, to: 80 } ), 'a row reads as {row,dir,speed,from,to}' );
+    const c = Object.fromEntries( r.clamped.map( ( x ) => [ x.row, x ] ) );
+    ok( 10 === c.y.speed && 0 === c.y.from && 100 === c.y.to, 'speed 99 -> 10, from -5 -> 0, to 500 -> 100' );
+    ok( 0 === c.rot.speed && 99 === c.rot.from && 100 === c.rot.to, 'speed -3 -> 0, from 99 kept, to 100' );
+    ok( c.x.to > c.x.from, `to never ends before from (${ c.x.from }..${ c.x.to })` );
+    ok( 1 === r.unknown.length && 'scale' === r.unknown[ 0 ].row, 'unknown direction, row and keys (keyframes, media) dropped' );
+    ok( 0 === r.none.length, 'nothing in, nothing out' );
+    ok( 4 === r.defaults[ 0 ].speed && 0 === r.defaults[ 0 ].from && 100 === r.defaults[ 0 ].to, 'missing numbers fall back to 4, 0, 100' );
+    return page;
+} );
+
+test( 'Scroll Effects valueAt: every row and direction at p = 0, 0.5, 1', async () => {
+    const page = await fresh();
+    await page.evaluate( () => window.loadScrollEffects() );
+    // speed 5, vh 800: travel 5 x 10 % x 800 = 400 px (+-200), rotation 180 deg (+-90),
+    // scale a = 0.25, fade d = 0.5, blur b = 5 px.
+    const table = [
+        [ 'y', 'up', [ 200, 0, -200 ] ], [ 'y', 'down', [ -200, 0, 200 ] ],
+        [ 'x', 'left', [ 200, 0, -200 ] ], [ 'x', 'right', [ -200, 0, 200 ] ],
+        [ 'rot', 'cw', [ -90, 0, 90 ] ], [ 'rot', 'ccw', [ 90, 0, -90 ] ],
+        [ 'scale', 'up', [ 0.75, 1, 1.25 ] ], [ 'scale', 'down', [ 1.25, 1, 0.75 ] ],
+        [ 'scale', 'up-down', [ 0.75, 1, 0.75 ] ], [ 'scale', 'down-up', [ 1.25, 1, 1.25 ] ],
+        [ 'fade', 'in', [ 0.5, 0.75, 1 ] ], [ 'fade', 'out', [ 1, 0.75, 0.5 ] ],
+        [ 'fade', 'in-out', [ 0.5, 1, 0.5 ] ], [ 'fade', 'out-in', [ 1, 0.5, 1 ] ],
+        [ 'blur', 'in', [ 5, 2.5, 0 ] ], [ 'blur', 'out', [ 0, 2.5, 5 ] ],
+        [ 'blur', 'in-out', [ 5, 0, 5 ] ], [ 'blur', 'out-in', [ 0, 5, 0 ] ],
+    ];
+    const got = await page.evaluate( ( rows ) => rows.map( ( [ row, dir ] ) => [ 0, 0.5, 1 ].map( ( p ) => window.scrollEffects.valueAt( row, dir, 5, p, 800 ) ) ), table );
+    table.forEach( ( [ row, dir, want ], i ) => want.forEach( ( v, k ) => near( got[ i ][ k ], v, 1e-9, `${ row } ${ dir } at p=${ [ 0, 0.5, 1 ][ k ] }` ) ) );
+    // Speed 0 is rest everywhere; the viewport height scales the travel; the middle quarter is linear.
+    const more = await page.evaluate( () => ( {
+        still: [ 'y', 'x', 'rot' ].map( ( r ) => window.scrollEffects.valueAt( r, r === 'y' ? 'up' : r === 'x' ? 'left' : 'cw', 0, 0, 800 ) ),
+        tall: window.scrollEffects.valueAt( 'y', 'down', 1, 1, 1000 ),
+        quarter: window.scrollEffects.valueAt( 'y', 'up', 5, 0.25, 800 ),
+    } ) );
+    ok( more.still.every( ( v ) => 0 === Math.abs( v ) ), 'speed 0: no movement' );
+    near( more.tall, 50, 1e-9, 'speed 1 on a 1000 px viewport: 100 px travel, +50 at the end' );
+    near( more.quarter, 100, 1e-9, 'a quarter in: half-way to the first pose' );
+    return page;
+} );
+
+test( 'Engine: Scroll Effects load only on a page that uses them', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="box" id="m" data-nm-motion="from: {x: 100}; duration: 0.5; ease: 'linear'"></div>` );
+    const loaded = sfxFetches( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await page.waitForTimeout( 300 );
+    ok( 0 === loaded.length, 'not fetched without data-nm-scroll: ' + loaded.join( ', ' ) );
+    ok( 0 === await sfxScenes( page ), 'and no scene' );
+    await page.evaluate( ( h ) => window.stage( h ), SFX_PAGE( 'y: up 4 0 100;' ) );
+    await startScrollEffects( page );
+    ok( 1 === loaded.length, 'fetched once it is used: ' + loaded.join( ', ' ) );
+    ok( 1 === await sfxScenes( page ), 'one scene for the element' );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await frames( page, 2 );
+    ok( 1 === await sfxScenes( page ), 'a second init does not stack' );
+    return page;
+} );
+
+test( 'Scroll Effects: range start = first pose, middle = rest, end = last pose', async () => {
+    const page = await fresh();
+    // Every row at once, on shapes that are at rest in the middle (speed 4: travel 320 px, 144 deg, a 0.2, d 0.4, b 4 px).
+    await setup( page, SFX_PAGE( 'y: up 4 0 100; x: left 4 0 100; rot: cw 4 0 100; scale: up-down 4 0 100; fade: in-out 4 0 100; blur: in-out 4 0 100;' ) );
+    await startScrollEffects( page );
+    let p = await poseOf( page );
+    near( p.y, 160, 0.01, 'start: y' ); near( p.x, 160, 0.01, 'start: x' ); near( p.rot, -72, 0.01, 'start: rot' );
+    near( p.scale, 0.8, 0.001, 'start: scale' ); near( p.opacity, 0.6, 0.001, 'start: opacity' ); near( p.blur, 4, 0.001, 'start: blur' );
+    await scrollTo( page, 700 );
+    await settle( page );
+    p = await poseOf( page );
+    near( p.y, 0, 0.01, 'middle: y' ); near( p.x, 0, 0.01, 'middle: x' ); near( p.rot, 0, 0.01, 'middle: rot' );
+    near( p.scale, 1, 0.001, 'middle: scale' ); near( p.opacity, 1, 0.001, 'middle: opacity' ); near( p.blur, 0, 0.001, 'middle: blur' );
+    await scrollTo( page, 1200 );
+    await settle( page );
+    p = await poseOf( page );
+    near( p.y, -160, 0.01, 'end: y' ); near( p.x, -160, 0.01, 'end: x' ); near( p.rot, 72, 0.01, 'end: rot' );
+    near( p.scale, 0.8, 0.001, 'end: scale' ); near( p.opacity, 0.6, 0.001, 'end: opacity' ); near( p.blur, 4, 0.001, 'end: blur' );
+    // Past the pass it holds the last pose.
+    await scrollTo( page, 2000 );
+    await settle( page );
+    near( ( await poseOf( page ) ).y, -160, 0.01, 'past the end: holds' );
+    ok( 1 === await sfxScenes( page ), 'all six rows in one scene' );
+    return page;
+} );
+
+test( 'Scroll Effects: y, fade and scale together, one-way shapes, a row\'s own range', async () => {
+    const page = await fresh();
+    // y up 4 (+-160), fade in 4 (0.6 -> 1), scale down 2 (1.1 -> 0.9), all over 20..80 % of the viewport.
+    // Range in progress: starts 0.2 x 800 / 1000 = 0.16, ends 1 - 0.2 x 800 / 1000 = 0.84 (scrollY 360 .. 1040).
+    await setup( page, SFX_PAGE( 'y: up 4 20 80; fade: in 4 20 80; scale: down 2 20 80;' ) );
+    await startScrollEffects( page );
+    let p = await poseOf( page );
+    near( p.y, 160, 0.01, 'before the range: first pose, y' ); near( p.opacity, 0.6, 0.001, 'opacity' ); near( p.scale, 1.1, 0.001, 'scale' );
+    await scrollTo( page, 360 );
+    await settle( page );
+    p = await poseOf( page );
+    near( p.y, 160, 0.01, 'at its start: y' ); near( p.opacity, 0.6, 0.001, 'opacity' ); near( p.scale, 1.1, 0.001, 'scale' );
+    await scrollTo( page, 700 );
+    await settle( page );
+    p = await poseOf( page );
+    near( p.y, 0, 0.01, 'half-way: y at rest' ); near( p.opacity, 0.8, 0.001, 'opacity half-way' ); near( p.scale, 1, 0.001, 'scale at rest' );
+    await scrollTo( page, 1040 );
+    await settle( page );
+    p = await poseOf( page );
+    near( p.y, -160, 0.01, 'at its end: y' ); near( p.opacity, 1, 0.001, 'opacity' ); near( p.scale, 0.9, 0.001, 'scale' );
+    await scrollTo( page, 530 ); // a quarter into the range: 360 + 170
+    await settle( page );
+    p = await poseOf( page );
+    near( p.y, 80, 0.01, 'a quarter in: y' ); near( p.opacity, 0.7, 0.001, 'a quarter in: opacity' ); near( p.scale, 1.05, 0.001, 'a quarter in: scale' );
+    return page;
+} );
+
+test( 'Scroll Effects: a page opened already scrolled starts at the right pose, no flash', async () => {
+    const page = await fresh();
+    await setup( page, SFX_PAGE( 'y: up 4 0 100; fade: in 4 0 100;' ) );
+    await scrollTo( page, 500 ); // p = 0.3
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    const loaded = sfxFetches( page );
+    for ( let i = 0; i < 100 && ! loaded.length; i++ ) await page.waitForTimeout( 50 );
+    await page.waitForTimeout( 100 );
+    await frames( page, 1 ); // one frame: nothing has had time to glide
+    const p = await poseOf( page );
+    near( p.y, 64, 0.01, 'y for p = 0.3: 160 x 0.4' );
+    near( p.opacity, 0.72, 0.001, 'opacity for p = 0.3: 0.6 + 0.4 x 0.3' );
+    return page;
+} );
+
+test( 'Scroll Effects: relative to the page measures the whole document', async () => {
+    const page = await fresh();
+    // The page is 5200 px high: scrollY runs 0 .. 4400.
+    await setup( page, SFX_PAGE( 'y: up 4 0 100; relative: page;' ) );
+    await startScrollEffects( page );
+    near( ( await poseOf( page ) ).y, 160, 0.01, 'top of the page: first pose' );
+    await scrollTo( page, 2200 );
+    await settle( page );
+    near( ( await poseOf( page ) ).y, 0, 0.01, 'half-way down the page: rest' );
+    await scrollTo( page, 4400 );
+    await settle( page );
+    near( ( await poseOf( page ) ).y, -160, 0.01, 'bottom of the page: last pose' );
+    return page;
+} );
+
+test( 'Scroll Effects: the viewport height is read again when the page is measured again', async () => {
+    const page = await fresh( { height: 800 } );
+    await setup( page, SFX_PAGE( 'y: up 5 0 100;' ) );
+    await startScrollEffects( page );
+    near( ( await poseOf( page ) ).y, 200, 0.01, '800 px viewport: travel 400 px, +200' );
+    await page.setViewportSize( { width: 1200, height: 600 } );
+    await realFrames( page );
+    await step( page, 1 );
+    // Still at the first pose (scrollY 0, pass now starts at 1000 - 600), travel 5 x 10 % x 600 = 300 px.
+    near( ( await poseOf( page ) ).y, 150, 0.01, '600 px viewport: +150' );
+    return page;
+} );
+
+test( 'Scroll Effects: Reduced motion writes nothing', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, SFX_PAGE( 'y: up 4 0 100; fade: in 4 0 100; blur: in 4 0 100;' ) );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await page.waitForTimeout( 500 );
+    await frames( page, 2 );
+    ok( ! ( await page.evaluate( () => $( '#e' ).getAttribute( 'style' ) ).then( ( s ) => /transform|opacity|filter/.test( s || '' ) ) ), 'no inline motion style' );
+    ok( 0 === await sfxScenes( page ), 'no scene' );
+    // Straight into the module too: it returns before creating anything.
+    await page.evaluate( async () => { await window.loadScrollEffects(); } );
+    const p = await poseOf( page );
+    near( p.y, 0, 0.01, 'at rest' ); near( p.opacity, 1, 0.001, 'fully visible' );
+    return page;
+} );
+
+test( 'Scroll Effects: media gate builds while the query matches and takes it all down when it stops', async () => {
+    const page = await fresh( { width: 1200 } );
+    await setup( page, SFX_PAGE( 'y: up 4 0 100; fade: in 4 0 100; media: (min-width: 1000px);' ) );
+    await startScrollEffects( page );
+    ok( 1 === await sfxScenes( page ), 'built on a wide viewport' );
+    near( ( await poseOf( page ) ).y, 160, 0.01, 'at its first pose' );
+    await page.setViewportSize( { width: 800, height: 800 } );
+    await realFrames( page );
+    ok( 0 === await sfxScenes( page ), 'no scene on a narrow one' );
+    ok( await page.evaluate( () => ! /transform|opacity/.test( $( '#e' ).getAttribute( 'style' ) || '' ) ), 'and no inline style left' );
+    await page.setViewportSize( { width: 1200, height: 800 } );
+    await realFrames( page );
+    ok( 1 === await sfxScenes( page ), 'built again when wide again' );
+    return page;
+} );
+
+test( 'Scroll Effects: destroy removes every inline style it set and its scene', async () => {
+    const page = await fresh();
+    await setup( page, SFX_PAGE( 'y: up 4 0 100; x: left 2 0 100; rot: cw 1 0 100; scale: up 4 0 100; fade: in 4 0 100; blur: in 4 0 100;' ) );
+    await page.evaluate( () => $( '#e' ).style.color = 'red' ); // someone else's style stays
+    const before = await sfxScenes( page );
+    await startScrollEffects( page );
+    ok( await page.evaluate( () => /transform/.test( $( '#e' ).getAttribute( 'style' ) ) && /opacity/.test( $( '#e' ).getAttribute( 'style' ) ) && /filter/.test( $( '#e' ).getAttribute( 'style' ) ) ), 'styles written' );
+    ok( before + 1 === await sfxScenes( page ), 'one scene' );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( document.getElementById( 'stage' ) ) );
+    const mine = ( st ) => /transform|opacity|filter|translate|rotate|scale/.test( st || '' );
+    const left = await page.evaluate( () => $( '#e' ).getAttribute( 'style' ) );
+    ok( ! mine( left ) && /color: red/.test( left ) && /height: 200px/.test( left ), `only the foreign styles are left, got "${ left }"` );
+    ok( before === await sfxScenes( page ), 'scene count back to what it was' );
+    await scrollTo( page, 900 );
+    ok( ! mine( await page.evaluate( () => $( '#e' ).getAttribute( 'style' ) ) ), 'and scrolling writes nothing more' );
     return page;
 } );
 

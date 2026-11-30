@@ -15,8 +15,9 @@
  *   data-nm-loop              Then Loop            engine/loop.js
  *   data-nm-mouse             Mouse Track, 3D Tilt, Magnetic   engine/mouse.js
  *   data-nm-velocity-skew     Velocity Skew        engine/velocity.js
+ *   data-nm-scroll            Scroll Effects       engine/scroll-effects.js
  *
- * Mouse and Velocity Skew are imported only when a page has their attribute
+ * Mouse, Velocity Skew and Scroll Effects are imported only when a page has their attribute
  * (lazyType()): a separate chunk, so a page without them never downloads it.
  *
  * Extensions (NovaMotion Pro, other plugins) add their own types with
@@ -59,8 +60,9 @@ const types = [];
  * @param {Function} type.destroy     ( root ) → tear down every instance in root.
  * @param {number}   [type.order]     When it starts relative to the others (default 50).
  *                                    Timelines claim their children first (10);
- *                                    entrances follow (40); loops (80), then
- *                                    Mouse (90) and Velocity Skew (95).
+ *                                    entrances follow (40); Scroll Effects (55),
+ *                                    below Pro's scroll types (60, 70); loops (80),
+ *                                    then Mouse (90) and Velocity Skew (95).
  * @param {boolean}  [type.scoped]    Also started inside a re-rendered subtree
  *                                    (the Elementor editor). Default true; Sticky
  *                                    says false: a pin has no place in the canvas.
@@ -140,6 +142,8 @@ function lazyType( selector, load ) {
 // Preview only, like Sticky.
 registerType( 'mouse', { ...lazyType( '[data-nm-mouse]', () => import( './mouse.js' ) ), order: 90 } );
 registerType( 'velocity', { ...lazyType( '[data-nm-velocity-skew]', () => import( './velocity.js' ) ), order: 95, scoped: false } );
+// Scroll Effects: scoped by default for now; the canvas gate (Live Preview, D-45) is added with the panel work.
+registerType( 'scroll-effects', { ...lazyType( '[data-nm-scroll]', () => import( './scroll-effects.js' ) ), order: 55 } );
 
 /** Run one type, so one broken type never stops the others. */
 function run( type, fn, root ) {
