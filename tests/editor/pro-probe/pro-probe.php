@@ -96,3 +96,53 @@ add_filter(
 	10,
 	2
 );
+
+/**
+ * Its attribute on the page, and its conflict layer: while the probe
+ * wiggles an element, it takes the skew (Scroll Speed is skipped there).
+ * The canvas and the explainer get the same through `novaMotion.canvas.extend`
+ * and `novaMotion.conflicts.register` (pro-probe.js, pro-probe-canvas.js).
+ */
+add_filter(
+	'novamotion_resolve',
+	static function ( array $attrs, array $settings ): array {
+		if ( 'yes' === ( $settings['nm_probe_on'] ?? '' ) ) {
+			$attrs['data-nm-probe'] = 'amount: ' . (int) ( $settings['nm_probe_amount'] ?? 5 ) . ';';
+		}
+		return $attrs;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'novamotion_conflict_rules',
+	static function ( array $resolved, array $settings ): array {
+		if ( 'yes' === ( $settings['nm_probe_on'] ?? '' ) && 'yes' === ( $settings['nm_velocity_skew'] ?? '' ) ) {
+			$resolved['off']['velocity_skew'] = true;
+		}
+		return $resolved;
+	},
+	10,
+	2
+);
+
+/**
+ * Its canvas script, after NovaMotion's canvas script.
+ */
+add_action(
+	'elementor/preview/enqueue_scripts',
+	static function (): void {
+		wp_enqueue_script( 'novamotion-probe-canvas', plugins_url( 'pro-probe-canvas.js', __FILE__ ), array( 'novamotion-canvas' ), '0.0.0', true );
+	},
+	20
+);
+
+add_filter(
+	'script_loader_tag',
+	static function ( string $tag, string $handle ): string {
+		return 'novamotion-probe-canvas' === $handle ? str_replace( '<script ', '<script type="module" ', $tag ) : $tag;
+	},
+	10,
+	2
+);

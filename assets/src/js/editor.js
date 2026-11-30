@@ -11,6 +11,9 @@
  *                         writeMany, controlsOf, visible, timelineOf, replay
  *   novaMotion.clipboard  copy / paste / remove effects: has, copy, paste,
  *                         reset, targets, typeHasMotion
+ *   novaMotion.conflicts  the conflicts explainer's extension points:
+ *                         register, warn, inUse, label, rules, explain
+ *                         (editor/conflicts.js)
  *
  * The panel is built once Elementor has started (`elementor:init`) and every
  * script has run (DOMContentLoaded comes after all module scripts), so an
@@ -26,6 +29,7 @@ import { build, handle } from './editor/panel.js';
 import { startMenu } from './editor/menu.js';
 import { watchSummary } from './editor/summary.js';
 import { clipboardApi, hookLinkSync } from './editor/copy-paste.js';
+import { conflictsApi, startConflicts } from './editor/conflicts.js';
 import { controlsOf, get, replay, selected, timelineOf, visible, write, writeMany } from './editor/elementor.js';
 
 registerFreeKinds();
@@ -40,6 +44,7 @@ window.novaMotion = Object.assign( existing, {
 	panel: api( ui ),
 	editor: { selected, get, write, writeMany, controlsOf, visible, timelineOf, replay },
 	clipboard: clipboardApi,
+	conflicts: conflictsApi,
 } );
 
 let started = false;
@@ -51,6 +56,7 @@ function start() {
 	startMenu( handle );
 	watchSummary( () => handle.open() );
 	hookLinkSync();
+	startConflicts();
 }
 
 // Module scripts run while the document is already `interactive`, before

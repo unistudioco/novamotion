@@ -1,0 +1,52 @@
+/**
+ * NovaMotion — the canvas entry: motion in the Elementor editor's canvas
+ * (the preview iframe) while you edit. Loaded there only, after the frontend
+ * (Elementor\EditorAssets, handle `novamotion-canvas`).
+ *
+ * Adds `novaMotion.canvas` to the canvas's `window.novaMotion` (the
+ * frontend's; the editor's window has its own, see api.js):
+ *
+ *   novaMotion.config.canvas        what PHP prints for it: `vocab`
+ *                                   (Vocabulary::export()) and `mobileQuery`
+ *                                   (what "Turn off on mobile" runs under)
+ *   novaMotion.canvas.extend( fn )  attributes of an extension's own, the
+ *                                   canvas twin of `novamotion_resolve`:
+ *                                   fn( container, settings, attrs ) returns
+ *                                   name => value to add (null removes)
+ *   novaMotion.canvas.attributes( settings, { container } )
+ *                                   what PHP writes on the page for these
+ *                                   display settings (attributes/build.js)
+ *   novaMotion.canvas.settings( container )
+ *                                   an element's display settings, as PHP
+ *                                   reads them at render (attributes/settings.js)
+ *   novaMotion.canvas.preview( el, settings ) → restore()
+ *                                   play an element with settings it does not
+ *                                   have yet; restore() puts its own back
+ *   novaMotion.canvas.apply( el )   write an element's attributes now
+ *   novaMotion.canvas.flush()       re-init what waits out the debounce, now
+ *   novaMotion.canvas.rebuild( el ) an edit shown now, its Timeline rebuilt
+ *
+ * From the editor's window: document.getElementById( 'elementor-preview-iframe' )
+ * .contentWindow.novaMotion.canvas.
+ */
+import { attributes } from './attributes/build.js';
+import { displaySettings } from './attributes/settings.js';
+import { apply, extend, rules } from './canvas/bridge.js';
+import { flush, preview, rebuildNow, startDriver } from './canvas/driver.js';
+
+const novaMotion = window.novaMotion || ( window.novaMotion = {} );
+
+novaMotion.canvas = Object.assign( novaMotion.canvas || {}, {
+	extend,
+	attributes: ( settings, { container = false } = {} ) => {
+		const { vocab, mobileQuery } = novaMotion.config?.canvas || {};
+		return attributes( settings, { vocab, container, mobileQuery, rules: rules() } );
+	},
+	settings: ( container ) => displaySettings( container ),
+	preview,
+	apply,
+	flush,
+	rebuild: rebuildNow,
+} );
+
+startDriver();

@@ -63,6 +63,7 @@ export default defineConfig( {
 			input: {
 				frontend: 'assets/src/js/frontend.js',
 				editor: 'assets/src/js/editor.js',
+				canvas: 'assets/src/js/canvas.js',
 			},
 		},
 	},

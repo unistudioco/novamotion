@@ -433,8 +433,9 @@ final class Module {
 	}
 
 	/**
-	 * Load the frontend on a page that has motion, or on every page while a
-	 * site-wide feature needs it (Site\SiteMotion, at `wp_enqueue_scripts`).
+	 * Load the frontend on a page that has motion, on every page while a
+	 * site-wide feature needs it (Site\SiteMotion, at `wp_enqueue_scripts`),
+	 * and in the editor canvas (EditorAssets::enqueue_canvas()).
 	 *
 	 * Enqueued at `wp_enqueue_scripts` or while the content renders, after
 	 * `wp_head`; the script is registered for the footer, so WordPress prints
@@ -453,13 +454,14 @@ final class Module {
 		wp_enqueue_style( Assets::FRONTEND );
 
 		/**
-		 * NovaMotion's frontend is enqueued on this page: it has motion, or a
-		 * site-wide feature (smooth scrolling, smooth anchor links) is on.
+		 * NovaMotion's frontend is enqueued on this page: it has motion, a
+		 * site-wide feature (smooth scrolling, smooth anchor links) is on, or
+		 * it is the Elementor editor's canvas.
 		 *
 		 * Runs once per request, at `wp_enqueue_scripts` for a site-wide
-		 * feature or while the content renders for element motion (scripts
-		 * enqueued here print in the footer). NovaMotion Pro enqueues its own
-		 * runtime here, depending on `novamotion-frontend`.
+		 * feature and the canvas, or while the content renders for element
+		 * motion (scripts enqueued here print in the footer). NovaMotion Pro
+		 * enqueues its own runtime here, depending on `novamotion-frontend`.
 		 */
 		do_action( 'novamotion_enqueue_frontend' );
 	}
@@ -540,15 +542,21 @@ final class Module {
 	}
 
 	/**
-	 * "Turn off on mobile": run only above Elementor's mobile breakpoint.
+	 * "Turn off on mobile": run only above Elementor's mobile breakpoint, or
+	 * everywhere ('') while it is off.
 	 *
 	 * @param array<string, mixed> $settings Element display settings.
 	 */
 	private static function mobile_off_query( array $settings ): string {
-		if ( 'yes' !== ( $settings['nm_mobile_off'] ?? '' ) ) {
-			return '';
-		}
+		return 'yes' === ( $settings['nm_mobile_off'] ?? '' ) ? self::mobile_query() : '';
+	}
 
+	/**
+	 * What "Turn off on mobile" runs motion under: above Elementor's mobile
+	 * breakpoint. Public for the editor canvas, which writes the same gate
+	 * (EditorAssets::canvas_config()).
+	 */
+	public static function mobile_query(): string {
 		$mobile_max = 767;
 
 		// Elementor builds its breakpoints manager during `elementor/init`,

@@ -6,9 +6,10 @@
  * DOMContentLoaded, so an extension enqueued after this one (NovaMotion Pro)
  * has registered its types and Timeline extensions by then.
  *
- * Enqueued on pages that use motion (Elementor\Module), and on every page
- * while a site-wide feature — smooth scrolling, smooth anchor links — is on
- * (Site\SiteMotion).
+ * Enqueued on pages that use motion (Elementor\Module), on every page while
+ * a site-wide feature — smooth scrolling, smooth anchor links — is on
+ * (Site\SiteMotion), and in the Elementor editor's canvas
+ * (Elementor\EditorAssets), where the canvas entry drives it instead.
  */
 import '../css/frontend.css';
 import { novaMotion, emit } from './api.js';
@@ -26,11 +27,13 @@ function onEditorCanvas() {
 }
 
 function start() {
-	novaMotion.engine.init();
-
-	// The site-wide features stay out of the editor canvas: a smooth scroll
-	// or a hijacked link there would be in the way of editing.
+	// In the editor canvas the page-wide start is skipped: there the canvas
+	// entry re-initialises each element as Elementor renders it
+	// (canvas/driver.js), so a motion never starts twice. The site-wide
+	// features stay out too: a smooth scroll or a hijacked link would be in
+	// the way of editing.
 	if ( ! onEditorCanvas() ) {
+		novaMotion.engine.init();
 		initSmoothScroll( novaMotion.config );
 		if ( novaMotion.config.anchors?.enabled ) initAnchors( novaMotion.config.anchors );
 	}

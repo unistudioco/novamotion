@@ -1,6 +1,7 @@
 <?php
 /**
- * NovaMotion in the Elementor editor: the Motion panel.
+ * NovaMotion in the Elementor editor: the Motion panel, and motion in the
+ * canvas.
  *
  * @package NovaMotion
  */
@@ -21,20 +22,24 @@ defined( 'ABSPATH' ) || exit;
  * tables PHP renders from: the effect library (Vocabulary::export()) and the
  * easings (Easing::CURVES). Printing them rather than restating them in
  * JavaScript means a preset can never look one way in the panel and another
- * on the page.
+ * on the page. The panel's bundle also carries the conflicts explainer
+ * (assets/src/js/editor/conflicts.js), which reads the same tables.
  *
- * Only in the editor's own window: Elementor fires these hooks on its editor
- * screen, never on the site or in the canvas. The canvas half (the live
- * preview bridge) is separate.
+ * The canvas half: in Elementor's preview iframe, the frontend and the
+ * `canvas` entry (handle `novamotion-canvas`), which writes each element's
+ * attributes from its settings and plays them while you edit — Elementor
+ * draws the document being edited in JavaScript, so the render hook that
+ * writes them on the page (Module::apply_attributes()) never runs there.
+ * The canvas gets the same tables (canvas_config()).
  *
  * The panel's words are translated in JavaScript (wp.i18n, with
  * wp_set_script_translations() and Support\Translations), not printed here.
  *
  * Ported from ns-framework src/Modules/Elementor/Motion/
- * EditorAssets.php (@62ac893), the panel's part. The Timeline dock, the
- * conflicts explainer, Scroll Animation's recipes, clips and keyframes are
- * not in it (the dock and the explainer come with their own tasks; the rest
- * is NovaMotion Pro's).
+ * EditorAssets.php (@62ac893): the panel's part and print_preview_vocabulary().
+ * The Timeline dock (its own task), Scroll Animation's recipes, clips,
+ * keyframes and the keyframe route are not in it (NovaMotion Pro's). The
+ * conflicts explainer's words are translated in JavaScript, not printed.
  */
 final class EditorAssets {
 
@@ -42,6 +47,11 @@ final class EditorAssets {
 	 * The panel's script and style handle.
 	 */
 	public const HANDLE = 'novamotion-editor';
+
+	/**
+	 * The canvas script's handle.
+	 */
+	public const CANVAS = 'novamotion-canvas';
 
 	/**
 	 * Where NovaMotion Pro is described (D-30). The panel's few Pro teasers
@@ -66,6 +76,7 @@ final class EditorAssets {
 	public static function register(): void {
 		add_action( 'elementor/editor/after_enqueue_styles', array( self::class, 'enqueue_styles' ) );
 		add_action( 'elementor/editor/after_enqueue_scripts', array( self::class, 'enqueue_scripts' ) );
+		add_action( 'elementor/preview/enqueue_scripts', array( self::class, 'enqueue_canvas' ) );
 		Translations::register();
 	}
 
@@ -102,6 +113,43 @@ final class EditorAssets {
 			self::HANDLE,
 			'window.novaMotion=Object.assign(window.novaMotion||{},{config:' . self::config_json() . '});',
 			'before'
+		);
+	}
+
+	/**
+	 * In the editor canvas (Elementor's preview, `wp_enqueue_scripts`): the
+	 * frontend — the kit, the engine, and NovaMotion Pro's runtime with it
+	 * (`novamotion_enqueue_frontend`) — and the canvas script after it.
+	 *
+	 * The frontend is otherwise enqueued only when PHP renders an element
+	 * with motion, which never happens for the document being edited.
+	 */
+	public static function enqueue_canvas(): void {
+		Module::enqueue_frontend();
+
+		Assets::register( 'canvas', array( Assets::FRONTEND ) );
+		wp_enqueue_script( self::CANVAS );
+
+		$json = wp_json_encode( (object) self::canvas_config(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES );
+
+		wp_add_inline_script(
+			self::CANVAS,
+			'window.novaMotion=window.novaMotion||{};window.novaMotion.config=Object.assign(window.novaMotion.config||{},{canvas:' . ( is_string( $json ) ? $json : '{}' ) . '});',
+			'before'
+		);
+	}
+
+	/**
+	 * What the canvas writes attributes from: `novaMotion.config.canvas`.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function canvas_config(): array {
+		return array(
+			// The effect library, interactions, loops and easings PHP renders from.
+			'vocab'       => Vocabulary::export(),
+			// The gate "Turn off on mobile" writes (Module::media_query()).
+			'mobileQuery' => Module::mobile_query(),
 		);
 	}
 

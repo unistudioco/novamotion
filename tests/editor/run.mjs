@@ -22,7 +22,11 @@
  * Keyframes, Clips, Graph and dock tests are NovaMotion Pro's or the dock's
  * (Q-021). New here: ⌥M and the summary button, add / edit / remove, the
  * eye, copy / paste, Live Preview, Motion presets, the easing picture, the
- * pro-probe's kind, row and view, a late registration, and the Pro teasers.
+ * pro-probe's kind, row and view, a late registration, and the Pro teasers;
+ * the canvas (an entrance plays when added and when changed, Live Preview
+ * and the eye stop it), the conflicts explainer's lines and tab marks, the
+ * probe's conflict rule and canvas attribute, and the PHP ↔ canvas parity
+ * of every free attribute (a second draft page holds its cases).
  */
 import { createRequire } from 'node:module';
 import { execSync, execFileSync } from 'node:child_process';
@@ -715,8 +719,8 @@ test( 'Saved: the eye and Live Preview survive save and reload; the page honours
 	ok( /data-nm-motion/.test( tagOf( BTN ) ), 'the page: Live Preview off still plays on the site' );
 
 	// Reload: the editor reads them back. (What the canvas plays is the
-	// canvas bridge's, Q-020: Elementor draws the canvas in JavaScript, so
-	// the render hook's attributes never reach it.)
+	// canvas bridge's: Elementor draws the canvas in JavaScript, so the
+	// render hook's attributes never reach it — see the Canvas tests.)
 	await openEditor();
 	await until( ( i ) => !! elementor.getContainer( i ), 'the saved elements', HEAD, 20000 );
 	await openPanel( HEAD );
@@ -725,6 +729,322 @@ test( 'Saved: the eye and Live Preview survive save and reload; the page honours
 	await until( ( i ) => 'reveal' === elementor.getContainer( i ).settings.get( 'nm_type' ) && 'fade-up' === elementor.getContainer( i ).settings.get( 'nm_effect' ), 'after reload: shown again, as it was', HEAD );
 	await openPanel( BTN );
 	eq( await page.locator( '.nm-panel__shared .nm-panel__row', { hasText: 'Live Preview' } ).locator( '.nm-panel__switch' ).getAttribute( 'aria-checked' ), 'false', 'after reload: Live Preview shown off' );
+} );
+
+// ── The canvas: motion while you edit (Q-020) ───────────────────────────────
+
+/** Evaluate `body` in the editor's window with the canvas's window as `w`. */
+const inCanvas = ( body, arg ) => page.evaluate( ( [ b, a ] ) => {
+	const w = document.getElementById( 'elementor-preview-iframe' ).contentWindow;
+	return ( new Function( 'w', 'a', b ) )( w, a );
+}, [ body, arg ] );
+
+/** An element's NovaMotion attributes in a document (the canvas, or a page's HTML). */
+const READ_ATTRS = `
+	const read = ( doc, id ) => {
+		const el = doc.querySelector( '.elementor-element-' + id );
+		if ( ! el ) return null;
+		const out = {};
+		for ( const a of el.attributes ) if ( a.name.startsWith( 'data-nm-' ) ) out[ a.name ] = a.value;
+		const cls = [ 'nm-reveal-hidden', 'nm-reveal-touch' ].filter( ( c ) => el.classList.contains( c ) );
+		if ( cls.length ) out.class = cls.join( ' ' );
+		return out;
+	};`;
+
+const canvasAttrs = ( id ) => inCanvas( READ_ATTRS + 'return read( w.document, a );', id );
+
+/** Watch an element in the canvas for `ms`: its lowest and last opacity and scale, and its entrance. */
+const watchCanvas = ( id, ms ) => inCanvas( `
+	return new Promise( ( resolve ) => {
+		const t0 = performance.now();
+		let min = 1;
+		let minScale = 1;
+		const tick = () => {
+			const el = w.document.querySelector( '.elementor-element-' + a.id );
+			if ( el ) {
+				const cs = w.getComputedStyle( el );
+				min = Math.min( min, Number( cs.opacity ) );
+				const m = cs.transform.match( /matrix\\(([^,]+)/ );
+				if ( m ) minScale = Math.min( minScale, Number( m[ 1 ] ) );
+			}
+			if ( performance.now() - t0 < a.ms ) return w.requestAnimationFrame( tick );
+			resolve( { min, minScale, last: el ? Number( w.getComputedStyle( el ).opacity ) : null, attr: el?.getAttribute( 'data-nm-motion' ) || '', player: !! el?._nmEntrance } );
+		};
+		tick();
+	} );`, { id, ms } );
+
+test( 'Canvas: an entrance plays when it is added, and plays again when it changes', async () => {
+	await setSettings( PLAIN, { nm_type: 'reveal', nm_effect: 'fade-up' } );
+	const first = await watchCanvas( PLAIN, 2500 );
+	ok( /^from: \{opacity: 0, y: 40\}; duration: 0\.8;$/.test( first.attr ), 'written in the canvas, playing at once: ' + first.attr );
+	ok( first.min < 0.3 && 1 === first.last && first.player, 'it played (lowest opacity ' + first.min + ', last ' + first.last + ')' );
+
+	await setSettings( PLAIN, { nm_effect: 'zoom' } );
+	const second = await watchCanvas( PLAIN, 2500 );
+	ok( /scale: 0\.95/.test( second.attr ), 'the new effect is written: ' + second.attr );
+	ok( second.min < 0.3 && second.minScale < 0.99 && 1 === second.last, 'it played again, as the new effect (lowest opacity ' + second.min + ', scale ' + second.minScale + ')' );
+
+	if ( SHOTS ) {
+		// Mid-motion, light and dark: a slow Rise in on the Heading.
+		for ( const theme of [ 'light', 'dark' ] ) {
+			await page.evaluate( ( t ) => elementor.settings.editorPreferences.model.set( 'ui_theme', t ), theme );
+			await select( PLAIN );
+			await setSettings( PLAIN, { nm_effect: 'fade-up', nm_duration: 4 } );
+			await until( ( i ) => {
+				const el = document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i );
+				const o = el && Number( getComputedStyle( el ).opacity );
+				return el && /duration: 4;/.test( el.getAttribute( 'data-nm-motion' ) || '' ) && o > 0.15 && o < 0.7;
+			}, 'the entrance mid-motion', PLAIN );
+			await page.screenshot( { path: path.join( SHOTS, `canvas-motion-${ theme }.png` ) } );
+			await setSettings( PLAIN, { nm_duration: 0.8 } );
+			await pause( 500 );
+		}
+	}
+} );
+
+test( 'Canvas: Live Preview off stops the motion; the eye stops it; each comes back', async () => {
+	await until( ( i ) => document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?.hasAttribute( 'data-nm-motion' ), 'the Heading’s entrance in the canvas', HEAD );
+
+	await setSettings( HEAD, { nm_editor_preview: '' } );
+	await until( ( i ) => {
+		const el = document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i );
+		return el && ! el.hasAttribute( 'data-nm-motion' ) && ! el._nmEntrance && '1' === getComputedStyle( el ).opacity;
+	}, 'Live Preview off: no entrance, the Heading shown as it is', HEAD );
+
+	await setSettings( HEAD, { nm_editor_preview: 'yes' } );
+	await until( ( i ) => document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?._nmEntrance, 'Live Preview on: the entrance again', HEAD );
+
+	await openPanel( HEAD );
+	await page.locator( '.nm-panel__eye' ).first().click();
+	await until( ( i ) => {
+		const el = document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i );
+		return el && ! el.hasAttribute( 'data-nm-motion' ) && ! el._nmEntrance;
+	}, 'the eye: no entrance', HEAD );
+	await page.locator( '.nm-panel__eye' ).first().click();
+	await until( ( i ) => document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?._nmEntrance, 'the eye again: the entrance is back', HEAD );
+} );
+
+/** Open the NovaMotion section of an element in Elementor's panel, unfolded, on a tab. */
+async function openSection( id, tab ) {
+	await page.evaluate( () => localStorage.setItem( 'novaMotionFolded', '0' ) );
+	await select( id );
+	await page.evaluate( ( i ) => {
+		const c = elementor.getContainer( i );
+		$e.run( 'panel/editor/open', { model: c.model, view: c.view } );
+		const p = elementor.getPanelView().getCurrentPageView();
+		p.activateTab( 'advanced' );
+		p.activateSection( 'nm_section_motion' );
+		p.render();
+	}, id );
+	await page.locator( `#elementor-panel .elementor-control-nm_tab_${ tab }` ).first().click();
+}
+
+const slotText = ( tab ) => page.evaluate( ( t ) => [ ...document.querySelectorAll( `#elementor-panel [data-nm-warnings="${ t }"]` ) ].map( ( n ) => n.textContent.trim() ).join( ' | ' ), tab );
+const tabMark = ( tab ) => page.evaluate( ( t ) => {
+	const head = document.querySelector( `#elementor-panel .elementor-control-nm_tab_${ t }` );
+	return head ? ( head.classList.contains( 'nm-tab--clash' ) ? 'clash' : ( head.classList.contains( 'nm-tab--set' ) ? 'set' : '' ) ) : null;
+}, tab );
+
+test( 'Warnings: a real conflict is explained in its tab, and the explanation clears when it is fixed', async () => {
+	await setSettings( PLAIN, { nm_mouse_magnet: 'yes', nm_interaction: 'hover', nm_interaction_effect: 'lift' } );
+	await openSection( PLAIN, 'interaction' );
+	const text = await until( () => document.querySelector( '#elementor-panel [data-nm-warnings="interaction"]' )?.textContent.trim(), 'a warning in the Interaction tab' );
+	eq( text, 'Hover / Click is skipped here: Magnetic already drives its vertical position.', 'the line' );
+	eq( await page.evaluate( () => [ ...document.querySelectorAll( '#elementor-panel [data-nm-warnings="interaction"] b' ) ].map( ( b ) => b.textContent ) ), [ 'Hover / Click', 'Magnetic' ], 'the layers in bold' );
+	ok( await page.evaluate( () => document.querySelector( '#elementor-panel .elementor-control-nm_warn_interaction' ).getBoundingClientRect().height > 20 ), 'the slot shows' );
+	eq( await tabMark( 'interaction' ), 'clash', 'the Interaction tab is marked amber' );
+	eq( await tabMark( 'entrance' ), '', 'the Entrance tab is not marked' );
+	// What the page does is what is explained: no Hover in the canvas.
+	const attrs = await canvasAttrs( PLAIN );
+	ok( ! attrs[ 'data-nm-trigger' ] && /magnet: true/.test( attrs[ 'data-nm-mouse' ] || '' ), 'the canvas has Magnetic and no Hover: ' + JSON.stringify( attrs ) );
+
+	if ( SHOTS ) {
+		for ( const theme of [ 'light', 'dark' ] ) {
+			await page.evaluate( ( t ) => elementor.settings.editorPreferences.model.set( 'ui_theme', t ), theme );
+			await pause( 600 );
+			const slot = page.locator( '#elementor-panel .elementor-control-nm_warn_interaction' );
+			await slot.scrollIntoViewIfNeeded();
+			await page.screenshot( { path: path.join( SHOTS, `warning-${ theme }.png` ), clip: await page.locator( '#elementor-panel' ).boundingBox() } );
+		}
+	}
+
+	await setSettings( PLAIN, { nm_mouse_track: 'yes' } );
+	await until( () => /Mouse Follow and Magnetic both move this element\. Only Magnetic runs\./.test( document.querySelector( '#elementor-panel [data-nm-warnings="interaction"]' )?.textContent || '' ), 'the Mouse Follow line' );
+
+	await setSettings( PLAIN, { nm_interaction_effect: 'grow', nm_mouse_track: '' } );
+	await until( () => '' === document.querySelector( '#elementor-panel [data-nm-warnings="interaction"]' )?.innerHTML, 'the slot empty once fixed' );
+	ok( await page.evaluate( () => 0 === document.querySelector( '#elementor-panel .elementor-control-nm_warn_interaction' ).getBoundingClientRect().height ), 'the empty slot takes no room' );
+	eq( await tabMark( 'interaction' ), 'set', 'the Interaction tab is marked in use' );
+	await until( ( i ) => document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?.getAttribute( 'data-nm-trigger' ), 'the Hover back in the canvas', PLAIN );
+
+	// A pin: Sticky over the entrance, said in the Entrance and Scroll tabs.
+	await setSettings( HEAD, { nm_sticky: 'yes' } );
+	await openSection( HEAD, 'entrance' );
+	const pinned = await until( () => document.querySelector( '#elementor-panel [data-nm-warnings="entrance"]' )?.textContent.trim(), 'the pin line' );
+	ok( /^Sticky owns this element’s position, so the entrance skips its vertical position/.test( pinned ), 'the pin line: ' + pinned );
+	ok( /Sticky owns this element’s position/.test( await slotText( 'scroll' ) ), 'said in the Scroll tab too' );
+	await page.evaluate( () => localStorage.removeItem( 'novaMotionFolded' ) );
+} );
+
+test( 'Probe: its conflict rule, line and tab mark (novaMotion.conflicts) and its canvas attribute (novaMotion.canvas.extend)', async () => {
+	ok( await inCanvas( 'return !! w.novaMotionProbeCanvas;' ), 'the probe’s canvas script ran' );
+	await setSettings( PLAIN, { nm_probe_on: 'yes', nm_probe_amount: 7, nm_velocity_skew: 'yes' } );
+	const attrs = await until( ( i ) => {
+		const el = document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i );
+		return el?.getAttribute( 'data-nm-probe' ) && { probe: el.getAttribute( 'data-nm-probe' ), skew: el.getAttribute( 'data-nm-velocity-skew' ) };
+	}, 'the probe’s attribute in the canvas', PLAIN );
+	eq( attrs, { probe: 'amount: 7;', skew: null }, 'its attribute; its rule switched Scroll Speed off' );
+	const told = await page.evaluate( ( i ) => window.novaMotion.conflicts.explain( elementor.getContainer( i ) ), PLAIN );
+	eq( told.warnings.scroll.length, 2, 'two lines in the Scroll tab' );
+	ok( told.inUse.scroll, 'the Scroll tab is in use' );
+	await openSection( PLAIN, 'scroll' );
+	const text = await until( () => document.querySelector( '#elementor-panel [data-nm-warnings="scroll"]' )?.textContent.trim(), 'the Scroll tab’s lines' );
+	ok( /Scroll Speed is skipped: something else already skews this element\./.test( text ) && /Probe Wiggle takes the skew here\./.test( text ), 'the free line and the probe’s: ' + text );
+	await page.evaluate( () => localStorage.removeItem( 'novaMotionFolded' ) );
+} );
+
+// ── Parity: the canvas writes what PHP writes ───────────────────────────────
+
+const P = ( n ) => 'c' + String( n ).padStart( 6, '0' );
+const PW = ( n, settings ) => heading( P( n ), 'Case ' + n, settings );
+const PC = ( n, settings, elements = [] ) => ( { id: P( n ), elType: 'container', isInner: false, settings: Object.assign( { _title: 'Case ' + n }, settings ), elements } );
+
+/**
+ * Every free control that writes an attribute, alone and in the conflicts
+ * that change what is written (and the probe's extension). Values are stored
+ * as Elementor stores them — numbers and strings both — so PHP's casts and
+ * the canvas's have to agree.
+ */
+const PARITY = [
+	PC( 1, {}, [
+		PW( 2, { nm_type: 'reveal' } ),
+		PW( 3, { nm_type: 'reveal', nm_effect: 'zoom-up', nm_duration: '1.25', nm_delay: 0.3, nm_ease: 'expo', nm_plays: 'every' } ),
+		PW( 40, { nm_type: 'reveal', nm_effect: 'fade-left', nm_plays: 'reverse', nm_selector: " .x'y;z ", nm_position: '+=0.2' } ),
+		PW( 5, { nm_type: 'reveal', nm_effect: 'pop', nm_duration: 1.5 } ),
+		PW( 6, { nm_type: 'reveal', nm_effect: 'flip-up' } ),
+		PW( 7, { nm_type: 'reveal', nm_effect: 'swing', nm_ease: 'spring-bouncy' } ),
+		PW( 8, { nm_type: 'reveal', nm_effect: 'skew-up' } ),
+		PW( 9, { nm_type: 'reveal', nm_effect: 'blur-up', nm_mobile_off: 'yes' } ),
+		PW( 10, { nm_type: 'reveal', nm_effect: 'circle', nm_stagger: 'yes' } ),
+		PW( 11, { nm_type: 'split', nm_effect: 'fade-up-blur', nm_split_by: 'chars', nm_split_mask: 'lines', nm_stagger: 'yes', nm_stagger_duration: '0.05' } ),
+		PW( 12, { nm_type: 'split', nm_split_mask: 'bogus', nm_ease: 'no-such-ease' } ),
+		PW( 16, { nm_loop_on: 'yes' } ),
+		PW( 17, { nm_type: 'reveal', nm_loop_on: 'yes', nm_loop: 'pulse', nm_loop_reverse: 'yes', nm_loop_gap: 1.5, nm_loop_count: '3', nm_loop_offset: '0.25', nm_loop_random: 'yes', nm_loop_organic: 'yes', nm_loop_origin_x: 'left', nm_loop_origin_y: 'bottom', nm_loop_play: 'hover-pause', nm_loop_duration: 2.5, nm_loop_amount: { unit: 'px', size: 7, sizes: [] } } ),
+		PW( 18, { nm_loop_on: 'yes', nm_loop: 'shimmer', nm_loop_organic: 'yes', nm_loop_reverse: 'yes', nm_loop_amount: { unit: 'px', size: '', sizes: [] } } ),
+		PW( 20, { nm_loop_on: 'yes', nm_loop_origin_x: 'left', nm_loop_gap: 100, nm_loop_play: 'hover' } ),
+		PW( 21, { nm_interaction: 'hover' } ),
+		PW( 22, { nm_interaction: 'click', nm_interaction_effect: 'lift', nm_interaction_on: 'parent', nm_interaction_duration: '0.5', nm_interaction_ease: 'sharp', nm_interaction_hidden: 'yes', nm_interaction_hidden_touch: 'yes' } ),
+		PW( 23, { nm_interaction: 'hover', nm_interaction_effect: 'pop', nm_interaction_selector: '.img', nm_loop_on: 'yes', nm_loop: 'bob' } ),
+		PW( 24, { nm_interaction: 'hover', nm_interaction_effect: 'fade', nm_interaction_hidden: 'yes' } ),
+		PW( 25, { nm_interaction: 'hover', nm_interaction_effect: 'fade' } ),
+		PW( 26, { nm_mouse_track: 'yes', nm_mouse_track_dir: 'against', nm_mouse_track_strength: 50, nm_mouse_track_rel: 'element', nm_mouse_track_smooth: '1.2' } ),
+		PW( 27, { nm_mouse_tilt: 'yes', nm_mouse_tilt_max: 20, nm_mouse_tilt_scale: 1.1, nm_mouse_tilt_speed: '600', nm_mouse_tilt_glare: '', nm_mouse_tilt_depth: '.a;b' } ),
+		PW( 28, { nm_mouse_magnet: 'yes', nm_mouse_magnet_strength: 0.6, nm_mouse_magnet_reach: 100, nm_mouse_track: 'yes', nm_interaction: 'hover', nm_interaction_effect: 'lift', nm_loop_on: 'yes' } ),
+		PW( 29, { nm_mouse_tilt: 'yes', nm_interaction: 'hover', nm_interaction_effect: 'pop', nm_loop_on: 'yes', nm_loop: 'breathe' } ),
+		PW( 30, { nm_sticky: 'yes', nm_sticky_offset: 20, nm_sticky_offset_up: '5', nm_sticky_boundary: 'selector', nm_sticky_boundary_selector: '#end', nm_sticky_boundary_end: 'top', nm_sticky_pin_spacing: 'yes', nm_sticky_zindex: '0', nm_sticky_markers: 'yes', nm_type: 'reveal', nm_loop_on: 'yes', nm_mouse_track: 'yes' } ),
+		PW( 31, { nm_sticky: 'yes', nm_sticky_boundary: 'selector', nm_sticky_boundary_selector: '', nm_sticky_zindex: 'abc', nm_sticky_offset_up: '' } ),
+		PW( 32, { nm_velocity_skew: 'yes', nm_velocity_skew_max: 40 } ),
+		PW( 33, { nm_velocity_skew: 'yes', nm_type: 'reveal', nm_effect: 'skew-up' } ),
+		PW( 34, { nm_velocity_skew: 'yes', nm_velocity_skew_max: '', nm_mobile_off: 'yes' } ),
+		PW( 35, { nm_mobile_off: 'yes', nm_type: 'reveal', nm_effect: 'zoom', nm_loop_on: 'yes', nm_loop: 'spin', nm_interaction: 'hover', nm_mouse_tilt: 'yes', nm_sticky: 'yes' } ),
+		PW( 36, { nm_probe_on: 'yes', nm_probe_amount: '7', nm_velocity_skew: 'yes' } ),
+		PW( 37, { nm_type: 'reveal', nm_effect: 'fade', nm_editor_preview: '', nm_interaction: 'hover', nm_sticky: 'yes' } ),
+		PW( 38, { nm_type: 'reveal', nm_effect: 'clip', nm_stagger: 'yes', nm_stagger_duration: 0, nm_delay: '-1', nm_position: '' } ),
+	] ),
+	PC( 4, { nm_type: 'reveal', nm_effect: 'clip-bottom', nm_stagger: 'yes', nm_stagger_duration: 0.2, nm_delay: '0', nm_ease: 'unknown-ease' } ),
+	PC( 13, { nm_type: 'timeline', nm_timeline_trigger: 'visible', nm_timeline_replay: 'first', nm_timeline_repeat: 2, nm_timeline_hold: 1, nm_timeline_fade: '0.5', nm_timeline_gap: 0.4, nm_timeline_delay: 0.2, nm_timeline_reduced: 'fade' }, [
+		PW( 14, { nm_type: 'reveal', nm_effect: 'fade', nm_position: '<' } ),
+	] ),
+	PC( 15, { nm_type: 'timeline', nm_timeline_repeat: '-1', nm_timeline_yoyo: 'yes', nm_timeline_fade: 2, nm_timeline_hold: 40, nm_timeline_reduced: 'play', nm_timeline_replay: 'first' } ),
+	PC( 19, { nm_type: 'timeline' } ),
+	PC( 39, { nm_loop_on: 'yes', nm_loop: 'drift', nm_loop_wave: 'yes', nm_loop_wave_delay: 0.3, nm_loop_count: 150 } ),
+];
+const parityIds = () => {
+	const ids = [];
+	const walk = ( list ) => list.forEach( ( e ) => {
+		ids.push( e.id );
+		walk( e.elements || [] );
+	} );
+	walk( PARITY );
+	return ids;
+};
+
+/** The canvas's two differences from the page: no scroll or intro gate on an entrance (and its loop). */
+function canvasVersion( attrs ) {
+	const out = { ...attrs };
+	const strip = ( value, drop ) => {
+		const parts = value.split( /;\s*/ ).filter( ( p ) => p && ! drop.some( ( re ) => re.test( p ) ) );
+		return parts.length ? parts.join( '; ' ) + ';' : '';
+	};
+	[ 'data-nm-motion', 'data-nm-split' ].forEach( ( k ) => {
+		if ( out[ k ] ) out[ k ] = strip( out[ k ], [ /^scroll: true$/, /^toggleActions: /, /^intro: true$/ ] );
+	} );
+	if ( out[ 'data-nm-loop' ] ) out[ 'data-nm-loop' ] = strip( out[ 'data-nm-loop' ], [ /^intro: true$/ ] );
+	return out;
+}
+
+const sorted = ( o ) => o && Object.fromEntries( Object.entries( o ).sort( ( a, b ) => a[ 0 ].localeCompare( b[ 0 ] ) ) );
+
+let parityId = 0;
+
+test( 'Parity: for every case, the attributes PHP renders on the page are the ones the canvas writes in the editor', async () => {
+	const ids = parityIds();
+	const html = await ( await ctx.request.get( `${ SITE }/?page_id=${ parityId }&preview=true` ) ).text();
+	const php = await page.evaluate( ( [ src, list, reader ] ) => {
+		const doc = new DOMParser().parseFromString( src, 'text/html' );
+		const read = new Function( 'doc', 'id', reader + 'return read( doc, id );' );
+		return Object.fromEntries( list.map( ( id ) => [ id, read( doc, id ) ] ) );
+	}, [ html, ids, READ_ATTRS ] );
+	ok( ids.every( ( id ) => php[ id ] ), 'every case is on the page: ' + ids.filter( ( id ) => ! php[ id ] ).join( ', ' ) );
+	ok( Object.values( php ).filter( ( a ) => Object.keys( a ).length ).length >= 36, 'the page has motion on the cases' );
+
+	await page.goto( `${ SITE }/wp-admin/post.php?post=${ parityId }&action=elementor`, { timeout: 180000 } );
+	await page.waitForFunction( ( last ) => ( () => { try { return window.elementor?.getContainer?.( last ); } catch ( e ) { return false; } } )() && document.getElementById( 'elementor-preview-iframe' )?.contentWindow?.novaMotion?.canvas, P( 39 ), { timeout: 180000 } );
+	// Every element written by the bridge (it re-inits each after Elementor draws it).
+	await until( ( [ list, reader ] ) => {
+		const doc = document.getElementById( 'elementor-preview-iframe' ).contentDocument;
+		const read = new Function( 'doc', 'id', reader + 'return read( doc, id );' );
+		return list.every( ( [ id, want ] ) => ! want || Object.keys( read( doc, id ) || {} ).length );
+	}, 'the canvas written', [ ids.map( ( id ) => [ id, Object.keys( php[ id ] ).filter( ( k ) => 'data-nm-sticky' !== k && 'data-nm-velocity-skew' !== k ).length > 0 && P( 37 ) !== id ] ), READ_ATTRS ], 30000 );
+	await pause( 800 );
+
+	const editor = await page.evaluate( ( [ list, reader ] ) => {
+		const w = document.getElementById( 'elementor-preview-iframe' ).contentWindow;
+		const read = new Function( 'doc', 'id', reader + 'return read( doc, id );' );
+		return Object.fromEntries( list.map( ( id ) => {
+			const c = elementor.getContainer( id );
+			const built = w.novaMotion.canvas.attributes( w.novaMotion.canvas.settings( c ), { container: 'container' === c.model.get( 'elType' ) } );
+			return [ id, { built, dom: read( w.document, id ) } ];
+		} ) );
+	}, [ ids, READ_ATTRS ] );
+
+	const fails = [];
+	let compared = 0;
+	ids.forEach( ( id ) => {
+		const onPage = sorted( php[ id ] );
+		// The builder is the page's version; an extension's attribute (the probe's) is added by the bridge.
+		const own = { ...onPage };
+		delete own[ 'data-nm-probe' ];
+		if ( JSON.stringify( sorted( editor[ id ].built ) ) !== JSON.stringify( own ) ) {
+			fails.push( `${ id } built:\n          page   ${ JSON.stringify( own ) }\n          built  ${ JSON.stringify( sorted( editor[ id ].built ) ) }` );
+		}
+		// The canvas: the page's, minus the scroll / intro gates; with Live Preview off, only the Scroll tab.
+		let want = sorted( canvasVersion( onPage ) );
+		if ( P( 37 ) === id ) want = sorted( Object.fromEntries( Object.entries( want ).filter( ( [ k ] ) => 'data-nm-sticky' === k ) ) );
+		if ( JSON.stringify( sorted( editor[ id ].dom ) ) !== JSON.stringify( want ) ) {
+			fails.push( `${ id } canvas:\n          want   ${ JSON.stringify( want ) }\n          canvas ${ JSON.stringify( sorted( editor[ id ].dom ) ) }` );
+		}
+		compared += Object.keys( onPage ).length;
+	} );
+	console.log( `        ${ ids.length } elements, ${ compared } attributes compared` );
+	ok( ! fails.length, 'differences:\n        ' + fails.join( '\n        ' ) );
+
+	// Live Preview off: the page still plays it (above); the canvas does not.
+	eq( editor[ P( 37 ) ].dom[ 'data-nm-motion' ], undefined, 'Live Preview off: no entrance in the canvas' );
+	ok( /scroll: true/.test( php[ P( 37 ) ][ 'data-nm-motion' ] || '' ), 'Live Preview off: the page still has it' );
+
+	await openEditor();
+	await load();
 } );
 
 // ── Screenshots for a person to look at (only with --shots) ─────────────────
@@ -787,6 +1107,7 @@ for ( const signal of [ 'SIGINT', 'SIGTERM' ] ) {
 	process.on( signal, () => {
 		try {
 			if ( pageId ) wp( 'post', 'delete', String( pageId ), '--force' );
+			if ( parityId ) wp( 'post', 'delete', String( parityId ), '--force' );
 		} catch ( e ) { /* gone */ }
 		probeOff();
 		process.exit( 130 );
@@ -798,6 +1119,10 @@ pageId = Number( wp( 'post', 'create', '--post_type=page', '--post_status=draft'
 wp( 'post', 'meta', 'update', String( pageId ), '_elementor_edit_mode', 'builder' );
 wp( 'post', 'meta', 'update', String( pageId ), '_elementor_template_type', 'wp-page' );
 wp( 'post', 'meta', 'update', String( pageId ), '_elementor_data', JSON.stringify( FIXTURE ) );
+parityId = Number( wp( 'post', 'create', '--post_type=page', '--post_status=draft', '--post_title=NovaMotion parity cases (temporary)', '--porcelain' ) );
+wp( 'post', 'meta', 'update', String( parityId ), '_elementor_edit_mode', 'builder' );
+wp( 'post', 'meta', 'update', String( parityId ), '_elementor_template_type', 'wp-page' );
+wp( 'post', 'meta', 'update', String( parityId ), '_elementor_data', JSON.stringify( PARITY ) );
 
 const browser = await chromium.launch();
 ctx = await browser.newContext( { viewport: { width: 1600, height: 1000 } } );
@@ -847,6 +1172,7 @@ try {
 	await browser.close();
 	try {
 		wp( 'post', 'delete', String( pageId ), '--force' );
+		if ( parityId ) wp( 'post', 'delete', String( parityId ), '--force' );
 	} catch ( e ) { /* gone */ }
 	probeOff();
 }

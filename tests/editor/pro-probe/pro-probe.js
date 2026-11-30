@@ -68,3 +68,14 @@ panel.registerView( 'probe', {
 } );
 
 window.novaMotionProbe = { ready: true };
+
+// Its conflict layer (the twin of its `novamotion_conflict_rules` filter), a
+// line of its own in the Scroll tab, and the tab marked while it is on.
+const conflicts = window.novaMotion.conflicts;
+conflicts.label( 'probe', 'Probe Wiggle' );
+conflicts.register( ( s, resolved ) => {
+	if ( 'yes' === s.nm_probe_on && 'yes' === s.nm_velocity_skew ) resolved.off = { ...resolved.off, velocity_skew: true };
+	return resolved;
+} );
+conflicts.warn( ( s ) => ( { scroll: 'yes' === s.nm_probe_on && 'yes' === s.nm_velocity_skew ? [ { template: '%s takes the skew here.', args: [ 'Probe Wiggle' ] } ] : [] } ) );
+conflicts.inUse( ( s ) => ( { scroll: 'yes' === s.nm_probe_on } ) );
