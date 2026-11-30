@@ -1,0 +1,169 @@
+/**
+ * NovaMotion's declarative engine: starts and stops every motion type.
+ *
+ * Reads animation intent from data attributes, so the markup stays free of
+ * bespoke JS. Each type runs on the motion kit, in its own module; this file
+ * keeps a list of types, starts them, tears them down, and keeps the editor
+ * and carousels in step.
+ *
+ * Built-in types (free):
+ *
+ *   data-nm-timeline          Timelines            engine/timelines.js
+ *   data-nm-sticky            Sticky               engine/sticky.js
+ *   data-nm-motion / -split   entrances            engine/entrances.js
+ *   data-nm-trigger(-anim)    hover / click        engine/interactions.js
+ *   data-nm-loop              Then Loop            engine/loop.js
+ *
+ * Extensions (NovaMotion Pro, other plugins) add their own types with
+ * registerType() — Scroll Scenes, Scroll Animation, Keyframes… — exactly the
+ * way the built-ins below are registered. A type nobody registered is simply
+ * not started: its element is never hidden by the engine (the first-paint hold
+ * is lifted after the first pass whatever happens), so with Pro switched off
+ * a Pro effect becomes no animation, never missing content.
+ *
+ * Elementor's V4 (atomic) elements cannot carry attributes written at render
+ * time; their motion arrives in the motion map instead (engine/map.js), which
+ * is written onto them as the same attributes before the first pass.
+ *
+ * The markup's attributes are rendered afresh on every page view; only the
+ * stored Elementor settings are permanent.
+ */
+
+import { queryScoped, twinOf } from './dom.js';
+import { hydrateMap } from './map.js';
+import { initEntrances, destroyEntrances } from './entrances.js';
+import { initSticky, destroySticky } from './sticky.js';
+import { initLoops, destroyLoops } from './loop.js';
+import { initTimelines, destroyTimelines } from './timelines.js';
+import { initInteractions, destroyInteractions } from './interactions.js';
+
+/**
+ * The registered types, run in `order` (low first), then in the order they
+ * were registered.
+ *
+ * @type {Array<{ name: string, order: number, init: Function, destroy: Function, scoped: boolean, copies: string[] }>}
+ */
+const types = [];
+
+/**
+ * Register a motion type.
+ *
+ * @param {string}   name             Unique name ('timelines', 'scroll-scenes', …).
+ * @param {Object}   type
+ * @param {Function} type.init        ( root ) → start every instance in root.
+ * @param {Function} type.destroy     ( root ) → tear down every instance in root.
+ * @param {number}   [type.order]     When it starts relative to the others (default 50).
+ *                                    Timelines claim their children first (10);
+ *                                    entrances follow (40); loops last (80).
+ * @param {boolean}  [type.scoped]    Also started inside a re-rendered subtree
+ *                                    (the Elementor editor). Default true; Sticky
+ *                                    says false: a pin has no place in the canvas.
+ * @param {string[]} [type.copies]    Instance properties a carousel copy keeps
+ *                                    in time with its original (`_nmEntrance`…).
+ */
+export function registerType( name, { init, destroy, order = 50, scoped = true, copies = [] } = {} ) {
+    if ( ! name || 'function' !== typeof init || 'function' !== typeof destroy ) return;
+    const existing = types.findIndex( ( t ) => t.name === name );
+    const type = { name, order, init, destroy, scoped, copies };
+    if ( existing >= 0 ) types.splice( existing, 1, type );
+    else types.push( type );
+    types.sort( ( a, b ) => a.order - b.order );
+}
+
+/** The names of the registered types, in the order they run. */
+export const typeNames = () => types.map( ( t ) => t.name );
+
+registerType( 'timelines', { init: initTimelines, destroy: destroyTimelines, order: 10 } );
+registerType( 'sticky', { init: initSticky, destroy: destroySticky, order: 20, scoped: false } );
+registerType( 'entrances', { init: initEntrances, destroy: destroyEntrances, order: 40, copies: [ '_nmEntrance' ] } );
+registerType( 'interactions', { init: initInteractions, destroy: destroyInteractions, order: 50 } );
+registerType( 'loops', { init: initLoops, destroy: destroyLoops, order: 80, copies: [ '_nmLoop' ] } );
+
+/** Run one type, so one broken type never stops the others. */
+function run( type, fn, root ) {
+    try {
+        fn( root );
+    } catch ( error ) {
+        // eslint-disable-next-line no-console
+        console.error( `NovaMotion: the "${ type.name }" motion failed`, error );
+    }
+}
+
+/**
+ * Start every motion on the page.
+ *
+ * Entrances have been hidden since the first paint (`nm-motion-hold`, printed
+ * by Site\SiteMotion); each now stands in its starting pose, so the hold is
+ * lifted — whatever else failed.
+ */
+export function initMotionEngine() {
+    try {
+        hydrateMap();
+        types.forEach( ( type ) => run( type, type.init, document ) );
+    } finally {
+        document.documentElement.classList.remove( 'nm-motion-hold' );
+    }
+}
+
+/**
+ * Start the motion inside a subtree (an element Elementor re-rendered).
+ *
+ * Types registered with `scoped: false` (Sticky) are left out: a pin has no
+ * business running in the editor canvas.
+ *
+ * @param {Element} root
+ */
+export function initMotionEngineScoped( root ) {
+    if ( ! root ) return;
+    types.forEach( ( type ) => type.scoped && run( type, type.init, root ) );
+}
+
+/**
+ * Tear down every motion inside a subtree, so a re-init never stacks. Each
+ * type puts its elements back as they were.
+ *
+ * @param {Element} root
+ */
+export function destroyMotionEngineScoped( root ) {
+    if ( ! root ) return;
+    // Same order as the start, as before: a Timeline lets go of its children
+    // before their own types look at them.
+    types.forEach( ( type ) => run( type, type.destroy, root ) );
+}
+
+/**
+ * Start the motion in a carousel's copy of a slide, matched to the slide it
+ * was cloned from (a carousel calls this whenever it makes its copies).
+ *
+ * The copy is the same card to the visitor, so it stands where its original
+ * stands: an entrance the original has played is played in the copy too, one
+ * still waiting for the scroll waits with it, one under way carries on from
+ * the same moment. A loop keeps the same time.
+ *
+ * The carousel clones the slide as it stands, so text the original has split
+ * arrives split; it is put back first, or splitting it again would split the
+ * pieces.
+ *
+ * @param {Element} copy     The copy.
+ * @param {Element} original The slide it was cloned from.
+ */
+export function initMotionEngineCopy( copy, original ) {
+    if ( ! copy || ! original ) return;
+
+    queryScoped( copy, '[data-nm-split]' ).forEach( ( el ) => {
+        twinOf( el, copy, original )?._nmSplit?.unsplitCopy( el );
+    } );
+
+    initMotionEngineScoped( copy );
+
+    const keys = [ ...new Set( types.flatMap( ( t ) => t.copies ) ) ];
+    queryScoped( copy, '[data-nm-motion], [data-nm-split], [data-nm-loop]' ).forEach( ( el ) => {
+        const twin = twinOf( el, copy, original );
+        if ( ! twin ) return;
+
+        // Players and loops keep time with currentTime / seek().
+        keys.forEach( ( key ) => {
+            if ( el[ key ] && twin[ key ] ) el[ key ].seek( twin[ key ].currentTime );
+        } );
+    } );
+}

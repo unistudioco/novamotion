@@ -1,0 +1,497 @@
+/**
+ * Timelines on the motion kit.
+ *
+ * `data-nm-timeline`: a container whose children's entrances play on one
+ * clock:
+ * - each child starts at its Sequence Position, or right after the child
+ *   before it ends, its Delay then being the gap;
+ * - a child's Then Loop runs from its arrival until the round ends, so a
+ *   repeat rewinds it with everything else (addTimelineLoop());
+ * - Repeat / Yoyo / Repeat Delay, plus Hold (the finished round stays) and
+ *   Fade (the whole Timeline fades out at the end of a round);
+ * - started on load, or When Visible (every time or the first time);
+ * - everything on the Timeline's ONE clock: the kit tells two animations of
+ *   one element apart by when they run on one clock, so a nested timeline
+ *   (its own clock) would cancel them;
+ * - a sequence that keeps going stops costing anything while out of sight;
+ * - reduced motion: by the Timeline's Reduced Motion setting (`reduced`):
+ *   at once (the default: plays once at the reduced speed, so everything is
+ *   simply in place, no loops); 'fade' (the same order and timing at its own
+ *   speed, every move reduced to its opacity, no loops); 'play' (as designed).
+ *
+ * Delay: it applies whenever the Timeline starts from the beginning on its
+ * own — on load, each time When Visible starts it — and never for a trigger
+ * that answers the pointer (`immediate`, below).
+ *
+ * Extensions (NovaMotion Pro) add to a Timeline through extendTimelines() —
+ * never by changing this file:
+ *   child( ctx, el )             lay out a child this file does not know
+ *                                (Keyframes); return true when it did
+ *   claims( el )                 a child the extension lays out itself: it is
+ *                                not split here
+ *   row( ctx, el, row, info )    after a child's row: more moves on it (clips),
+ *                                its leave (Animation Out); may return the time
+ *                                it is gone, which ends its Then Loop there
+ *   render( tl )                 on every render of the Timeline
+ *   finish( ctx )                after the loops are added (the Outs, last)
+ *   triggers: { name: { immediate, start( api ) } }   how it starts (hover,
+ *                                click, scroll, after the page intro)
+ *   selector                     more children to collect (`[data-nm-keys]`)
+ * With no extension for a trigger — Pro switched off — a Timeline starts on
+ * load, so nothing stays in its start pose, unseen.
+ *
+ * The Timeline dock reads `_nmTimeline` (kit/handle.js, the dock's eight
+ * methods) and `_nmTimelineMap` (what plays when), redrawing on
+ * `novamotion:timeline-built`, and holds the Timeline still with `_nmDockHold`.
+ */
+import { timeline, set, scene, splitText, whenMedia, whenIntro, prefersReducedMotion, atOwnSpeed, timelineHandle } from '../kit/index.js';
+import { parseMotionAttr } from './dsl.js';
+import { queryScoped, resolveTarget, killTransition, splitTarget } from './dom.js';
+import { entranceParams, clearPose, handBackNone } from './props.js';
+import { watchShown } from './shown.js';
+import { addLoopToTimeline } from './loop.js';
+import { loopSpec, loopTargets, loopStart, loopFit } from './loop-presets.js';
+import { createPlayer } from './player.js';
+
+/** Registered extensions, in the order they were added. */
+const extensions = [];
+
+/**
+ * Add to every Timeline built from now on (see the top of this file).
+ *
+ * @param {Object} extension
+ */
+export function extendTimelines( extension ) {
+    if ( extension && ! extensions.includes( extension ) ) extensions.push( extension );
+}
+
+const TIMELINE = '[data-nm-timeline]';
+const CHILD = '[data-nm-motion], [data-nm-split]';
+const childSelector = () => [ CHILD, ...extensions.map( ( x ) => x.selector ).filter( Boolean ) ].join( ', ' );
+const claimed = ( el ) => extensions.some( ( x ) => x.claims?.( el ) );
+const triggerOf = ( name ) => {
+    for ( const x of extensions ) {
+        const t = x.triggers?.[ name ];
+        if ( t && 'function' === typeof t.start ) return t;
+    }
+    return null;
+};
+
+const positioned = ( value ) => undefined !== value && null !== value && '' !== value;
+const asArray = ( targets ) => ( Array.isArray( targets ) ? targets : [ targets ] );
+
+const splitType = ( config ) => {
+    const type = config.splitType || config.type;
+    return 'split' === type || ! type ? 'words,lines' : type;
+};
+
+/** The `from` side of every property that states one. */
+function startPoseOf( params ) {
+    const pose = {};
+    Object.entries( params ).forEach( ( [ k, v ] ) => {
+        if ( v && 'object' === typeof v && 'from' in v ) pose[ k ] = v.from;
+    } );
+    return pose;
+}
+
+/** Each target's delay, in seconds (a staggered delay is a function of it). */
+function delaysOf( params, targets ) {
+    const n = targets.length;
+    return 'function' === typeof params.delay
+        ? targets.map( ( t, i ) => Number( params.delay( t, i, n ) ) || 0 )
+        : [ Number( params.delay ) || 0 ];
+}
+
+/** What a move keeps under Reduced Motion "Fade only": its timing and its opacity. */
+const FADE_KEEPS = new Set( [ 'opacity', 'duration', 'ease', 'delay', 'onRender', 'onUpdate', 'onComplete', 'composition' ] );
+
+/**
+ * Reduce a move to its opacity, in place. A move with no opacity of its own
+ * (a clip reveal) fades `fallback` instead, so it still shows its turn.
+ */
+function opacityOnly( params, fallback ) {
+    Object.keys( params ).forEach( ( k ) => { if ( ! FADE_KEEPS.has( k ) ) delete params[ k ]; } );
+    if ( ! ( 'opacity' in params ) ) params.opacity = fallback;
+    return params;
+}
+
+/**
+ * A Timeline child's Then Loop, on the Timeline's clock, from `from` (when
+ * the element has arrived) until:
+ *   it leaves (`gone`)         the time it has, the last cycle cut short under
+ *                              its Out — a loop longer than the time the
+ *                              element is on screen still plays
+ *   it stays to the round end  whole cycles, so it rests before the repeat
+ *                              rewinds it; when not even one fits, it plays
+ *                              until the round ends, like a leaving element
+ *   nothing ends it            forever
+ *
+ * @return {?{ endless: boolean, start: number, end: number, stop: () => void }}
+ */
+function addTimelineLoop( tl, el, from, gone, roundEnd ) {
+    const spec = loopSpec( parseMotionAttr( el.getAttribute( 'data-nm-loop' ) ) );
+    if ( ! spec ) return null;
+
+    const leaves = Number.isFinite( gone );
+    const until = Math.min( gone, roundEnd );
+
+    let first = Infinity;
+    let last = -Infinity;
+    const stops = [];
+
+    loopTargets( el, spec ).forEach( ( target, i ) => {
+        const start = from + loopStart( spec, i );
+        let runs = spec.runs;
+        let stopAt = until;
+
+        if ( Number.isFinite( until ) ) {
+            const whole = loopFit( spec, start, until );
+            if ( ! leaves && whole >= 1 ) {
+                runs = whole; // whole cycles: it rests before the repeat rewinds it
+                stopAt = Infinity;
+            } else if ( until <= start ) {
+                return;
+            }
+            // Otherwise it fills the time it has, the last cycle cut short.
+        }
+
+        const loop = addLoopToTimeline( tl, target, spec, start, stopAt, runs );
+        stops.push( loop.stop );
+        first = Math.min( first, start );
+        last = Math.max( last, loop.end );
+    } );
+
+    if ( ! stops.length ) return null;
+    return { endless: ! Number.isFinite( last ), start: first, end: last, stop: () => stops.forEach( ( stop ) => stop() ) };
+}
+
+/**
+ * Lay out one Timeline's children on a fresh kit timeline.
+ *
+ * Built in three passes, because the kit decides between two animations of
+ * the same element by when they run and the order they were made: the
+ * entrances (and what extensions lay out with them), then the loops (from
+ * where the entrance lands), then the extensions' last pass (Pro's Outs: made
+ * last, an Out takes over from wherever the element is, including a loop
+ * whose last cycle it cuts short).
+ *
+ * @return {{ tl: Object, rows: Array, content: number, round: number, endless: boolean, undo: Function[] }}
+ */
+function layout( timelineEl, children, splits, o ) {
+    const renders = extensions.map( ( x ) => x.render ).filter( Boolean );
+    const tl = timeline( {
+        autoplay: false,
+        loop: o.repeat < 0 ? true : o.repeat,
+        alternate: o.yoyo,
+        loopDelay: o.repeat ? o.repeatDelay : 0,
+        delay: o.delay,
+        onRender: renders.length ? ( self ) => renders.forEach( ( render ) => render( self ) ) : undefined,
+    } );
+    const rows = [];
+    const loops = [];
+    const undo = [];
+    let anchor = 0; // where the last thing laid out ends (as before: '>')
+    let content = 0;
+    const reach = ( end ) => {
+        anchor = end;
+        content = Math.max( content, end );
+    };
+    // What an extension works with: this Timeline as it is being laid out.
+    const ctx = {
+        tl, o, rows, loops, undo, timelineEl, splits,
+        get anchor() { return anchor; },
+        get content() { return content; },
+        set content( value ) { content = value; },
+        reach,
+        positioned,
+        delaysOf,
+        startPoseOf,
+        opacityOnly,
+    };
+
+    // ── 1. Entrances ────────────────────────────────────────────────────────
+    children.forEach( ( child ) => {
+        if ( extensions.some( ( x ) => x.child?.( ctx, child ) ) ) return;
+
+        const isSplit = child.hasAttribute( 'data-nm-split' );
+        const config = parseMotionAttr( child.getAttribute( isSplit ? 'data-nm-split' : 'data-nm-motion' ) );
+        const targets = asArray( isSplit ? splits.get( child ).pieces() : resolveTarget( child, config, false ) );
+        if ( ! targets.length ) return;
+
+        killTransition( targets );
+        clearPose( targets );
+
+        // Positioned: its Delay still applies after the Position. Otherwise
+        // the Delay is the gap after the child before.
+        const placed = positioned( config.position );
+        const start = placed ? Number( config.position ) || 0 : anchor + ( Number( config.delay ) || 0 );
+        const { params, drawing } = entranceParams( placed ? config : { ...config, delay: 0 }, child );
+        delete params.autoplay;
+        if ( o.fadeOnly ) opacityOnly( params, { from: 0, to: 1 } );
+        else if ( Object.keys( drawing ).length ) set( targets, drawing );
+        const handBack = handBackNone( params, targets );
+        if ( handBack ) params.onRender = handBack;
+        tl.add( targets, params, start );
+        // Its start pose shows from now, not from its turn: an element waiting
+        // for its place in the sequence is still off-stage, never at rest.
+        const startPose = startPoseOf( params );
+        if ( Object.keys( startPose ).length ) set( targets, startPose );
+
+        const delays = delaysOf( params, targets );
+        const row = {
+            el: child,
+            split: isSplit,
+            stagger: false,
+            in: [ start + Math.min( ...delays ), start + Math.max( ...delays ) + params.duration ],
+            out: null,
+            loop: null,
+        };
+
+        // Staggered pieces: how many, how far apart, how long each — the dock
+        // draws them inside the bar.
+        const each = config.stagger ?? config.to?.stagger ?? config.from?.stagger;
+        if ( undefined !== each && null !== each ) {
+            const gap = Number( each ) || 0;
+            row.stagger = true;
+            row.pieces = {
+                n: targets.length,
+                each: gap,
+                dur: Math.max( 0, ( row.in[ 1 ] - row.in[ 0 ] ) - gap * Math.max( 0, targets.length - 1 ) ),
+                from: config.staggerFrom ?? config.to?.staggerFrom ?? config.from?.staggerFrom ?? 'start',
+                ease: config.staggerEase ?? config.to?.staggerEase ?? config.from?.staggerEase ?? '',
+            };
+        }
+        rows.push( row );
+        reach( row.in[ 1 ] );
+
+        // Extensions: more moves on this row, and when it leaves.
+        const arrived = row.in[ 1 ];
+        const info = { targets, config, arrived, owned: new Set( Object.keys( startPose ).concat( Object.keys( params ) ) ) };
+        let gone = Infinity;
+        extensions.forEach( ( x ) => {
+            const until = x.row?.( ctx, child, row, info );
+            if ( Number.isFinite( until ) ) gone = Math.min( gone, until );
+        } );
+        if ( child.hasAttribute( 'data-nm-loop' ) ) loops.push( { el: child, from: arrived, gone, row } );
+    } );
+
+    // The round's end: the last child in place, then the Hold, then the fade.
+    // Loops keep moving through the Hold (a Repeat Delay stands still).
+    const repeats = 0 !== o.repeat;
+    let round = content;
+    if ( repeats && ( o.hold > 0 || o.fade > 0 ) ) {
+        const end = content + o.hold;
+        if ( o.fade > 0 ) {
+            const own = Number( getComputedStyle( timelineEl ).opacity );
+            tl.add( timelineEl, { opacity: { from: Number.isFinite( own ) ? own : 1, to: 0 }, duration: o.fade, ease: 'power1.in' }, end );
+            undo.push( () => timelineEl.style.removeProperty( 'opacity' ) );
+        } else {
+            tl.call( () => {}, end );
+        }
+        round = end + o.fade;
+    }
+
+    // ── 2. Loops ────────────────────────────────────────────────────────────
+    let endless = false;
+    if ( ! o.reduce ) {
+        loops.forEach( ( { el, from, gone, row } ) => {
+            const loop = addTimelineLoop( tl, el, from, gone, repeats ? round : Infinity );
+            if ( ! loop ) return;
+            row.loop = [ loop.start, loop.end ];
+            undo.push( loop.stop );
+            if ( loop.endless ) endless = true;
+        } );
+    }
+
+    // ── 3. Extensions, last (an Out takes over from wherever the element is) ─
+    extensions.forEach( ( x ) => x.finish?.( ctx ) );
+
+    return { tl, rows, content, round, endless, undo };
+}
+
+/**
+ * Build one Timeline: lay it out, start it, keep it rebuilt on a re-split.
+ *
+ * @return {() => void} Teardown.
+ */
+function build( timelineEl, base ) {
+    // Reduced motion: at once (the default), 'fade' or 'play' (see the top).
+    const mode = prefersReducedMotion() ? ( { fade: 'fade', play: 'play' }[ base.reduced ] || 'once' ) : 'full';
+    const reduce = 'once' === mode || 'fade' === mode;
+    // How it starts: `scroll`, `visible` and `intro` are flags in its value;
+    // the pointer triggers travel in `on:` ('hover', 'click'), so the
+    // element's Interaction tab keeps `data-nm-trigger` to itself. Free plays
+    // 'load' and 'visible'; any other trigger comes from an extension, and
+    // without one the Timeline starts on load.
+    const named = base.scroll ? 'scroll' : ( base.visible ? 'visible' : ( base.on || ( base.intro ? 'intro' : 'load' ) ) );
+    const custom = 'load' === named || 'visible' === named ? null : triggerOf( named );
+    const trigger = custom ? named : ( 'visible' === named ? 'visible' : 'load' );
+    const o = {
+        reduce,
+        repeat: reduce ? 0 : Number( base.repeat ) || 0,
+        yoyo: ! reduce && !! base.yoyo,
+        repeatDelay: Math.max( 0, Number( base.repeatDelay ) || 0 ),
+        hold: reduce ? 0 : Math.max( 0, Number( base.hold ) || 0 ),
+        fade: reduce || base.yoyo ? 0 : Math.max( 0, Number( base.fade ) || 0 ),
+        delay: custom?.immediate ? 0 : Math.max( 0, Number( base.delay ) || 0 ),
+        fadeOnly: 'fade' === mode,
+    };
+    const repeats = 0 !== o.repeat;
+
+    const children = Array.from( timelineEl.querySelectorAll( childSelector() ) )
+        .filter( ( child ) => child.closest( TIMELINE ) === timelineEl );
+
+    const splits = new Map();
+    children.filter( ( c ) => c.hasAttribute( 'data-nm-split' ) && ! claimed( c ) ).forEach( ( child ) => {
+        const config = parseMotionAttr( child.getAttribute( 'data-nm-split' ) );
+        splits.set( child, splitText( splitTarget( child ), { type: splitType( config ), mask: config.mask } ) );
+    } );
+
+    const player = createPlayer();
+    let built = null;
+
+    const publish = () => {
+        const handle = timelineHandle( built.tl );
+        timelineEl._nmTimelinePlayer = player;
+        timelineEl._nmTimeline = handle;
+        // What plays when, for the editor's Timeline dock — read, never written back.
+        timelineEl._nmTimelineMap = {
+            tl: handle,
+            rows: built.rows,
+            repeat: o.repeat,
+            repeatDelay: o.repeatDelay,
+            content: built.content,
+            hold: repeats ? o.hold : 0,
+            fade: repeats ? o.fade : 0,
+            round: repeats ? built.round : built.content,
+            trigger,
+        };
+        // The dock redraws on this rather than polling for a new map.
+        timelineEl.dispatchEvent( new CustomEvent( 'novamotion:timeline-built', { bubbles: true } ) );
+    };
+
+    // Fade only / Play as designed: at its own speed, not the reduced one.
+    let ownSpeed = null;
+    const make = () => {
+        built = layout( timelineEl, children, splits, o );
+        if ( 'fade' === mode || 'play' === mode ) ownSpeed = atOwnSpeed( built.tl );
+        player.attach( built.tl );
+        publish();
+    };
+    const unmake = () => {
+        player.snapshot();
+        ownSpeed?.();
+        ownSpeed = null;
+        built.tl.revert();
+        built.undo.forEach( ( fn ) => fn() );
+    };
+    make();
+
+    // A re-split (fonts arriving, a width change) lays the Timeline out again
+    // on the fresh pieces, from where it was.
+    let pending = 0;
+    let first = true;
+    splits.forEach( ( split ) => split.effect( () => {
+        if ( first ) return;
+        cancelAnimationFrame( pending );
+        pending = requestAnimationFrame( () => {
+            unmake();
+            make();
+        } );
+    } ) );
+    first = false;
+
+    const anim = () => built.tl;
+    let dead = false;
+    let stopWatching = null;
+    const listeners = [];
+    const bind = ( event, handler ) => {
+        timelineEl.addEventListener( event, handler );
+        listeners.push( [ event, handler ] );
+    };
+
+    if ( custom ) {
+        // An extension's trigger (hover, click, scroll, after the intro).
+        const stop = custom.start( { el: timelineEl, base, player, anim, bind, scene, whenIntro, isDead: () => dead } );
+        if ( 'function' === typeof stop ) listeners.push( [ null, stop ] );
+    } else if ( 'visible' === trigger ) {
+        // Every time: rewound while out of sight, so it never shows its last
+        // pose for a frame before starting over. First time only: stopped
+        // where it was, and carried on from there.
+        const once = 'first' === base.replay;
+        let played = false;
+        whenIntro().then( () => {
+            if ( dead ) return;
+            stopWatching = watchShown( timelineEl, ( state ) => {
+                if ( timelineEl._nmDockHold ) return;
+                if ( 'shown' === state ) {
+                    if ( once && played ) player.resume();
+                    else player.restart();
+                    played = true;
+                } else if ( 'hidden' === state || ( 'gone' === state && once ) ) {
+                    player.pause();
+                } else if ( 'gone' === state ) {
+                    player.pause().seek( 0 );
+                }
+            } );
+        } );
+    } else {
+        player.play();
+    }
+
+    if ( 'visible' !== trigger && ( repeats || built.endless ) ) {
+        // Whatever started it, a sequence that keeps going stops costing
+        // anything while it cannot be seen.
+        let held = false;
+        stopWatching = watchShown( timelineEl, ( state ) => {
+            if ( timelineEl._nmDockHold ) return;
+            const tl = anim();
+            if ( 'gone' === state || 'hidden' === state ) {
+                if ( ! tl.paused && ! tl.completed ) {
+                    player.pause();
+                    held = true;
+                }
+            } else if ( held ) {
+                player.resume();
+                held = false;
+            }
+        } );
+    }
+
+    return () => {
+        dead = true;
+        cancelAnimationFrame( pending );
+        stopWatching?.();
+        listeners.forEach( ( [ event, handler ] ) => ( event ? timelineEl.removeEventListener( event, handler ) : handler() ) );
+        ownSpeed?.();
+        built.tl.revert();
+        built.undo.forEach( ( fn ) => fn() );
+        splits.forEach( ( split ) => split.release() );
+        delete timelineEl._nmTimelinePlayer;
+        delete timelineEl._nmTimeline;
+        delete timelineEl._nmTimelineMap;
+    };
+}
+
+/**
+ * Start every Timeline in `root`.
+ *
+ * @param {Document|Element} [root]
+ */
+export function initTimelines( root = document ) {
+    queryScoped( root, TIMELINE ).forEach( ( timelineEl ) => {
+        if ( timelineEl._nmTimelineStop ) return;
+        const base = parseMotionAttr( timelineEl.getAttribute( 'data-nm-timeline' ) );
+        timelineEl._nmTimelineStop = base.media
+            ? whenMedia( String( base.media ), () => build( timelineEl, base ) )
+            : build( timelineEl, base );
+    } );
+}
+
+/** Tear down every Timeline in `root`. */
+export function destroyTimelines( root = document ) {
+    queryScoped( root, TIMELINE ).forEach( ( el ) => {
+        el._nmTimelineStop?.();
+        delete el._nmTimelineStop;
+    } );
+}

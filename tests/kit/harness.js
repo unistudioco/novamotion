@@ -5,6 +5,9 @@
  * @62ac893); the engine's runtimes join here as they are ported.
  */
 import * as kit from '../../assets/src/js/kit/index.js';
+import * as timelines from '../../assets/src/js/engine/timelines.js';
+import '../../assets/src/js/api.js';
 
 window.kit = kit;
+window.motionTimelines = timelines;
 window.kitReady = true;

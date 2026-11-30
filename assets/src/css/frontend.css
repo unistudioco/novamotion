@@ -1,0 +1,31 @@
+/*
+ * NovaMotion's frontend styles: only what the motion itself needs to work.
+ *
+ * Wrapped in a native @layer, so any unlayered rule from a theme or Elementor
+ * wins over it: NovaMotion never decides how a site looks.
+ */
+@layer novamotion {
+	:root {
+		--nm-shimmer-color: rgb(255 255 255 / 0.6);
+	}
+
+	/* Then Loop › Shimmer: a band sliding across the element, clipped to it
+	   (engine/loop-presets.js). The band moves by transform; its strength is
+	   its opacity, set inline. */
+	.nm-shimmer {
+		position: absolute;
+		inset: 0;
+		z-index: 2;
+		overflow: hidden;
+		border-radius: inherit;
+		pointer-events: none;
+	}
+
+	.nm-shimmer__band {
+		position: absolute;
+		inset: 0;
+		background: linear-gradient(100deg, transparent 25%, var(--nm-shimmer-color) 50%, transparent 75%);
+		transform: translateX(-100%);
+		will-change: transform;
+	}
+}

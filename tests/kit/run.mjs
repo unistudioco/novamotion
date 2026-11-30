@@ -660,6 +660,259 @@ test( 'scene: the admin bar (a margin on <html>) moves where a scene starts, and
     return page;
 } );
 
+
+// The Pro probe: the source engine's hover / click triggers, registered from
+// outside through the public API — what NovaMotion Pro will do. Test-only.
+const installPointerProbe = ( page ) => page.evaluate( () => window.novaMotion.timelines.extend( {
+    triggers: {
+        hover: { immediate: true, start: ( { bind, player } ) => {
+            bind( 'mouseenter', () => player.play() );
+            bind( 'mouseleave', () => player.reverse() );
+        } },
+        click: { immediate: true, start: ( { bind, player, anim } ) => {
+            let played = false;
+            bind( 'click', () => {
+                if ( played && ! anim().reversed ) { player.reverse(); played = false; } else { player.play(); played = true; }
+            } );
+        } },
+    },
+} ) );
+const startTimelines = ( page ) => page.evaluate( () => window.motionTimelines.initTimelines( document.getElementById( 'stage' ) ) );
+const child = ( attr, id = 'c' ) => `<div class="box" id="${ id }" data-nm-motion="${ attr }"></div>`;
+
+test( 'Timeline: a child waits in its start pose for its turn', async () => {
+    const page = await fresh();
+    await setup( page, `<div data-nm-timeline="delay: 0">${ child( "from: {x: 50}; duration: 0.5; ease: 'linear'", 'a' ) }${ child( "from: {x: 100}; duration: 0.5; ease: 'linear'", 'b' ) }</div>` );
+    await startTimelines( page );
+    await step( page, 0.25 );
+    near( await txOf( page, '#b' ), 100, 0.5, 'second child off-stage while the first plays' );
+    await step( page, 0.5 ); // 0.75 s in (+ the kit's 12 ms resume step)
+    near( await txOf( page, '#a' ), 0, 0.5, 'first child landed' );
+    near( await txOf( page, '#b' ), 48, 3, 'second child halfway' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+} );
+
+test( 'Timeline Reduced Motion: Fade only keeps the order and timing, and nothing moves', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, `<div data-nm-timeline="delay: 0; reduced: 'fade'; repeat: -1">${ child( "from: {opacity: 0, y: 40}; duration: 1; ease: 'linear'", 'a' ) }${ child( "from: {opacity: 0, x: 80, scale: 0.5}; duration: 1; ease: 'linear'", 'b' ) }</div>` );
+    await startTimelines( page );
+    await step( page, 0.5 );
+    const look = ( id ) => page.evaluate( ( i ) => { const c = getComputedStyle( $( '#' + i ) ); const m = new DOMMatrixReadOnly( c.transform ); return { o: +c.opacity, x: m.m41, y: m.m42, s: m.a }; }, id );
+    let a = await look( 'a' );
+    let b = await look( 'b' );
+    near( a.o, 0.5, 0.08, `first child fading, at its own speed (${ a.o })` );
+    near( a.y, 0, 0.01, 'and not moving' );
+    near( b.o, 0, 0.01, 'second waits its turn' );
+    near( b.x, 0, 0.01, 'second does not move either' );
+    near( b.s, 1, 0.001, 'or scale' );
+    await step( page, 1.0 );
+    a = await look( 'a' );
+    b = await look( 'b' );
+    near( a.o, 1, 0.01, 'first in' );
+    near( b.o, 0.5, 0.08, `second fading in its turn (${ b.o })` );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+} );
+
+test( 'Timeline Reduced Motion: the default still shows everything at once', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, `<div data-nm-timeline="delay: 0">${ child( "from: {opacity: 0, y: 40}; duration: 1; ease: 'linear'", 'a' ) }${ child( "from: {opacity: 0, y: 40}; duration: 1; ease: 'linear'", 'b' ) }</div>` );
+    await startTimelines( page );
+    await step( page, 0.1 );
+    const o = await page.evaluate( () => [ 'a', 'b' ].map( ( i ) => +getComputedStyle( $( '#' + i ) ).opacity ) );
+    ok( o.every( ( v ) => v > 0.99 ), `both in place straight away (${ o })` );
+} );
+
+test( 'Stagger order Edges: the outer pieces lead, the centre comes last', async () => {
+    const page = await fresh();
+    const pieces = [ 1, 2, 3, 4, 5 ].map( ( n ) => `<span class="box" id="p${ n }" style="display:inline-block"></span>` ).join( '' );
+    await setup( page, `<div data-nm-timeline="delay: 0"><div id="c" data-nm-motion="from: {opacity: 0}; duration: 0.2; ease: 'linear'; stagger: 0.3; staggerFrom: 'edges'">${ pieces }</div></div>` );
+    await startTimelines( page );
+    await step( page, 0.1 );
+    const o = await page.evaluate( () => [ 1, 2, 3, 4, 5 ].map( ( n ) => +getComputedStyle( $( '#p' + n ) ).opacity ) );
+    ok( o[ 0 ] > 0.2 && o[ 4 ] > 0.2, `edges first (${ o })` );
+    ok( o[ 1 ] < 0.01 && o[ 2 ] < 0.01 && o[ 3 ] < 0.01, `the rest wait (${ o })` );
+    await step( page, 0.6 );
+    const o2 = await page.evaluate( () => [ 1, 2, 3, 4, 5 ].map( ( n ) => +getComputedStyle( $( '#p' + n ) ).opacity ) );
+    ok( o2[ 1 ] > 0.99 && o2[ 3 ] > 0.99 && o2[ 2 ] < 0.9, `then the next ring in, the centre last (${ o2 })` );
+} );
+
+test( 'Stagger Easing: the starts follow the curve instead of an even step', async () => {
+    const page = await fresh();
+    const pieces = [ 1, 2, 3 ].map( ( n ) => `<span class="box" id="q${ n }" style="display:inline-block"></span>` ).join( '' );
+    await setup( page, `<div data-nm-timeline="delay: 0"><div data-nm-motion="from: {opacity: 0}; duration: 0.2; ease: 'linear'; stagger: 0.5; staggerEase: 'smooth-in'">${ pieces }</div></div>` );
+    await startTimelines( page );
+    await step( page, 0.12 );
+    const o = await page.evaluate( () => [ 1, 2, 3 ].map( ( n ) => +getComputedStyle( $( '#q' + n ) ).opacity ) );
+    // Even, the middle piece would wait 0.5 s; on a quintic-in curve it starts almost at once.
+    ok( o[ 1 ] > 0.2, `the middle piece starts early on the curve (${ o })` );
+    ok( o[ 2 ] < 0.01, `the last still waits (${ o })` );
+} );
+
+test( 'Extension trigger: hover (the Pro probe) plays forward on enter and back on leave', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="on: 'hover'; delay: 0.5">${ child( "from: {x: 100}; duration: 1; ease: 'linear'" ) }</div>` );
+    await installPointerProbe( page );
+    await startTimelines( page );
+    await step( page, 0.3 );
+    near( await txOf( page, '#c' ), 100, 0.5, 'waits for the pointer' );
+    await page.evaluate( () => document.getElementById( 't' ).dispatchEvent( new MouseEvent( 'mouseenter' ) ) );
+    await step( page, 0.5 );
+    near( await txOf( page, '#c' ), 50, 3, 'no Delay on hover: halfway after 0.5 s' );
+    await page.evaluate( () => document.getElementById( 't' ).dispatchEvent( new MouseEvent( 'mouseleave' ) ) );
+    await step( page, 0.25 );
+    near( await txOf( page, '#c' ), 75, 3, 'leaving turns it back from where it was' );
+    await step( page, 1 );
+    near( await txOf( page, '#c' ), 100, 0.5, 'back at the start' );
+} );
+
+test( 'Extension trigger: click (the Pro probe) plays, a second click plays it back', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="on: 'click'">${ child( "from: {x: 100}; duration: 0.5; ease: 'linear'" ) }</div>` );
+    await installPointerProbe( page );
+    await startTimelines( page );
+    await page.evaluate( () => document.getElementById( 't' ).click() );
+    await step( page, 0.8 );
+    near( await txOf( page, '#c' ), 0, 0.5, 'first click plays it' );
+    await page.evaluate( () => document.getElementById( 't' ).click() );
+    await step( page, 0.8 );
+    near( await txOf( page, '#c' ), 100, 0.5, 'second click plays it back' );
+} );
+
+test( 'Timeline: Delay applies when it starts on load', async () => {
+    const page = await fresh();
+    await setup( page, `<div data-nm-timeline="delay: 0.5">${ child( "from: {x: 100}; duration: 1; ease: 'linear'" ) }</div>` );
+    await startTimelines( page );
+    await step( page, 0.4 );
+    near( await txOf( page, '#c' ), 100, 0.5, 'still waiting out the Delay' );
+    await step( page, 0.6 );
+    near( await txOf( page, '#c' ), 50, 3, 'halfway 0.5 s after the Delay' );
+} );
+
+test( 'Timeline: the dock handle reads the round and poses any moment', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="repeat: -1; hold: 0.5">${ child( "from: {x: 100}; duration: 1; ease: 'linear'" ) }</div>` );
+    await startTimelines( page );
+    const map = await page.evaluate( () => {
+        const m = document.getElementById( 't' )._nmTimelineMap;
+        return { round: m.round, content: m.content, hold: m.hold, same: m.tl === document.getElementById( 't' )._nmTimeline };
+    } );
+    near( map.round, 1.5, 0.001, 'round = content + hold' );
+    ok( map.same, 'the map hands the dock the same handle' );
+    await step( page, 1.8 );
+    near( await page.evaluate( () => document.getElementById( 't' )._nmTimeline.time() ), 0.3, 0.05, 'time() is within the current round' );
+    await page.evaluate( () => {
+        const h = document.getElementById( 't' )._nmTimeline;
+        h.pause();
+        h.time( 0.25 );
+    } );
+    await frames( page, 2 );
+    near( await txOf( page, '#c' ), 75, 0.5, 'held at the moment the dock asked for' );
+} );
+
+// ── Timeline clips (motion/clips.js) ────────────────────────────────────────
+
+test( 'Timeline: a loop does not cancel the entrance before it', async () => {
+    const page = await fresh();
+    await setup( page, `<div data-nm-timeline="delay: 0"><div class="box" id="c" data-nm-motion="from: {y: 40}; duration: 1; ease: 'linear'" data-nm-loop="type: 'float'; duration: 1; amount: 3; after: 1;"></div></div>` );
+    await startTimelines( page );
+    near( await tyOf( page, '#c' ), 40, 0.5, 'start pose' );
+    await step( page, 0.5 );
+    near( await tyOf( page, '#c' ), 20, 2, 'entrance halfway (a loop on its own clock had cancelled it)' );
+    await step( page, 0.75 );
+    ok( await tyOf( page, '#c' ) < -0.5, 'then floats' );
+} );
+
+test( 'Without an extension, a hover Timeline plays on load (Pro off: nothing stays hidden)', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="on: 'hover'">${ child( "from: {x: 100, opacity: 0}; duration: 0.5; ease: 'linear'" ) }</div>` );
+    await startTimelines( page );
+    await step( page, 1 );
+    near( await txOf( page, '#c' ), 0, 0.5, 'played to its place' );
+    near( await page.evaluate( () => +getComputedStyle( $( '#c' ) ).opacity ), 1, 0.01, 'visible' );
+    return page;
+} );
+
+test( 'Extension child kind and row hook: laid out on the Timeline\'s clock', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="delay: 0">${ child( "from: {x: 100}; duration: 0.5; ease: 'linear'", 'a' ) }<div class="box" id="k" data-nm-probe="1"></div></div>` );
+    await page.evaluate( () => {
+        window.rowsSeen = [];
+        window.novaMotion.timelines.extend( {
+            selector: '[data-nm-probe]',
+            claims: ( el ) => el.hasAttribute( 'data-nm-probe' ),
+            child: ( ctx, el ) => {
+                if ( ! el.hasAttribute( 'data-nm-probe' ) ) return false;
+                const start = ctx.anchor;
+                ctx.tl.add( el, { x: { from: 0, to: 200 }, duration: 0.5, ease: 'linear' }, start );
+                ctx.rows.push( { el, in: [ start, start + 0.5 ], out: null, loop: null } );
+                ctx.reach( start + 0.5 );
+                return true;
+            },
+            row: ( ctx, el, row ) => { window.rowsSeen.push( el.id ); },
+        } );
+    } );
+    await startTimelines( page );
+    await step( page, 0.4 );
+    near( await txOf( page, '#k' ), 0, 0.5, 'the extension child waits for its turn after the free child' );
+    await step( page, 0.8 );
+    near( await txOf( page, '#a' ), 0, 0.5, 'the free child has arrived' );
+    near( await txOf( page, '#k' ), 200, 0.5, 'the extension child played on the same clock and landed' );
+    ok( 'a' === ( await page.evaluate( () => window.rowsSeen ) ).join(), 'row hook saw the free child' );
+    return page;
+} );
+
+test( 'Engine registry: a registered type runs, a broken one does not stop the others, the hold is lifted', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="box" id="e" data-nm-motion="from: {x: 100}; duration: 0.5; ease: 'linear'"></div><div class="box" id="u" data-nm-unknown="x"></div>` );
+    const r = await page.evaluate( () => {
+        document.documentElement.classList.add( 'nm-motion-hold' );
+        window.ran = [];
+        window.novaMotion.engine.register( 'probe-broken', { order: 30, init: () => { throw new Error( 'boom' ); }, destroy: () => {} } );
+        window.novaMotion.engine.register( 'probe', { order: 90, init: ( root ) => window.ran.push( root === document ), destroy: () => {} } );
+        const errors = [];
+        const original = console.error;
+        console.error = ( ...a ) => errors.push( String( a[ 0 ] ) );
+        window.novaMotion.engine.init();
+        console.error = original;
+        return { types: window.novaMotion.engine.types(), ran: window.ran, errors, hold: document.documentElement.classList.contains( 'nm-motion-hold' ) };
+    } );
+    ok( r.types.join() === 'timelines,sticky,probe-broken,entrances,interactions,loops,probe', 'run order: ' + r.types.join() );
+    ok( r.ran[ 0 ] === true, 'the probe type ran on the document' );
+    ok( 1 === r.errors.length && /probe-broken/.test( r.errors[ 0 ] ), 'the broken type is reported: ' + r.errors.join( ' | ' ) );
+    ok( ! r.hold, 'the first-paint hold is lifted' );
+    await step( page, 1 );
+    near( await txOf( page, '#e' ), 0, 0.5, 'the built-in entrance still played after the broken type' );
+    ok( 'visible' === await page.evaluate( () => getComputedStyle( $( '#u' ) ).visibility ), 'an unknown type is left visible' );
+    return page;
+} );
+
+
+test( 'Motion map: V4 elements get their motion by interaction id, every copy, data-nm-* only', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="box" id="v" data-interaction-id="abc"></div><div class="box" id="v2" data-interaction-id="abc"></div><div class="box" id="w" data-interaction-id="zzz" data-nm-motion="from: {x: 50}; duration: 0.5; ease: 'linear'"></div>` );
+    const r = await page.evaluate( () => {
+        const map = document.createElement( 'script' );
+        map.type = 'application/json';
+        map.id = 'novamotion-map';
+        map.textContent = JSON.stringify( {
+            abc: { 'data-nm-motion': "from: {x: 100}; duration: 0.5; ease: 'linear'", onclick: 'alert(1)' },
+            zzz: { 'data-nm-motion': "from: {x: 999}; duration: 0.5; ease: 'linear'" },
+        } );
+        document.body.appendChild( map );
+        window.novaMotion.engine.init();
+        return { onclick: $( '#v' ).hasAttribute( 'onclick' ), kept: $( '#w' ).getAttribute( 'data-nm-motion' ) };
+    } );
+    ok( ! r.onclick, 'only data-nm-* attributes are written' );
+    ok( /x: 50/.test( r.kept ), 'an attribute already there is kept' );
+    await step( page, 0.25 );
+    const mid = await txOf( page, '#v' );
+    ok( mid > 1 && mid < 99, `the V4 element is entering (x = ${ mid })` );
+    near( await txOf( page, '#v2' ), mid, 0.5, 'its copy with the same id moves with it' );
+    await step( page, 1 );
+    near( await txOf( page, '#v' ), 0, 0.5, 'arrived' );
+    return page;
+} );
+
 // ── run ──────────────────────────────────────────────────────────────────────
 
 const server = await startServer();

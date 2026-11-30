@@ -1,0 +1,137 @@
+/**
+ * Motion entrances on the motion kit (G2, slice 1).
+ *
+ * `data-nm-motion` (a from / to / fromTo entrance) and `data-nm-split`
+ * (the same on split text), outside Timelines and Scroll Scenes, which still
+ * build their own children until their slice moves. Same behaviour as the
+ * motion engine's initStandaloneElements(), verified by scripts/motion-parity:
+ *
+ * - plays at once, when the page intro is over (`intro`), or when scrolled
+ *   into view (`scroll`; start 'top 85%', toggle actions, scrub, pin);
+ * - "scrolled into view" under a page transition starts watching the scroll
+ *   only once the intro is over, so what is on screen at load plays as the
+ *   page appears, not behind the cover;
+ * - a clip-path reveal hands the element back unclipped once it has opened
+ *   (a resting inset would crop its box-shadow), unless it replays;
+ * - `media` builds it only while the query matches;
+ * - split text animates its pieces, re-split when the element changes width
+ *   without replaying (see player.js).
+ *
+ * `el._nmEntrance` is the player: Then Loop and loop-carousel copies read it.
+ */
+import { scene, splitText, set, to, whenMedia, whenIntro, introPending } from '../kit/index.js';
+import { parseMotionAttr } from './dsl.js';
+import { queryScoped, resolveTarget, killTransition, splitTarget } from './dom.js';
+import { entranceParams, clearPose, handBackNone } from './props.js';
+import { createPlayer } from './player.js';
+
+export const ENTRANCE_SELECTOR = '[data-nm-motion], [data-nm-split]';
+
+const clearClip = ( targets ) => ( Array.isArray( targets ) ? targets : [ targets ] ).forEach( ( el ) => el?.style?.removeProperty( 'clip-path' ) );
+
+/**
+ * Build one element's entrance.
+ *
+ * @return {() => void} Teardown: puts the element back as it was.
+ */
+function build( child, config, isSplit ) {
+    const player = createPlayer();
+    let dead = false;
+    let split = null;
+    let sc = null;
+
+    const make = ( targets ) => {
+        killTransition( targets );
+        clearPose( targets );
+        const { params, drawing, clips } = entranceParams( config, child );
+        if ( Object.keys( drawing ).length ) set( targets, drawing );
+        if ( clips && ! config.toggleActions ) params.onComplete = () => clearClip( targets );
+        const handBack = handBackNone( params, targets ); // before the start pose is written
+        if ( handBack ) params.onRender = handBack;
+        return to( targets, params ); // paused; its start pose is on the element now
+    };
+
+    if ( isSplit ) {
+        let type = config.splitType || config.type;
+        if ( 'split' === type || ! type ) type = 'words,lines';
+        // The text element itself, not the widget wrapper (see splitTarget).
+        split = splitText( splitTarget( child ), { type, mask: config.mask } );
+        child._nmSplit = split;
+        split.effect( ( pieces ) => {
+            const anim = make( pieces );
+            player.attach( anim );
+            child.style.removeProperty( 'visibility' );
+            // Before the next re-split reverts it: remember where it was.
+            return () => {
+                player.snapshot();
+                anim.revert();
+            };
+        } );
+        // Fonts still loading: the split (and the start pose) come a moment
+        // later. Keep the text out of sight until then, never shown unposed.
+        if ( ! player.animation ) child.style.visibility = 'hidden';
+    } else {
+        player.attach( make( resolveTarget( child, config, false ) ) );
+    }
+
+    child._nmEntrance = player;
+
+    if ( config.scroll ) {
+        const options = {
+            trigger: config.trigger ? document.querySelector( config.trigger ) || child : child,
+            start: config.start ?? 'top 85%',
+            end: config.end,
+            scrub: config.scrub,
+            pin: config.pin,
+            actions: config.toggleActions ?? 'play none none none',
+            animation: player,
+        };
+        if ( ! config.scrub && introPending() ) whenIntro().then( () => { if ( ! dead ) sc = scene( options ); } );
+        else sc = scene( options );
+    } else if ( config.intro ) {
+        whenIntro().then( () => { if ( ! dead ) player.play(); } );
+    } else {
+        player.play();
+    }
+
+    return () => {
+        dead = true;
+        sc?.kill();
+        player.animation?.revert();
+        split?.release();
+        child.style.removeProperty( 'visibility' );
+        delete child._nmSplit;
+        delete child._nmEntrance;
+    };
+}
+
+/**
+ * Start every entrance in `root` (the document, or an element Elementor
+ * re-rendered).
+ *
+ * @param {Document|Element} [root]
+ */
+export function initEntrances( root = document ) {
+    queryScoped( root, ENTRANCE_SELECTOR ).forEach( ( child ) => {
+        if ( child.closest( '[data-nm-scroll]' ) || child.closest( '[data-nm-timeline]' ) ) return;
+        if ( child._nmEntranceStop ) return; // already running: never stack
+
+        const isSplit = child.hasAttribute( 'data-nm-split' );
+        const config = parseMotionAttr( child.getAttribute( isSplit ? 'data-nm-split' : 'data-nm-motion' ) );
+        child._nmEntranceStop = config.media
+            ? whenMedia( String( config.media ), () => build( child, config, isSplit ) )
+            : build( child, config, isSplit );
+    } );
+}
+
+/**
+ * Tear down every entrance in `root`, putting the elements back as they were.
+ *
+ * @param {Document|Element} [root]
+ */
+export function destroyEntrances( root = document ) {
+    queryScoped( root, ENTRANCE_SELECTOR ).forEach( ( el ) => {
+        el._nmEntranceStop?.();
+        delete el._nmEntranceStop;
+    } );
+}
