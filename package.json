@@ -9,7 +9,8 @@
     "dev": "vite",
     "build": "vite build",
     "test:kit": "node tests/kit/run.mjs",
-    "test:editor": "node tests/editor/run.mjs"
+    "test:editor": "node tests/editor/run.mjs",
+    "test:php": "bash tests/php/run.sh"
   },
   "devDependencies": {
     "vite": "^8.3.8"

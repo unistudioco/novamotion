@@ -42,6 +42,10 @@
  *   novaMotion.editor                  selected, get, write, writeMany, controlsOf,
  *                                      visible, timelineOf, replay
  *   novaMotion.clipboard               has, copy, paste, reset, targets, typeHasMotion
+ *   novaMotion.spec                    the Motion Spec: read, write, validate, describe,
+ *                                      context, toSettings, fromSettings, register,
+ *                                      registerType (spec/README.md)
+ *   novaMotion.canvas.preview( id, spec )   play a Spec in the canvas without saving
  *
  * From the editor, the canvas's object is
  * document.getElementById( 'elementor-preview-iframe' ).contentWindow.novaMotion.

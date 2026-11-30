@@ -669,6 +669,10 @@ export function build() {
 		open,
 		close: () => shell.close(),
 		refresh: () => data()?.refresh(),
+		go: ( id ) => {
+			const d = data();
+			if ( d && ( 'list' === id || viewOf( id ) ) ) d.go( id );
+		},
 		touch: () => {
 			const d = data();
 			if ( d ) d.rev++;

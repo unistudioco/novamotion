@@ -2,12 +2,16 @@
  * Copy / Paste / Remove effects: `novaMotion.clipboard`, for the panel's
  * footer, its right-click group and its shortcuts (menu.js).
  *
- * Copy takes every control in the element's NovaMotion section — all three
- * tabs, every device, with its dynamic tags and global colours — so Paste
- * gives the target exactly the source's motion: a control the source left at
- * its default goes back to the default on the target too. Controls the target
- * does not have (a Container's own on a widget) are left out. NovaMotion
- * Pro's controls sit in the same section, so they travel with the rest.
+ * The clipboard holds a Motion Spec (spec/README.md): Copy reads the
+ * element's whole motion as one — all three tabs, global colours included —
+ * and Paste writes it, so the target gets exactly the source's motion: a
+ * setting the source left at its default goes back to the default on the
+ * target too. Settings the target does not have (a Container's own on a
+ * widget) are left out. A Spec is validated before it is written, so a
+ * clipboard from another version or another site can only write what this
+ * one accepts. NovaMotion Pro's settings travel because Pro claims them in
+ * the Spec (`novamotion_spec_schema`); a setting nobody claims is not
+ * copied, and Paste puts it back to its default like any other.
  *
  * Kept in elementorCommon.storage like Elementor's own clipboard, so it
  * carries across pages and browser tabs of this site.
@@ -17,6 +21,9 @@
  */
 import { __ } from '../lib/i18n.js';
 import { SECTION, writeMany } from './elementor.js';
+import { nodeOf } from '../spec/index.js';
+import { toSettings } from '../spec/map.js';
+import { validate } from '../spec/validate.js';
 
 const CLIPBOARD = 'novaMotionClipboard';
 const TYPE = 'nm-motion';
@@ -33,21 +40,11 @@ function motionControls( container ) {
 
 function clipboard() {
 	const data = storage()?.get( CLIPBOARD );
-	return data && TYPE === data.type ? data : null;
+	return data && TYPE === data.type && data.spec && 'object' === typeof data.spec ? data : null;
 }
 
 function copyMotion( container ) {
-	const dynamic = container.settings.get( '__dynamic__' ) || {};
-	const globals = container.settings.get( '__globals__' ) || {};
-	const data = { type: TYPE, settings: {}, dynamic: {}, globals: {} };
-
-	motionControls( container ).forEach( ( name ) => {
-		data.settings[ name ] = clone( container.settings.get( name ) );
-		if ( dynamic[ name ] ) data.dynamic[ name ] = dynamic[ name ];
-		if ( globals[ name ] ) data.globals[ name ] = globals[ name ];
-	} );
-
-	storage()?.set( CLIPBOARD, data );
+	storage()?.set( CLIPBOARD, { type: TYPE, spec: Object.assign( { spec: 1 }, nodeOf( container ) ) } );
 
 	// After the menu closes: a toast shown while the menu's action runs keeps
 	// the menu from hiding, and the next right-click opens a second.
@@ -57,32 +54,32 @@ function copyMotion( container ) {
 }
 
 /**
- * The values Paste writes to one target: every Motion control it has, plus
- * its `__dynamic__` and `__globals__` with the Motion keys swapped for the
- * source's — an unlinked global is '' (how Elementor stores "not linked").
+ * The values Paste writes to one target: every Motion control it has — from
+ * the Spec, or its default when the Spec has nothing for it — plus its
+ * `__dynamic__` and `__globals__` with the Motion keys swapped for the
+ * source's: an unlinked global is '' (how Elementor stores "not linked"); no
+ * Motion setting takes a dynamic tag, so any on the target is removed.
  */
-function pasteValues( target, data ) {
+function pasteValues( target, settings ) {
 	const controls = target.settings.controls;
+	const want = settings.__globals__ || {};
 	const dynamic = clone( target.settings.get( '__dynamic__' ) || {} );
 	const globals = clone( target.settings.get( '__globals__' ) || {} );
 	const changed = { dynamic: false, globals: false };
 	const values = {};
 
 	motionControls( target ).forEach( ( name ) => {
-		values[ name ] = clone( Object.prototype.hasOwnProperty.call( data.settings, name ) ? data.settings[ name ] : controls[ name ].default );
+		values[ name ] = clone( Object.prototype.hasOwnProperty.call( settings, name ) ? settings[ name ] : controls[ name ].default );
 
-		if ( data.dynamic[ name ] && dynamic[ name ] !== data.dynamic[ name ] ) {
-			dynamic[ name ] = data.dynamic[ name ];
-			changed.dynamic = true;
-		} else if ( ! data.dynamic[ name ] && dynamic[ name ] ) {
+		if ( dynamic[ name ] ) {
 			delete dynamic[ name ];
 			changed.dynamic = true;
 		}
 
-		if ( data.globals[ name ] && globals[ name ] !== data.globals[ name ] ) {
-			globals[ name ] = data.globals[ name ];
+		if ( want[ name ] && globals[ name ] !== want[ name ] ) {
+			globals[ name ] = want[ name ];
 			changed.globals = true;
-		} else if ( ! data.globals[ name ] && globals[ name ] ) {
+		} else if ( ! want[ name ] && globals[ name ] ) {
 			globals[ name ] = '';
 			changed.globals = true;
 		}
@@ -116,13 +113,15 @@ function syncLinks( container ) {
  * colours included. (Elementor's own dynamic and globals commands would each
  * log a step of their own.)
  */
-function pasteMotion( targets ) {
-	const data = clipboard();
-	if ( ! data || ! targets.length ) return;
+function pasteMotion( targets, spec = clipboard()?.spec ) {
+	if ( ! spec || ! targets.length ) return;
+	const checked = validate( spec );
+	if ( ! checked.ok ) return;
+	const settings = toSettings( checked.spec );
 
 	const multi = {};
 	targets.forEach( ( target ) => {
-		multi[ target.id ] = pasteValues( target, data );
+		multi[ target.id ] = pasteValues( target, settings );
 	} );
 
 	writeMany( targets, multi );
@@ -172,16 +171,11 @@ function typeHasMotion( model ) {
 
 /**
  * Every Motion control back to its default, on each target: what "Remove
- * effects" does. A paste of nothing, so it is one undo step like a paste.
+ * effects" does. A paste of the empty Spec, so it is one undo step like a
+ * paste.
  */
 function resetMotion( targets ) {
-	const saved = storage()?.get( CLIPBOARD );
-	storage()?.set( CLIPBOARD, { type: TYPE, settings: {}, dynamic: {}, globals: {} } );
-	try {
-		pasteMotion( targets );
-	} finally {
-		storage()?.set( CLIPBOARD, saved );
-	}
+	pasteMotion( targets, { spec: 1 } );
 }
 
 /**

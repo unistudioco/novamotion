@@ -9,6 +9,17 @@
  * timing: its place in the sequence and its Timeline settings are not part of
  * it.
  *
+ * Animation In and Then Loop are kept as a Motion Spec (spec/README.md):
+ * the In is the Spec's `entrance` without `at` / `position`, the Loop its
+ * `loop` (switched on). Paste validates it and replaces that part of the
+ * target only. An extension's In settings travel when it claims them under
+ * `entrance.` in the Spec.
+ *
+ * Timing stays the rows' played spans, not a Spec: a row that follows the
+ * one before has no `at` of its own, and a staggered bar is longer than its
+ * Duration — the spans say what plays, and commit.js turns each into the
+ * settings that make it on the target.
+ *
  * Timing is every row's place and length, in order, from one Timeline to
  * another: the second plays to the first's rhythm, keeping its own looks.
  *
@@ -24,8 +35,9 @@
  * pasteTiming). Scroll Animation and Out are NovaMotion Pro's.
  */
 import { __ } from '../../lib/i18n.js';
-import { controlsOf } from '../elementor.js';
 import { batch, nameOf, setting, write } from './glue.js';
+import { nodeOf, settingsFor } from '../../spec/index.js';
+import { validate } from '../../spec/validate.js';
 import { partEntries, partOf } from './registry.js';
 import { settingsOf } from './commit.js';
 import { state, ui } from './state.js';
@@ -41,65 +53,70 @@ export function partName( part ) {
 	return partOf( part )?.label || '';
 }
 
-/** What was copied, { part, from, settings }, or null. */
+/** What was copied, { part, from, spec } (a registered part: { part, from, settings }), or null. */
 export function clipboard() {
 	try {
 		const clip = JSON.parse( window.localStorage.getItem( CLIP ) || 'null' );
-		return clip && clip.part && clip.settings ? clip : null;
+		return clip && clip.part && ( clip.spec || clip.settings ) ? clip : null;
 	} catch ( e ) {
 		return null;
 	}
 }
 
 /**
- * The settings that make up one part. Animation In is the Entrance tab minus
- * its Then Loop, its Timeline settings and its place in the sequence
- * (pasting a look keeps the target's timing); Then Loop is all of its own
- * controls. A registered part says its own.
- *
- * @param {Object} entry
- * @param {string} part
- * @return {{ keys: string[], on?: Record<string, any> }}
+ * How the free parts are written back: which part of the Spec each replaces.
+ * The In leaves its place in the sequence alone (pasting a look keeps the
+ * target's timing).
  */
-function partKeys( entry, part ) {
-	if ( 'in' !== part && 'loop' !== part ) {
-		const own = partOf( part )?.copy?.( entry );
-		return own && Array.isArray( own.keys ) ? own : { keys: [] };
-	}
+const SPEC_PARTS = {
+	in: { scope: [ 'entrance' ], except: [ 'entrance.at' ] },
+	loop: { scope: [ 'loop' ] },
+};
 
-	const controls = controlsOf( entry.container );
-	const skip = [ 'raw_html', 'heading', 'divider', 'notice', 'alert', 'button', 'deprecated_notice' ];
-	const keys = Object.keys( controls ).filter( ( name ) => {
-		const control = controls[ name ];
-		if ( ! control || skip.includes( control.type ) ) return false;
-		if ( 'loop' === part ) return 0 === name.indexOf( 'nm_loop' );
-		return 0 === name.indexOf( 'nm_' )
-			&& 'nm_tab_entrance' === control.inner_tab
-			&& ! /^nm_(loop|leave|timeline|position|editor_preview)/.test( name );
-	} );
-	// Turning a part on travels with it: a loop that was off when copied
-	// still pastes as on.
-	return { keys, on: 'loop' === part ? { nm_loop_on: 'yes' } : {} };
+/** A free part as a Spec: the In's `entrance` (no `at`), or the `loop`, switched on. */
+function partSpec( entry, part ) {
+	const node = nodeOf( entry.container );
+	if ( 'in' === part ) {
+		const entrance = Object.assign( {}, node.entrance || {} );
+		delete entrance.at;
+		delete entrance.position;
+		return { spec: 1, entrance };
+	}
+	// Turning a part on travels with it: a loop that was off when copied still pastes as on.
+	return { spec: 1, loop: Object.assign( {}, node.loop || {}, { on: true } ) };
 }
 
-export function copyPart( entry, part ) {
-	const { keys, on } = partKeys( entry, part );
+/** A registered part's settings, from its copy(): the keys that make it up, and what to switch on. */
+function partSettings( entry, part ) {
+	const own = partOf( part )?.copy?.( entry );
 	const settings = {};
-	keys.forEach( ( key ) => {
+	( own && Array.isArray( own.keys ) ? own.keys : [] ).forEach( ( key ) => {
 		const value = setting( entry.container, key );
 		if ( undefined !== value ) settings[ key ] = JSON.parse( JSON.stringify( value ) );
 	} );
-	Object.assign( settings, on || {} );
+	return Object.assign( settings, ( own && own.on ) || {} );
+}
+
+export function copyPart( entry, part ) {
+	const clip = { part, from: nameOf( entry.container ) };
+	if ( SPEC_PARTS[ part ] ) clip.spec = partSpec( entry, part );
+	else clip.settings = partSettings( entry, part );
 
 	try {
-		window.localStorage.setItem( CLIP, JSON.stringify( { part, from: nameOf( entry.container ), settings } ) );
+		window.localStorage.setItem( CLIP, JSON.stringify( clip ) );
 	} catch ( e ) {}
 }
 
 export function pastePart( entry ) {
 	const clip = clipboard();
 	if ( ! clip ) return;
-	write( entry.container, clip.settings );
+	let settings = clip.settings || null;
+	if ( clip.spec && SPEC_PARTS[ clip.part ] ) {
+		const checked = validate( clip.spec );
+		settings = checked.ok ? settingsFor( entry.container, checked.spec, SPEC_PARTS[ clip.part ] ) : null;
+	}
+	if ( ! settings ) return;
+	write( entry.container, settings );
 	state.active = { id: entry.container.id, part: clip.part };
 }
 

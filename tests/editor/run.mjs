@@ -39,6 +39,7 @@
 import { createRequire } from 'node:module';
 import { execSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -1973,6 +1974,254 @@ test( 'Dock editing: a registered part is dragged, committed, copied and deleted
 	eq( await setting( DB, 'nm_probe_shifted' ), '0.05', 'the part added what moves with the element' );
 } );
 
+
+// ── The Motion Spec (Q-044) ─────────────────────────────────────────────────
+
+const spec = ( body, arg ) => page.evaluate( ( [ b, a ] ) => ( new Function( 's', 'a', b ) )( window.novaMotion.spec, a ), [ body, arg ] );
+/** Every setting of an element, as Elementor holds it (for exact before / after). */
+const snapshot = ( ids ) => page.evaluate( ( list ) => list.map( ( i ) => JSON.stringify( elementor.getContainer( i ).settings.toJSON() ) ), ids );
+const historyTitles = () => page.evaluate( () => elementor.documents.getCurrent().history.getItems().filter( ( item ) => ! item.get( 'editing_started' ) ).map( ( item ) => item.get( 'title' ) ) );
+/** A value with its object keys in order, for comparing PHP's JSON with JavaScript's. */
+const ordered = ( v ) => JSON.parse( JSON.stringify( v, ( k, x ) => ( x && 'object' === typeof x && ! Array.isArray( x ) ? Object.fromEntries( Object.entries( x ).sort( ( a, b ) => a[ 0 ].localeCompare( b[ 0 ] ) ) ) : x ) ) );
+/** NovaMotion\Spec in PHP (the dev site, the probe active), on a Spec from here. */
+function phpSpec( method, value ) {
+	const file = path.join( fs.mkdtempSync( path.join( os.tmpdir(), 'nm-spec-' ) ), 'in.json' );
+	try {
+		fs.writeFileSync( file, JSON.stringify( value ) );
+		const code = `echo wp_json_encode( NovaMotion\\Spec::${ method }( json_decode( file_get_contents( ${ JSON.stringify( file ) } ), true ) ) );`;
+		const out = execFileSync( 'wp', [ `--path=${ WP_PATH }`, '--allow-root', '--quiet', '--exec=define( "REST_REQUEST", true );', 'eval', code ], { encoding: 'utf8', stdio: [ 'ignore', 'pipe', 'ignore' ] } );
+		return JSON.parse( out.slice( out.indexOf( '{' ) ) );
+	} finally {
+		fs.rmSync( path.dirname( file ), { recursive: true, force: true } );
+	}
+}
+
+test( 'Spec: read() matches the panel — the effects it lists, the values its rows show, a Timeline’s children in order', async () => {
+	await openPanel( DC, 'appear' );
+	const s = await spec( 'return s.read( a );', DC );
+	eq( s, { spec: 1, element: DC, entrance: { type: 'reveal', effect: 'fade', duration: 1, at: 1.5 }, loop: { on: true } }, 'the Spec of C' );
+	// Each row the panel shows for the Appear effect has the value the Spec says (or its default).
+	const rows = await panel( 'return d.editGroups.flatMap( ( g ) => g.rows ).filter( ( r ) => r.name && ! r.name.startsWith( "@" ) ).map( ( r ) => [ r.name, r.value ] );' );
+	ok( rows.length >= 5, 'the panel shows the Appear rows: ' + rows.map( ( r ) => r[ 0 ] ).join( ', ' ) );
+	const fields = await spec( 'return s.describe().fields;' );
+	const byKey = Object.fromEntries( fields.map( ( f ) => [ f.key, f ] ) );
+	for ( const [ name, value ] of rows ) {
+		const f = byKey[ name ];
+		if ( ! f ) continue;
+		const at = f.path.split( '.' ).reduce( ( o, p ) => ( o && 'object' === typeof o ? o[ p ] : undefined ), s );
+		if ( 'position' === f.base ) {
+			eq( String( at ), String( value ), `${ name } (${ f.path })` );
+		} else if ( 'bool' === f.base ) {
+			eq( undefined === at ? f.default : at, value === f.on, `${ name } (${ f.path })` );
+		} else {
+			eq( undefined === at ? f.default : at, '' === value ? null : value, `${ name } (${ f.path })` );
+		}
+	}
+	await panel( 'd.go( "list" );' );
+	eq( await effectNames( [ 'Fade', 'Float' ] ), [ 'Fade', 'Float' ], 'the panel lists the entrance and the loop the Spec has' );
+
+	const t = await spec( 'return s.read( a );', DOCK );
+	eq( t.entrance, { type: 'timeline' }, 'the Timeline' );
+	eq( t.children.map( ( c ) => c.element ), [ DA, DB, DC ], 'its children, in page order' );
+	eq( t.children[ 0 ].entrance, { type: 'reveal', effect: 'fade', duration: 1 }, 'A follows (no at)' );
+	eq( t.children[ 1 ].entrance.at, 0.8, 'B starts at 0.8' );
+	eq( ( await spec( 'return s.read( a );', PLAIN ) ), { spec: 1, element: PLAIN }, 'no motion: an empty Spec' );
+} );
+
+test( 'Spec: write() applies a Timeline of three children as ONE undo step with its label, and one undo restores exactly (through the probe, as Pro will)', async () => {
+	const ids = [ DOCK, DA, DB, DC ];
+	const before = await snapshot( ids );
+	const steps = ( await historyTitles() ).length;
+	const result = await page.evaluate( ( [ host, a, b, c ] ) => window.novaMotionProbe.applySpec( host, {
+		spec: 1,
+		entrance: { type: 'timeline' },
+		timeline: { trigger: 'visible', repeat: -1, hold: 1 },
+		children: [
+			{ element: a, entrance: { type: 'reveal', effect: 'fade-up', at: 0, duration: 0.6, ease: 'smooth' } },
+			{ element: b, entrance: { type: 'reveal', effect: 'blur-in', at: 0.25, duration: 0.5, ease: 'smooth' } },
+			{ element: c, entrance: { type: 'split', effect: 'fade-up', at: 0.5, stagger: { on: true, each: 0.05 } }, loop: { on: true, motion: 'pulse' } },
+		],
+	} ), ids );
+	eq( [ result.ok, result.changed, result.issues ], [ true, 4, [] ], 'written, four elements, no issues' );
+	eq( [ await setting( DOCK, 'nm_timeline_trigger' ), await setting( DOCK, 'nm_timeline_repeat' ), await setting( DOCK, 'nm_timeline_hold' ) ], [ 'visible', -1, 1 ], 'the Timeline’s own settings' );
+	eq( [ await setting( DA, 'nm_effect' ), await setting( DA, 'nm_position' ), await setting( DA, 'nm_duration' ), await setting( DA, 'nm_ease' ) ], [ 'fade-up', '0', 0.6, 'smooth' ], 'A' );
+	eq( [ await setting( DB, 'nm_effect' ), await setting( DB, 'nm_position' ) ], [ 'blur-in', '0.25' ], 'B' );
+	eq( [ await setting( DC, 'nm_type' ), await setting( DC, 'nm_stagger' ), await setting( DC, 'nm_stagger_duration' ), await setting( DC, 'nm_loop' ), await setting( DC, 'nm_duration' ) ], [ 'split', 'yes', 0.05, 'pulse', 0.8 ], 'C: replaced whole (its Duration back to the default)' );
+	const titles = await historyTitles();
+	eq( titles.length, steps + 1, 'one history step' );
+	eq( titles[ 0 ], 'AI: Probe timeline', 'titled with the label' );
+	eq( await spec( 'return s.read( a ).children.map( ( c ) => c.entrance.at );', DOCK ), [ 0, 0.25, 0.5 ], 'read back' );
+
+	await undo();
+	await until( ( i ) => 'autoplay' === elementor.getContainer( i ).settings.get( 'nm_timeline_trigger' ), 'one undo', DOCK );
+	eq( await snapshot( ids ), before, 'every setting of all four exactly as before' );
+
+	// Nothing to change: no step at all. Refused when strict and the Spec has issues.
+	const again = await spec( 'return s.write( a, s.read( a ), { label: "Same" } );', DOCK );
+	eq( [ again.ok, again.changed ], [ true, 0 ], 'writing what is there changes nothing' );
+	const strict = await spec( 'return s.write( a, { spec: 1, entrance: { effect: "nope" } }, { strict: true } );', HEAD );
+	eq( [ strict.ok, strict.issues.map( ( i ) => i.code ) ], [ false, [ 'unknown' ] ], 'strict refuses a Spec with issues' );
+	eq( await setting( HEAD, 'nm_effect' ), 'fade-up', 'and writes nothing' );
+	const outside = await spec( 'return s.write( a.host, { spec: 1, entrance: { type: "timeline" }, children: [ { element: a.out, entrance: { type: "reveal" } } ] } );', { host: TL, out: HEAD } );
+	eq( outside.issues.map( ( i ) => i.path + ':' + i.code ), [ 'children.0.element:not-found' ], 'a child outside the host is left out' );
+	eq( await setting( HEAD, 'nm_effect' ), 'fade-up', 'and not written' );
+	const merged = await spec( 'return s.write( a, { spec: 1, entrance: { duration: 2 } }, { mode: "merge" } );', HEAD );
+	eq( [ merged.changed, await setting( HEAD, 'nm_duration' ), await setting( HEAD, 'nm_type' ) ], [ 1, 2, 'reveal' ], 'merge changes only what it names' );
+} );
+
+test( 'Spec: describe() lists every free effect, easing, loop and field from PHP, and marks the parts that need Pro', async () => {
+	const d = await spec( 'return s.describe();' );
+	const vocab = await page.evaluate( () => window.novaMotion.config.vocab );
+	eq( d.spec, 1, 'version' );
+	eq( Object.keys( d.effects ), Object.keys( vocab.presets ), 'every effect of the library' );
+	eq( Object.keys( d.easings ), Object.keys( vocab.ease ), 'every easing' );
+	eq( Object.keys( d.loops ), Object.keys( vocab.loops ), 'every loop' );
+	eq( Object.keys( d.interactions ), Object.keys( vocab.interactions ), 'every Hover / Click effect' );
+	eq( d.effects[ 'fade-up' ], { label: 'Fade Up', group: 'fade', from: { opacity: 0, y: 40 } }, 'an effect: its label, group and start' );
+	const f = Object.fromEntries( d.fields.map( ( x ) => [ x.path, x ] ) );
+	eq( [ f[ 'entrance.duration' ].min, f[ 'entrance.duration' ].max, f[ 'entrance.duration' ].default ], [ 0.1, 5, 0.8 ], 'limits from the control' );
+	eq( f[ 'timeline.trigger' ].options.map( ( o ) => o.value ), [ 'autoplay', 'visible' ], 'the free triggers' );
+	ok( d.fields.filter( ( x ) => x.key.startsWith( 'nm_probe' ) ).every( ( x ) => x.pro ), 'the probe’s parts are marked Pro' );
+	ok( d.fields.filter( ( x ) => ! x.key.startsWith( 'nm_probe' ) ).every( ( x ) => ! x.pro ), 'free fields are not' );
+	eq( d.pro, [ 'probe.on', 'probe.amount', 'probe.mode', 'entrance.tracks' ], 'the Pro list' );
+	eq( f[ 'entrance.tracks' ].type, 'probe-tracks', 'a part with a type of its own' );
+	const registered = await spec( 'const r = s.register( "probe.note", { key: "nm_probe_note", type: "text", pro: true } ); return [ r, s.register( "entrance.type", { key: "nm_x", type: "text" } ), s.describe().pro.includes( "probe.note" ) ];' );
+	eq( registered, [ true, false, true ], 'a part claimed from JavaScript is listed; a free path cannot be taken' );
+} );
+
+test( 'Spec: context() returns the element’s tree — kinds, names, text, sizes and positions in the canvas, and when each child plays', async () => {
+	await until( ( i ) => document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?._nmTimelineMap, 'the Timeline built in the canvas', DOCK, 10000 );
+	const c = await spec( 'return s.context( a );', DOCK );
+	eq( [ c.element, c.tree.type, c.tree.name, c.tree.motion ], [ DOCK, 'container', 'Dock sequence', true ], 'the host' );
+	eq( c.tree.children.map( ( k ) => [ k.element, k.widget, k.text, k.motion ] ), [ [ DA, 'heading', 'Dock A', true ], [ DB, 'heading', 'Dock B', true ], [ DC, 'heading', 'Dock C', true ] ], 'its children' );
+	const r = c.tree.children[ 1 ].rect;
+	ok( r && r.width > 100 && r.height > 10 && r.y > c.tree.children[ 0 ].rect.y, 'sizes and positions in the canvas: ' + JSON.stringify( r ) );
+	eq( c.tree.timeline.rows.map( ( row ) => [ row.element, row.in ] ), [ [ DA, [ 0, 1 ] ], [ DB, [ 0.8, 1.3 ] ], [ DC, [ 1.5, 2.5 ] ] ], 'when each plays (A follows: 0, from the engine)' );
+	ok( c.canvas.width > 0 && c.canvas.page > 0 && false === c.truncated, 'the canvas' );
+	eq( await spec( 'return s.context( "nope" );' ), null, 'an unknown element: null' );
+} );
+
+test( 'Spec: canvas.preview() plays a Spec in the canvas without saving — the document stays unchanged — and stop() puts it back', async () => {
+	await until( ( i ) => /opacity: 0/.test( document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?.getAttribute( 'data-nm-motion' ) || '' ), 'A in the canvas', DA, 10000 );
+	const before = await snapshot( [ DOCK, DA ] );
+	const steps = ( await historyTitles() ).length;
+	const changed = await page.evaluate( () => elementor.documents.getCurrent().editor.isChanged );
+	await page.evaluate( ( [ host, a ] ) => {
+		window.nmStop = window.novaMotion.canvas.preview( host, { spec: 1, entrance: { type: 'timeline' }, children: [ { element: a, entrance: { type: 'reveal', effect: 'blur-in', duration: 2 } } ] }, { mode: 'merge' } );
+	}, [ DOCK, DA ] );
+	const attr = ( await canvasAttrs( DA ) )[ 'data-nm-motion' ] || '';
+	ok( /blur\(12px\)/.test( attr ) && /duration: 2/.test( attr ), 'the canvas plays the Spec: ' + attr );
+	await until( ( i ) => {
+		const el = document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i );
+		return el && /blur/.test( getComputedStyle( el ).filter );
+	}, 'A blurred, mid-motion', DA );
+	eq( await snapshot( [ DOCK, DA ] ), before, 'the settings are untouched' );
+	eq( ( await historyTitles() ).length, steps, 'no history step' );
+	eq( await page.evaluate( () => elementor.documents.getCurrent().editor.isChanged ), changed, 'the document is not marked changed' );
+	await page.evaluate( () => window.nmStop() );
+	const back = ( await canvasAttrs( DA ) )[ 'data-nm-motion' ] || '';
+	ok( ! /blur/.test( back ) && /opacity: 0/.test( back ), 'stop() puts A’s own motion back: ' + back );
+} );
+
+test( 'Spec: a part Pro claims survives a round trip (read, write, save, copy / paste); one nobody claims does not', async () => {
+	const tracks = { x: [ [ 0, 0 ], [ 1, 40 ] ], y: [ [ 0, 10 ], 'bad' ] };
+	const r2 = await page.evaluate( ( [ i, t ] ) => window.novaMotion.spec.write( i, { spec: 1, entrance: { tracks: t, keyframes: [ 1 ] } }, { mode: 'merge' } ), [ DC, tracks ] );
+	eq( r2.issues.map( ( i ) => i.path + ':' + i.code ), [ 'entrance.tracks:cleaned', 'entrance.keyframes:unclaimed' ], 'its own cleaner ran; the unclaimed part is reported' );
+	const cleaned = { x: [ [ 0, 0 ], [ 1, 40 ] ], y: [ [ 0, 10 ] ] };
+	eq( ( await spec( 'return s.read( a );', DC ) ).entrance.tracks, cleaned, 'read back' );
+	eq( await setting( DC, 'nm_probe_tracks' ), JSON.stringify( cleaned ), 'stored as its setting' );
+	eq( ( await spec( 'return s.read( a );', DOCK ) ).children[ 2 ].entrance.tracks, cleaned, 'and in its Timeline’s Spec' );
+
+	await saveDraft();
+	eq( stored( DC ).nm_probe_tracks, JSON.stringify( cleaned ), 'saved as it was written' );
+	const php = phpSpec( 'from_settings', stored( DC ) );
+	eq( php.entrance.tracks, cleaned, 'PHP reads the same part' );
+
+	// Copy / paste carries it, with the probe's other parts.
+	await setSettings( DC, { nm_probe_on: 'yes', nm_probe_amount: 9 } );
+	await page.evaluate( ( i ) => window.novaMotion.clipboard.copy( elementor.getContainer( i ) ), DC );
+	await page.evaluate( ( i ) => window.novaMotion.clipboard.paste( [ elementor.getContainer( i ) ] ), PLAIN );
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_probe_on' ), 'pasted', PLAIN );
+	eq( [ await setting( PLAIN, 'nm_probe_amount' ), await setting( PLAIN, 'nm_probe_tracks' ), await setting( PLAIN, 'nm_loop' ) ], [ 9, JSON.stringify( cleaned ), 'float' ], 'the claimed parts travel with the rest' );
+	const clip = await page.evaluate( () => elementorCommon.storage.get( 'novaMotionClipboard' ) );
+	ok( 1 === clip.spec.spec && clip.spec.entrance.tracks && ! clip.settings, 'the clipboard holds a Spec' );
+} );
+
+test( 'Spec: PHP and JS validate alike — the same Spec, cleaned the same, the same issues', async () => {
+	const hostile = {
+		spec: 1,
+		element: 'x"><img src=x>',
+		entrance: { type: 'split', effect: 'fade-upp', duration: 99, delay: '0.5', ease: 'smooth', selector: '<script>alert(1)</script>.card  >  "img"; }', at: 700, position: '+=1', split: { by: 'chars', mask: 'nope' }, stagger: { on: 'yes', each: 3 }, tracks: { x: [ [ 0, 1 ], 'no' ] } },
+		timeline: { trigger: 'visible', repeat: -5, alternate: true, markers: [ { t: 2, name: 'B <i>two</i>' }, { t: 0.5, name: 'A' }, { name: 'no t' } ] },
+		loop: { on: true, motion: 'spin', shine: { global: 'globals/colors?id=accent' }, strength: 0, count: 3.9, origin_x: 'middle' },
+		interaction: { type: 'hover', effect: 'lift', selector: 'a[href^=http]' },
+		mouse: { tilt: { on: true, speed: 75.5, depth: '.layer' } },
+		scroll: { sticky: { on: true, offset: -10, z_index: '12' } },
+		off: { loop: 'yes', 'bad kind': 'x' },
+		preview: false,
+		nope: { deep: 1 },
+		children: [ { element: 'ok1', entrance: { at: 0.333 } }, { entrance: {} }, 'x' ],
+	};
+	const js = await spec( 'return s.validate( a );', hostile );
+	const php = phpSpec( 'validate', hostile );
+	eq( ordered( js.spec ), ordered( php.spec ), 'the same Spec' );
+	eq( js.issues.map( ( i ) => i.path + ':' + i.code ).sort(), php.issues.map( ( i ) => i.path + ':' + i.code ).sort(), 'the same issues' );
+	eq( js.ok && php.ok, true, 'both read it' );
+	ok( js.issues.length > 15, 'and there are many: ' + js.issues.length );
+
+	// Read the same: an element's settings as PHP and JavaScript see them.
+	await setSettings( HEAD, { nm_position: '+=0.2', nm_loop_on: 'yes', nm_loop_amount: { unit: 'px', size: 3, sizes: [] }, nm_off: 'sticky:yes', nm_timeline_markers: '[{"t":1,"name":"M"}]', nm_mouse_tilt_glare: '' } );
+	const settings = await page.evaluate( ( i ) => elementor.getContainer( i ).settings.toJSON( { remove: [ 'default' ] } ), HEAD );
+	const jsRead = await spec( 'return s.read( a );', HEAD );
+	delete jsRead.element;
+	eq( ordered( jsRead ), ordered( phpSpec( 'from_settings', settings ) ), 'the same Spec from the same settings' );
+} );
+
+test( 'Spec: the save guard strips an invalid value written behind the API’s back, and keeps every valid one', async () => {
+	// Live Preview off: the canvas would try the bad selector (and say so in the console).
+	await setSettings( HEAD, { nm_editor_preview: '' } );
+	await setSettings( HEAD, {
+		nm_duration: 99,
+		nm_selector: '<script>alert(1)</script>.x',
+		nm_ease: '<img src=x onerror=alert(1)>',
+		nm_effect: 'blur-in',
+		nm_position: '<',
+		nm_loop_shine: 'url(javascript:alert(1))',
+	} );
+	await saveDraft();
+	const s = stored( HEAD );
+	eq( [ s.nm_duration, s.nm_selector, s.nm_ease, s.nm_loop_shine ], [ 5, '.x', undefined, undefined ], 'out of range clamped, script and tags gone, a value that is not a plain word removed' );
+	eq( [ s.nm_type, s.nm_effect, s.nm_position ], [ 'reveal', 'blur-in', '<' ], 'valid values stored as they were' );
+} );
+
+test( 'Spec: the assistant’s slots — a view named "assistant" can be registered, panel.go() opens a registered view, head and drawer sections exist', async () => {
+	await openPanel( HEAD );
+	await page.evaluate( () => window.novaMotion.panel.go( 'probe' ) );
+	eq( await view(), 'probe', 'go() opens a registered view' );
+	await page.evaluate( () => window.novaMotion.panel.go( 'nope' ) );
+	eq( await view(), 'probe', 'an unknown view is ignored' );
+	await page.evaluate( () => window.novaMotion.panel.go( 'list' ) );
+	eq( await view(), 'list', 'and back to the list' );
+	ok( await page.evaluate( () => !! document.querySelector( '.nm-panel .probe-open' ) ), 'the head (toolbar) section holds the probe’s button' );
+	eq( await page.evaluate( () => [ 'registerView', 'registerSection', 'go' ].map( ( k ) => typeof window.novaMotion.panel[ k ] ) ), [ 'function', 'function', 'function' ], 'the slots' );
+} );
+
+test( 'Spec: the panel’s and the dock’s clipboards carry a Spec', async () => {
+	await openPanel( BTN );
+	await page.locator( '.nm-panel__copy' ).click();
+	const clip = await page.evaluate( () => elementorCommon.storage.get( 'novaMotionClipboard' ) );
+	eq( clip, { type: 'nm-motion', spec: { spec: 1, entrance: { type: 'reveal', effect: 'blur-in' } } }, 'the panel’s clipboard' );
+	await openDock();
+	await pause( 600 );
+	await page.locator( `.nm-dock__line[data-id="${ DC }"] .nm-dock__bar--loop` ).click( { button: 'right', position: { x: 100, y: 10 } } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Copy Then Loop' } ).click();
+	const part = await page.evaluate( () => JSON.parse( localStorage.getItem( 'novaMotionDockClipboard' ) ) );
+	eq( [ part.part, part.spec ], [ 'loop', { spec: 1, loop: { on: true } } ], 'the dock’s Then Loop' );
+	await page.locator( `.nm-dock__line[data-id="${ DA }"] .nm-dock__bar--in` ).click( { button: 'right', position: { x: 20, y: 10 } } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Paste Then Loop' } ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_loop_on' ), 'A has C’s loop', DA );
+	eq( await setting( DA, 'nm_type' ), 'reveal', 'and keeps its entrance' );
+} );
 
 // ── Screenshots for a person to look at (only with --shots) ─────────────────
 

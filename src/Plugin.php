@@ -60,6 +60,7 @@ final class Plugin {
 		}
 
 		Elementor\Module::register();
+		Spec::register();
 		Site\SiteMotion::register();
 
 		/**

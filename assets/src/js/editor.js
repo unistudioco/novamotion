@@ -18,6 +18,12 @@
  *                         seek, and its extension points registerPart,
  *                         registerMode, registerTool, registerMenu
  *                         (editor/dock/)
+ *   novaMotion.spec       the Motion Spec: read, write, validate, describe,
+ *                         context, toSettings, fromSettings, register,
+ *                         registerType (spec/, documented in spec/README.md)
+ *   novaMotion.canvas     preview( id, spec ): play a Spec in the canvas
+ *                         without saving (the canvas's own novaMotion.canvas
+ *                         is another object, in the preview iframe)
  *
  * The panel is built once Elementor has started (`elementor:init`) and every
  * script has run (DOMContentLoaded comes after all module scripts), so an
@@ -36,6 +42,7 @@ import { clipboardApi, hookLinkSync } from './editor/copy-paste.js';
 import { conflictsApi, startConflicts } from './editor/conflicts.js';
 import { dockApi, startDock } from './editor/dock/index.js';
 import { controlsOf, get, replay, selected, timelineOf, visible, write, writeMany } from './editor/elementor.js';
+import { preview, specApi } from './spec/index.js';
 
 registerFreeKinds();
 registerFreePresets();
@@ -51,6 +58,8 @@ window.novaMotion = Object.assign( existing, {
 	clipboard: clipboardApi,
 	conflicts: conflictsApi,
 	dock: dockApi,
+	spec: specApi,
+	canvas: Object.assign( existing.canvas || {}, { preview } ),
 } );
 
 let started = false;

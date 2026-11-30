@@ -10,6 +10,7 @@ declare( strict_types = 1 );
 
 namespace NovaMotion\Elementor;
 
+use NovaMotion\Spec;
 use NovaMotion\Support\Assets;
 use NovaMotion\Support\Easing;
 use NovaMotion\Support\Translations;
@@ -165,6 +166,8 @@ final class EditorAssets {
 			'vocab'   => Vocabulary::export(),
 			// The easings as CSS, for the easing view's picture: the table the frontend plays.
 			'easings' => Easing::CURVES,
+			// The Motion Spec's table and vocabulary: novaMotion.spec (assets/src/js/spec/).
+			'spec'    => Spec::describe(),
 			// NovaMotion Pro, shown sparingly at the end of the Add list
 			// (assets/src/js/editor/pro-teasers.js holds their words).
 			'pro'     => array(

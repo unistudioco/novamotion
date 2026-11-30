@@ -20,6 +20,18 @@ defined( 'ABSPATH' ) || exit;
 add_action(
 	'novamotion_register_controls',
 	static function ( $element, string $tab ): void {
+		if ( 'entrance' === $tab ) {
+			// A Pro part a Timeline child carries (what Tracks will be): JSON text, edited by Pro only.
+			$element->add_control(
+				'nm_probe_tracks',
+				array(
+					'type'        => \Elementor\Controls_Manager::HIDDEN,
+					'default'     => '',
+					'render_type' => 'none',
+				)
+			);
+			return;
+		}
 		if ( 'scroll' !== $tab ) {
 			return;
 		}
@@ -59,6 +71,51 @@ add_action(
 	},
 	10,
 	2
+);
+
+/**
+ * Its parts in the Motion Spec (novamotion_spec_schema): the Scroll-tab
+ * effect, and a child-level part with a cleaner of its own — tracks are a
+ * list of [ seconds, value ] pairs, nothing else survives.
+ */
+add_filter(
+	'novamotion_spec_schema',
+	static function ( array $fields ): array {
+		$fields['probe.on']        = array(
+			'key'  => 'nm_probe_on',
+			'type' => 'bool',
+			'pro'  => true,
+		);
+		$fields['probe.amount']    = array(
+			'key'  => 'nm_probe_amount',
+			'type' => 'number',
+			'pro'  => true,
+		);
+		$fields['probe.mode']      = array(
+			'key'  => 'nm_probe_mode',
+			'type' => 'enum',
+			'pro'  => true,
+		);
+		$fields['entrance.tracks'] = array(
+			'key'   => 'nm_probe_tracks',
+			'type'  => 'probe-tracks',
+			'base'  => 'json',
+			'pro'   => true,
+			'clean' => static function ( $value ) {
+				if ( ! is_array( $value ) ) {
+					return null;
+				}
+				$out = array();
+				foreach ( $value as $prop => $keys ) {
+					if ( is_string( $prop ) && preg_match( '/^[a-z]{1,12}$/', $prop ) && is_array( $keys ) ) {
+						$out[ $prop ] = array_values( array_filter( $keys, static fn( $k ): bool => is_array( $k ) && 2 === count( $k ) && is_numeric( $k[0] ?? null ) && is_numeric( $k[1] ?? null ) ) );
+					}
+				}
+				return $out;
+			},
+		);
+		return $fields;
+	}
 );
 
 /**

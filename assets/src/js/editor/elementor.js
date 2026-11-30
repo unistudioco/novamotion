@@ -88,6 +88,51 @@ export function writeMany( containers, settings ) {
 }
 
 /**
+ * Several writes as ONE undo step, under a history title of its own ("AI:
+ * Hero timeline"): Elementor's `document/history/start-log` opens an item
+ * with the title, the settings commands inside it join it as sub-items, and
+ * `end-log` closes it.
+ *
+ * Elementor closes a settings command's history step lazily, and a command
+ * that follows joins the step that is still open. So the waiting ones are
+ * logged before the step opens (an edit just before keeps its own step) and
+ * again before it closes (this step's writes land in it). With history off
+ * (start-log returns nothing) the writes simply run.
+ *
+ * @param {string}     title The history item's title.
+ * @param {() => void} fn    The writes.
+ * @return {boolean} Whether the writes ran to the end.
+ */
+export function historyStep( title, fn ) {
+	let log = null;
+	endTransaction();
+	try {
+		log = window.$e.internal( 'document/history/start-log', { type: 'change', title: String( title || '' ) } );
+	} catch ( e ) {}
+
+	try {
+		fn();
+		endTransaction();
+		if ( null !== log && undefined !== log ) window.$e.internal( 'document/history/end-log', { id: log } );
+		return true;
+	} catch ( e ) {
+		if ( null !== log && undefined !== log ) {
+			try {
+				window.$e.internal( 'document/history/delete-log', { id: log } );
+			} catch ( x ) {}
+		}
+		return false;
+	}
+}
+
+/** Log the settings writes still waiting as transactions (see historyStep()). */
+function endTransaction() {
+	try {
+		window.$e.internal( 'document/history/end-transaction' );
+	} catch ( e ) {}
+}
+
+/**
  * Elementor's control condition: every key must hold. `name!` negates; a list
  * matches any of its values; a value that is itself a list (a multiple
  * select) matches when they share one.

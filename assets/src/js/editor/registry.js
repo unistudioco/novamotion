@@ -45,10 +45,14 @@
  *       keys      a key pressed inside the panel while the view shows: true when handled
  *   registerSection( where, { template, data() } )   'head' (list toolbar), 'list' (after
  *                                     Effects), 'ease' (under the named easings), 'drawer'
+ *                                     (after every view: a side drawer, e.g. a chat)
  *   registerIcon( name, svgInner )     an icon for the above (16x16, currentColor)
  *   sharedRows( names )                more rows under the effects (also: ( list ) => list)
  *   on( 'open' | 'close' | 'select' | 'change', fn )
  *   open( at?, effect? ), close(), refresh()
+ *   go( view )                         show a view ('list', or a registered one) — e.g.
+ *                                     NovaMotion Pro's 'assistant' view from its own
+ *                                     shortcut; the 'head' section is its toolbar button
  *   ui                                 the panel's markup helpers, for templates
  *
  * Register before the panel is built: NovaMotion builds it once the editor
@@ -249,7 +253,7 @@ export function emit( event, ...args ) {
 }
 
 /**
- * The panel, once built: { open( at, effect ), close(), refresh(), touch(),
+ * The panel, once built: { open( at, effect ), close(), refresh(), go( view ), touch(),
  * rebuild() }. `touch` re-reads what the panel shows; `rebuild` makes its
  * markup again.
  */
@@ -273,6 +277,7 @@ export function api( ui ) {
 		sharedRows,
 		on,
 		open: ( at, effect ) => host?.open( at, effect ),
+		go: ( id ) => host?.go?.( id ),
 		close: () => host?.close(),
 		refresh: () => host?.refresh(),
 		ui,

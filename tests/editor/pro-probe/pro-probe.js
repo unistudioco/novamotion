@@ -109,7 +109,24 @@ dock.registerMode( 'probe', {
 	step: 0.1,
 } );
 
-window.novaMotionProbe = { ready: true, tally };
+// The Motion Spec: its tracks' cleaner in the editor (the twin of its PHP
+// `clean`), and a Timeline written the way Pro's assistant will — through
+// novaMotion.spec.write(), one undo step with a label of its own.
+window.novaMotion.spec.registerType( 'probe-tracks', {
+	clean( value ) {
+		if ( ! value || 'object' !== typeof value || Array.isArray( value ) ) return null;
+		const out = {};
+		Object.keys( value ).forEach( ( prop ) => {
+			if ( /^[a-z]{1,12}$/.test( prop ) && Array.isArray( value[ prop ] ) ) {
+				out[ prop ] = value[ prop ].filter( ( k ) => Array.isArray( k ) && 2 === k.length && k.every( ( n ) => 'number' === typeof n || ( 'string' === typeof n && '' !== n.trim() && ! isNaN( n ) ) ) );
+			}
+		} );
+		return out;
+	},
+} );
+const applySpec = ( id, spec ) => window.novaMotion.spec.write( id, spec, { label: 'AI: Probe timeline' } );
+
+window.novaMotionProbe = { ready: true, tally, applySpec };
 
 // Its conflict layer (the twin of its `novamotion_conflict_rules` filter), a
 // line of its own in the Scroll tab, and the tab marked while it is on.
