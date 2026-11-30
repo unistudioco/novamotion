@@ -333,6 +333,21 @@ final class Vocabulary {
 	public const TRANSFORM = array( 'x', 'y', 'scale', 'rotation', 'rotationX', 'rotationY', 'skew' );
 
 	/**
+	 * Scroll Effects rows, and the motion property each one drives — what the
+	 * conflict rule ranks (see ScrollEffects and Conflicts).
+	 *
+	 * @var array<string, string>
+	 */
+	public const SCROLL_FX = array(
+		'y'     => 'y',
+		'x'     => 'x',
+		'fade'  => 'opacity',
+		'blur'  => 'filter',
+		'rot'   => 'rotation',
+		'scale' => 'scale',
+	);
+
+	/**
 	 * The filtered table, built once per request.
 	 *
 	 * @var array<string, array<mixed>>|null
@@ -764,6 +779,7 @@ final class Vocabulary {
 			'loops'        => $table['loops'],
 			'loopsFixed'   => $table['loopsFixed'],
 			'mouse'        => self::MOUSE,
+			'scrollFx'     => self::SCROLL_FX,
 			'transform'    => self::TRANSFORM,
 			'ease'         => $table['ease'],
 		);

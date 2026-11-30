@@ -27,8 +27,9 @@ defined( 'ABSPATH' ) || exit;
  *     › Velocity Skew
  *
  * A pin takes the element's whole transform. The Entrance plays FIRST, before
- * any interaction or loop starts, so it only meets what runs alongside it:
- * the pin (its movement is skipped, its fade still plays).
+ * any interaction or loop starts, so it only meets what holds a property for
+ * good: the pin and Scroll Effects. It skips just the property they own — a
+ * Transparency row skips the entrance's fade, its rise still plays (D-44).
  *
  * Motion aimed at child nodes never clashes: a Target Selector or Stagger
  * moves the children, Split Text moves its words.
@@ -95,21 +96,34 @@ final class Conflicts {
 			$take( 'interaction', Vocabulary::props( self::interaction_values( $settings ) ) );
 		}
 
+		// Scroll Effects: below Hover / Click, above Loop.
+		$scroll_fx = ScrollEffects::props( $settings );
+
+		if ( array() !== $scroll_fx ) {
+			$take( 'scroll_fx', $scroll_fx );
+		}
+
 		$loop = EntranceTab::loop_props( $settings );
 
 		if ( array() !== $loop ) {
 			$take( 'loop', $loop );
 		}
 
-		// The Entrance only meets the pin.
+		// The Entrance only meets the pin and Scroll Effects: it skips what
+		// they hold. A property Scroll Effects lost to a higher layer is not
+		// theirs, so the Entrance still plays it.
 		$entrance = self::entrance_props( $settings );
+		$moved    = array();
 
 		if ( '' !== $pin ) {
-			$moved = array_values( array_intersect( $entrance, Vocabulary::TRANSFORM ) );
+			$moved = array_intersect( $entrance, Vocabulary::TRANSFORM );
+		}
 
-			if ( array() !== $moved ) {
-				$skip['entrance'] = $moved;
-			}
+		$held  = array_diff( $scroll_fx, $skip['scroll_fx'] ?? array() );
+		$moved = array_merge( $moved, array_intersect( $entrance, $held ) );
+
+		if ( array() !== $moved ) {
+			$skip['entrance'] = array_values( array_unique( $moved ) );
 		}
 
 		$blocked = $owner;
