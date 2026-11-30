@@ -60,6 +60,7 @@ final class Plugin {
 		}
 
 		Elementor\Module::register();
+		Site\SiteMotion::register();
 
 		/**
 		 * NovaMotion is booted and Elementor is loaded. NovaMotion Pro and other

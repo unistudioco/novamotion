@@ -124,3 +124,19 @@ export function adminBarFixedHeight() {
     const bar = document.getElementById( 'wpadminbar' );
     return bar && 'fixed' === getComputedStyle( bar ).position ? bar.offsetHeight : 0;
 }
+
+/**
+ * Pixels of the viewport's top edge the WordPress admin bar covers right now:
+ * its live bottom edge, clamped at 0. For positioning something against the
+ * screen as it is at this moment (a scroll target being computed). At 600 px
+ * and below WordPress makes the bar `position: absolute`, so it scrolls away
+ * with the page and this shrinks to 0; a fixed 46 px would leave a hole.
+ * A page without the bar (logged out, a plugin hiding it) measures 0.
+ *
+ * @return {number}
+ */
+export function adminBarOffset() {
+    if ( ! document.body?.classList.contains( 'admin-bar' ) ) return 0;
+    const bar = document.getElementById( 'wpadminbar' );
+    return bar ? Math.max( 0, Math.round( bar.getBoundingClientRect().bottom ) ) : 0;
+}

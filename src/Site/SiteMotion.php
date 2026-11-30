@@ -1,0 +1,279 @@
+<?php
+/**
+ * The site-wide half of NovaMotion: entrances kept hidden until the engine is
+ * ready for them, smooth scrolling and smooth anchor links.
+ *
+ * @package NovaMotion
+ */
+
+declare( strict_types = 1 );
+
+namespace NovaMotion\Site;
+
+use NovaMotion\Elementor\Module;
+use NovaMotion\Settings;
+use NovaMotion\Support\ElementorContext;
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Prints the first-paint hold into <head> and hands the smooth-scroll and
+ * anchor settings to the frontend (`window.novaMotion.config`).
+ *
+ * Smooth scrolling and smooth anchor links work on every page, not only on
+ * pages with element motion, so while either is on the frontend is loaded on
+ * every page. With both off, a page without motion loads nothing but the
+ * hold's few rules.
+ *
+ * None of it runs in the Elementor editor canvas: a smooth scroll or a link
+ * that glides away would be in the way of editing, and there the engine runs
+ * per element instead of holding the page.
+ *
+ * Page transitions, the preloader and the site cursor are NovaMotion Pro's.
+ */
+final class SiteMotion {
+
+	/**
+	 * Selectors NovaMotion itself holds hidden until the engine's first pass:
+	 * the elements an entrance puts in a start pose (engine/entrances.js,
+	 * engine/timelines.js).
+	 */
+	private const HOLD_SELECTORS = array( '[data-nm-motion]', '[data-nm-split]' );
+
+	/**
+	 * Hook the hold, the config and the site-wide loading.
+	 */
+	public static function register(): void {
+		add_filter( 'novamotion_frontend_config', array( self::class, 'config' ) );
+		add_action( 'wp_head', array( self::class, 'print_entrance_hold' ), 1 );
+		// After Elementor\Module registers the frontend (priority 10).
+		add_action( 'wp_enqueue_scripts', array( self::class, 'enqueue_site_wide' ), 20 );
+	}
+
+	/**
+	 * Hide entrances from the first paint until the engine has put each one
+	 * in its starting pose.
+	 *
+	 * The frontend is a module script: it runs once the page is parsed, after
+	 * the browser has already painted it. So every element with an entrance
+	 * showed in its final place for a moment, vanished, and then came in.
+	 * `nm-motion-hold` on <html> keeps them hidden — Elementor's own
+	 * `elementor-invisible` does the same for its entrance animations — and
+	 * the engine removes it the moment its first pass is done
+	 * (engine/index.js, initMotionEngine()).
+	 *
+	 * Should the frontend never run, blocked or broken by another script, the
+	 * class goes 1.5 seconds after the page is parsed, so nothing stays
+	 * hidden. Visitors without JavaScript never get it. Not in the editor
+	 * canvas, where the engine runs per element instead.
+	 *
+	 * The same <style> carries the rules that hide "Hidden Until Triggered"
+	 * elements (critical_css()): frontend.css prints in the footer, too late
+	 * for the first paint.
+	 */
+	public static function print_entrance_hold(): void {
+		if ( is_admin() || ElementorContext::is_editor_canvas() ) {
+			return;
+		}
+
+		// Printed through the styles API, here at the top of <head>: a style
+		// handle with no file carries the inline rules.
+		wp_register_style( 'novamotion-hold', false, array(), NOVAMOTION_VERSION );
+		wp_add_inline_style( 'novamotion-hold', self::hold_css() . self::critical_css() );
+		wp_print_styles( 'novamotion-hold' );
+
+		wp_print_inline_script_tag( self::hold_script(), array( 'id' => 'novamotion-hold-js' ) );
+	}
+
+	/**
+	 * The hold rule: every held selector, under `nm-motion-hold`, invisible.
+	 *
+	 * `visibility` rather than `opacity` or `display`: the element keeps its
+	 * place, so nothing below it jumps when it is released, and it never
+	 * takes a click or focus while invisible. Not layered, so no theme rule
+	 * shows an element before the engine has posed it.
+	 */
+	public static function hold_css(): string {
+		/**
+		 * Selectors kept hidden from the first paint until the engine's first
+		 * pass — elements a motion puts in a start pose. NovaMotion holds
+		 * `[data-nm-motion]` and `[data-nm-split]`; NovaMotion Pro adds the
+		 * attributes of its own types that start hidden or moved.
+		 *
+		 * Each is scoped under `.nm-motion-hold` on <html>, which the engine
+		 * removes after its first pass, and a failsafe 1.5 s after the page is
+		 * parsed. Something released later than that pass (a host that plays
+		 * its first item when its own script is ready) needs its own hold.
+		 *
+		 * @param string[] $selectors CSS selectors (no braces or `<`).
+		 */
+		$scoped = self::scope( apply_filters( 'novamotion_hold_selectors', self::HOLD_SELECTORS ) );
+
+		return $scoped ? implode( ',', $scoped ) . '{visibility:hidden}' : '';
+	}
+
+	/**
+	 * The filtered selectors that can be printed, each under `.nm-motion-hold`.
+	 * Anything else an extension returned is left out.
+	 *
+	 * @param mixed $selectors What the filter returned.
+	 * @return string[]
+	 */
+	private static function scope( mixed $selectors ): array {
+		$scoped = array();
+
+		foreach ( is_array( $selectors ) ? $selectors : array() as $selector ) {
+			// A selector is printed inside <style>: one that could close a
+			// rule, start another or close the tag is left out.
+			if ( ! is_string( $selector ) || '' === trim( $selector ) || preg_match( '/[{}<;\\\\@]/', $selector ) ) {
+				continue;
+			}
+			$scoped[] = '.nm-motion-hold ' . trim( $selector );
+		}
+
+		return array_values( array_unique( $scoped ) );
+	}
+
+	/**
+	 * Interaction › Hidden Until Triggered: what keeps it invisible from the
+	 * first paint (Elementor\InteractionTab writes the classes on the
+	 * wrapper).
+	 *
+	 * It rests invisible and the hover or click fades it in. Only on a device
+	 * that can hover unless "Hidden on Touch Screens" is on — a phone would
+	 * never show it. Keyboard focus inside it always shows it, over the
+	 * engine's inline opacity, so a link is never focused while invisible.
+	 * In the same `novamotion` layer as frontend.css, so a theme's own rules
+	 * win over it just the same.
+	 */
+	public static function critical_css(): string {
+		return '@layer novamotion{'
+			. '@media (hover:hover){.nm-reveal-hidden{opacity:0}}'
+			. '.nm-reveal-hidden.nm-reveal-touch{opacity:0}'
+			. '.nm-reveal-hidden:focus-within{opacity:1!important}'
+			. '}';
+	}
+
+	/**
+	 * Puts `nm-motion-hold` on <html> before the first paint, and takes it off
+	 * 1.5 s after the page is parsed should the engine never run.
+	 */
+	public static function hold_script(): string {
+		return "(function(d){var h=d.documentElement;h.classList.add('nm-motion-hold');"
+			. "d.addEventListener('DOMContentLoaded',function(){setTimeout(function(){"
+			. "h.classList.remove('nm-motion-hold');},1500);});})(document);";
+	}
+
+	/**
+	 * Load the frontend on every page while a site-wide feature needs it.
+	 *
+	 * At `wp_enqueue_scripts`, before anything renders: smooth scrolling and
+	 * smooth anchor links act on the whole page, whether or not an element
+	 * on it has motion.
+	 */
+	public static function enqueue_site_wide(): void {
+		if ( is_admin() || ElementorContext::is_editor_canvas() ) {
+			return;
+		}
+
+		$needed = self::smooth_scroll() || self::smooth_anchors();
+
+		/**
+		 * Whether NovaMotion's frontend loads on every page, not only on pages
+		 * with element motion.
+		 *
+		 * True while smooth scrolling or smooth anchor links are on.
+		 * NovaMotion Pro returns true for its own site-wide features (page
+		 * transitions, the preloader, the site cursor); its runtime then
+		 * follows on `novamotion_enqueue_frontend`.
+		 *
+		 * @param bool $needed Whether a NovaMotion site-wide feature is on.
+		 */
+		if ( apply_filters( 'novamotion_site_wide', $needed ) ) {
+			Module::enqueue_frontend();
+		}
+	}
+
+	/**
+	 * Add the smooth-scroll and anchor settings to `window.novaMotion.config`.
+	 *
+	 * Keys: `smoothScroll` (bool: site/smooth-scroll.js starts Lenis),
+	 * `smoothScrollLerp` (Lenis's lerp, as a string: smooth_scroll_lerp()),
+	 * and, while smooth anchor links are on, `anchors` — `{ enabled: true,
+	 * offset: px or null }`, where null measures the header at each click.
+	 *
+	 * @param mixed $config Frontend config (an array, unless another filter broke it).
+	 * @return mixed
+	 */
+	public static function config( mixed $config ): mixed {
+		if ( ! is_array( $config ) ) {
+			return $config;
+		}
+
+		$config['smoothScroll']     = self::smooth_scroll();
+		$config['smoothScrollLerp'] = self::smooth_scroll_lerp();
+
+		if ( self::smooth_anchors() ) {
+			$offset = Settings::get( 'smooth_anchors_offset' );
+
+			$config['anchors'] = array(
+				'enabled' => true,
+				'offset'  => is_numeric( $offset ) ? max( 0, min( 400, (int) $offset ) ) : null,
+			);
+		}
+
+		return $config;
+	}
+
+	/**
+	 * Whether smooth scrolling is on.
+	 */
+	private static function smooth_scroll(): bool {
+		return self::on( Settings::get( 'smooth_scroll' ) );
+	}
+
+	/**
+	 * Whether smooth anchor links are on.
+	 */
+	private static function smooth_anchors(): bool {
+		return self::on( Settings::get( 'smooth_anchors' ) );
+	}
+
+	/**
+	 * A stored switch as a boolean: true, 1, '1', 'true', 'on' or 'yes' are
+	 * on; anything else (false, '', 'false', a missing value) is off.
+	 *
+	 * @param mixed $value The stored value.
+	 */
+	private static function on( mixed $value ): bool {
+		return (bool) filter_var( $value, FILTER_VALIDATE_BOOLEAN );
+	}
+
+	/**
+	 * Translate the buyer-facing Scroll Smoothness setting into Lenis's `lerp`.
+	 *
+	 * Lenis takes a 0–1 interpolation factor where *lower* means smoother and
+	 * *higher* means snappier — an inverted, unbounded-looking number that
+	 * reads as a mistake in a settings field. The setting is therefore a plain
+	 * 1–10 scale, mapped here at value/50 so the default 5 lands on 0.1,
+	 * Lenis's long-standing value.
+	 *
+	 * Returned as a string, not a float: json_encode() renders 5/50 as
+	 * 0.10000000000000001 under PHP's default serialize_precision, which is
+	 * both noise in the page source and alarming to anyone reading it. The JS
+	 * side casts with Number() anyway.
+	 *
+	 * @return string Lenis lerp, "0.02" (glides longest) to "0.2" (most immediate).
+	 */
+	private static function smooth_scroll_lerp(): string {
+		$speed = Settings::get( 'smooth_scroll_speed' );
+		$speed = is_numeric( $speed ) ? (int) $speed : 0;
+
+		if ( $speed < 1 || $speed > 10 ) {
+			$speed = 5;
+		}
+
+		// Trim to the shortest exact form: "0.100" -> "0.1", "0.020" -> "0.02".
+		return rtrim( rtrim( number_format( $speed / 50, 3, '.', '' ), '0' ), '.' );
+	}
+}

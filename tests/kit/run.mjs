@@ -13,10 +13,11 @@
  * Ported from ns-framework scripts/motion-parity/kit.mjs (@62ac893): the tests
  * of the kit itself. Tests of NovaMotion widgets stayed there; tests of the
  * Timeline, Interactions and Scroll runtimes return as those are ported.
- * The Mouse and Velocity Skew tests are new: the source had none.
+ * The Mouse and Velocity Skew tests are new: the source had none; so are the
+ * tests of the hold, smooth scrolling and smooth anchor links.
  */
 import { createRequire } from 'node:module';
-import { spawn, execSync } from 'node:child_process';
+import { spawn, execSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1066,6 +1067,222 @@ test( 'Mouse and Velocity Skew stay still for visitors who prefer less motion', 
     await startEngine( page, 2 );
     await realFrames( page );
     ok( await page.evaluate( () => ! $( '#t .nm-tilt-glare' ) && ! $( '#t' ).style.transition && ! $( '#v' ).style.transition ), 'neither built' );
+    return page;
+} );
+
+// ── Site: the first-paint hold, smooth scrolling, smooth anchor links ───────
+// New with the port: the source had no tests for these. The hold's rules and
+// script come from Site\SiteMotion itself (tests/kit/hold.php), not a copy.
+
+/** The hold as PHP prints it, with one selector added through the filter. */
+function holdMarkup() {
+    return JSON.parse( execFileSync( 'php', [ path.join( HERE, 'hold.php' ), JSON.stringify( [ '[data-test-held]', 'bad{}' ] ) ], { encoding: 'utf8' } ) );
+}
+
+/**
+ * A page whose <head> carries the hold, like a WordPress page's. An inline
+ * script after the content records what the first paint gets, before any
+ * module script (and so before the engine) has run.
+ */
+async function freshHold( body, { touch = false } = {} ) {
+    const hold = holdMarkup();
+    const ctx = await browser.newContext( touch ? { viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true } : { viewport: { width: 1200, height: 800 } } );
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on( 'pageerror', ( e ) => errors.push( String( e ) ) );
+    await page.clock.install( { time: new Date( '2026-01-01T00:00:00Z' ) } );
+    await page.clock.pauseAt( new Date( '2026-01-01T00:00:00Z' ) );
+    await page.route( URL + 'hold.html', ( route ) => route.fulfill( {
+        contentType: 'text/html',
+        body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>${ hold.css }</style><script>${ hold.script }</script>`
+            + '<style>body{margin:0}.box{width:100px;height:100px;background:#5b4bea}</style><script type="module" src="./harness.js"></script></head>'
+            + `<body><div id="stage">${ body }</div><script>window.atParse = {`
+            + 'hold: document.documentElement.classList.contains( "nm-motion-hold" ),'
+            + 'vis: Object.fromEntries( [ ...document.querySelectorAll( "#stage [id]" ) ].map( ( el ) => [ el.id, getComputedStyle( el ).visibility ] ) ),'
+            + 'opacity: Object.fromEntries( [ ...document.querySelectorAll( "#stage [id]" ) ].map( ( el ) => [ el.id, getComputedStyle( el ).opacity ] ) ),'
+            + 'kit: !! window.kitReady, hover: matchMedia( "(hover: hover)" ).matches };</script></body></html>',
+    } ) );
+    await page.goto( URL + 'hold.html' );
+    await page.waitForFunction( () => true === window.kitReady );
+    await page.evaluate( HELPERS );
+    page.errors = errors;
+    page.ctx = ctx;
+    return page;
+}
+
+const visibility = ( page, sel ) => page.evaluate( ( s ) => getComputedStyle( document.querySelector( s ) ).visibility, sel );
+const opacity = ( page, sel ) => page.evaluate( ( s ) => Number( getComputedStyle( document.querySelector( s ) ).opacity ), sel );
+const holding = ( page ) => page.evaluate( () => document.documentElement.classList.contains( 'nm-motion-hold' ) );
+
+test( 'Hold: an entrance is hidden from the first paint, shown in its start pose once the engine runs', async () => {
+    const page = await freshHold( `<div class="box" id="r" data-nm-motion="from: {opacity: 0}; duration: 0.5; ease: 'linear'"></div>`
+        + '<div class="box" id="sp" data-nm-split="type: words"></div><div class="box" id="x" data-test-held></div><div class="box" id="p"></div>' );
+    const first = await page.evaluate( () => window.atParse );
+    ok( first.hold && ! first.kit, 'the hold is on before any module script runs' );
+    ok( 'hidden' === first.vis.r && 'hidden' === first.vis.sp, `entrances hidden at first paint (${ first.vis.r }, ${ first.vis.sp })` );
+    ok( 'hidden' === first.vis.x, 'a selector added through novamotion_hold_selectors is held too' );
+    ok( 'visible' === first.vis.p, 'an element without motion is never held' );
+    ok( await holding( page ) && 'hidden' === await visibility( page, '#r' ), 'still held until the engine has run' );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    ok( ! await holding( page ), 'the engine lifts the hold after its first pass' );
+    ok( 'visible' === await visibility( page, '#r' ), 'the entrance is visible again' );
+    near( await opacity( page, '#r' ), 0, 0.05, 'standing in its start pose, not its final one (no flash)' );
+    await realFrames( page );
+    await step( page, 1 );
+    near( await opacity( page, '#r' ), 1, 0.01, 'and then it comes in' );
+    return page;
+} );
+
+test( 'Hold failsafe: lifted 1.5 s after the page is parsed when the engine never runs', async () => {
+    const page = await freshHold( `<div class="box" id="r" data-nm-motion="from: {opacity: 0}; duration: 0.5; ease: 'linear'"></div>` );
+    ok( await holding( page ), 'held at first' );
+    await step( page, 1.4 );
+    ok( await holding( page ), 'still held at 1.4 s' );
+    await step( page, 0.2 );
+    ok( ! await holding( page ), 'lifted by 1.6 s' );
+    ok( 'visible' === await visibility( page, '#r' ) && 1 === await opacity( page, '#r' ), 'the element simply shows, without motion' );
+    return page;
+} );
+
+test( 'Hidden Until Triggered: hidden from the first paint by the rules printed in <head>', async () => {
+    const body = '<div class="box nm-reveal-hidden" id="h"></div><div class="box nm-reveal-hidden nm-reveal-touch" id="t"></div><div class="box" id="p"></div>';
+    const desk = await freshHold( body );
+    let first = await desk.evaluate( () => window.atParse );
+    ok( first.hover, 'the desktop page can hover' );
+    ok( '0' === first.opacity.h && '0' === first.opacity.t, `invisible at first paint where it can be hovered (${ first.opacity.h }, ${ first.opacity.t })` );
+    ok( '1' === first.opacity.p, 'other elements untouched' );
+    if ( desk.errors.length ) throw new Error( 'page errors: ' + desk.errors.join( ' | ' ) );
+    await desk.ctx.close();
+    const phone = await freshHold( body, { touch: true } );
+    first = await phone.evaluate( () => window.atParse );
+    ok( ! first.hover, 'the phone cannot hover' );
+    ok( '1' === first.opacity.h, 'on a phone it shows (nothing would ever reveal it)' );
+    ok( '0' === first.opacity.t, 'unless Hidden on Touch Screens is on' );
+    return phone;
+} );
+
+/** Requests for Lenis, watched from here. */
+function lenisRequests( page ) {
+    if ( ! page.lenisRequests ) {
+        page.lenisRequests = [];
+        page.on( 'request', ( r ) => {
+            if ( /lenis/.test( r.url() ) ) page.lenisRequests.push( r.url() );
+        } );
+    }
+    return page.lenisRequests;
+}
+
+test( 'Smooth scroll: off fetches nothing; on runs Lenis on the kit clock as window.novaMotion.lenis', async () => {
+    const page = await fresh();
+    const requests = lenisRequests( page );
+    await setup( page, '<div class="tall"></div>' );
+    await page.evaluate( () => window.motionSite.initSmoothScroll( { smoothScroll: false } ) );
+    await page.waitForTimeout( 100 );
+    ok( ! await page.evaluate( () => !! window.novaMotion.lenis ) && 0 === requests.length, 'off: no Lenis, nothing fetched' );
+    const r = await page.evaluate( async () => {
+        let announced = null;
+        document.addEventListener( 'novamotion:lenis', ( e ) => ( announced = e.detail ), { once: true } );
+        await window.motionSite.initSmoothScroll( { smoothScroll: true, smoothScrollLerp: '0.04' } );
+        const lenis = window.novaMotion.lenis;
+        return {
+            on: !! lenis, lerp: lenis?.options.lerp, announced: announced === lenis,
+            cls: document.documentElement.classList.contains( 'lenis' ), behavior: document.documentElement.style.scrollBehavior,
+        };
+    } );
+    ok( r.on && requests.length > 0, 'on: Lenis is fetched and running' );
+    near( r.lerp, 0.04, 1e-9, 'Scroll Smoothness reaches Lenis' );
+    ok( r.announced, 'announced with novamotion:lenis' );
+    ok( r.cls && 'auto' === r.behavior, 'html.lenis, native smooth scrolling off' );
+    await page.evaluate( () => window.novaMotion.lenis.scrollTo( 600 ) );
+    await step( page, 0.1 );
+    const early = await page.evaluate( () => window.scrollY );
+    await step( page, 3 );
+    ok( early > 0 && early < 590, `glides (at 0.1 s: ${ early })` );
+    near( await page.evaluate( () => window.scrollY ), 600, 1, 'arrives, stepped by the kit clock' );
+    return page;
+} );
+
+test( 'Smooth scroll: visitors who prefer less motion keep the native scroll', async () => {
+    const page = await fresh( { reduced: true } );
+    const requests = lenisRequests( page );
+    await page.evaluate( () => window.motionSite.initSmoothScroll( { smoothScroll: true } ) );
+    await page.waitForTimeout( 100 );
+    ok( ! await page.evaluate( () => !! window.novaMotion.lenis ) && 0 === requests.length, 'no Lenis, nothing fetched' );
+    return page;
+} );
+
+const ANCHOR_PAGE = '<a id="go" href="#target">go</a> <a id="tab" role="tab" href="#target">tab</a> <a id="empty" href="#">top</a>'
+    + '<div class="tall"></div><div class="box" id="target"></div><div class="tall"></div>';
+
+test( 'Smooth anchors: glide to the target, the set offset above it, and the hash in the address', async () => {
+    const page = await fresh();
+    await setup( page, ANCHOR_PAGE );
+    await page.evaluate( () => window.motionSite.initAnchors( { enabled: true, offset: 50 } ) );
+    const prevented = await page.evaluate( () => [ '#tab', '#empty' ].map( ( s ) => ! $( s ).dispatchEvent( new MouseEvent( 'click', { bubbles: true, cancelable: true } ) ) ) );
+    ok( ! prevented[ 0 ] && ! prevented[ 1 ], 'a tab\'s link and a bare "#" are left to the browser' );
+    await page.evaluate( () => window.scrollTo( 0, 0 ) );
+    const dest = await page.evaluate( () => docTop( '#target' ) - 50 );
+    await page.click( '#go' );
+    await step( page, 0.5 );
+    const mid = await page.evaluate( () => window.scrollY );
+    ok( mid > 50 && mid < dest - 50, `glides (at 0.5 s: ${ mid } of ${ dest })` );
+    await step( page, 0.7 );
+    near( await page.evaluate( () => window.scrollY ), dest, 1, 'stops 50 px above the target' );
+    ok( '#target' === await page.evaluate( () => location.hash ), 'the hash is in the address' );
+    return page;
+} );
+
+test( 'Smooth anchors: without an offset, stop below a fixed header, or the bar Sticky pinned in it', async () => {
+    const page = await fresh();
+    await setup( page, '<header id="hd" style="position:fixed;top:0;left:0;right:0;height:60px;background:#eee;z-index:5"></header>'
+        + '<div style="height:120px"></div>' + ANCHOR_PAGE );
+    await page.evaluate( () => window.motionSite.initAnchors( { enabled: true, offset: null } ) );
+    let dest = await page.evaluate( () => docTop( '#target' ) - 60 );
+    await page.click( '#go' );
+    await step( page, 1.2 );
+    near( await page.evaluate( () => window.scrollY ), dest, 1, 'stops below the 60 px header' );
+    await page.evaluate( () => {
+        $( '#hd' ).style.position = 'static';
+        $( '#hd' ).innerHTML = '<div style="height:20px"></div><div data-nm-sticky style="position:fixed;top:0;left:0;right:0;height:70px"></div>';
+        window.scrollTo( 0, 0 );
+    } );
+    dest = await page.evaluate( () => docTop( '#target' ) - 70 );
+    await page.click( '#go' );
+    await step( page, 1.2 );
+    near( await page.evaluate( () => window.scrollY ), dest, 1, 'stops below the 70 px bar pinned inside the header' );
+    return page;
+} );
+
+test( 'Smooth anchors: visitors who prefer less motion jump straight there, offset kept', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, ANCHOR_PAGE );
+    await page.evaluate( () => window.motionSite.initAnchors( { enabled: true, offset: 50 } ) );
+    const dest = await page.evaluate( () => docTop( '#target' ) - 50 );
+    await page.click( '#go' );
+    near( await page.evaluate( () => window.scrollY ), dest, 1, 'there at once' );
+    return page;
+} );
+
+test( 'Smooth anchors ride Lenis when smooth scrolling is on', async () => {
+    const page = await fresh();
+    await setup( page, ANCHOR_PAGE );
+    await page.evaluate( async () => {
+        await window.motionSite.initSmoothScroll( { smoothScroll: true } );
+        window.motionSite.initAnchors( { enabled: true, offset: 50 } );
+        const lenis = window.novaMotion.lenis;
+        const original = lenis.scrollTo.bind( lenis );
+        window.lenisCalls = [];
+        lenis.scrollTo = ( ...a ) => {
+            window.lenisCalls.push( a );
+            return original( ...a );
+        };
+    } );
+    const dest = await page.evaluate( () => docTop( '#target' ) - 50 );
+    await page.click( '#go' );
+    await step( page, 2 );
+    const calls = await page.evaluate( () => window.lenisCalls );
+    ok( 1 === calls.length && Math.abs( calls[ 0 ][ 0 ] - dest ) < 1 && 1.2 === calls[ 0 ][ 1 ].duration, 'handed to Lenis: ' + JSON.stringify( calls ) );
+    near( await page.evaluate( () => window.scrollY ), dest, 1, 'arrives 50 px above the target' );
     return page;
 } );
 

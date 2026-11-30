@@ -35,7 +35,8 @@ defined( 'ABSPATH' ) || exit;
  * V4 atomic elements drop these attributes (engineer plan §4.7); they get
  * their motion from a JSON map after 1.0.
  *
- * Pages with motion load the frontend script; pages without load nothing.
+ * Pages with motion load the frontend script; pages without load nothing,
+ * unless a site-wide feature is on (Site\SiteMotion).
  */
 final class Module {
 
@@ -326,12 +327,15 @@ final class Module {
 	}
 
 	/**
-	 * Load the frontend on a page that has motion.
+	 * Load the frontend on a page that has motion, or on every page while a
+	 * site-wide feature needs it (Site\SiteMotion, at `wp_enqueue_scripts`).
 	 *
-	 * Enqueued while the content renders, after `wp_head`, so WordPress prints
-	 * it in the footer, as a module script (Support\Assets).
+	 * Enqueued at `wp_enqueue_scripts` or while the content renders, after
+	 * `wp_head`; the script is registered for the footer, so WordPress prints
+	 * it there either way, as a module script (Support\Assets). Safe to call
+	 * more than once.
 	 */
-	private static function enqueue_frontend(): void {
+	public static function enqueue_frontend(): void {
 		if ( self::$enqueued ) {
 			return;
 		}
@@ -343,11 +347,13 @@ final class Module {
 		wp_enqueue_style( Assets::FRONTEND );
 
 		/**
-		 * This page has motion and NovaMotion's frontend is enqueued.
+		 * NovaMotion's frontend is enqueued on this page: it has motion, or a
+		 * site-wide feature (smooth scrolling, smooth anchor links) is on.
 		 *
-		 * Runs once per request, while the content renders (scripts enqueued
-		 * here print in the footer). NovaMotion Pro enqueues its own runtime
-		 * here, depending on `novamotion-frontend`.
+		 * Runs once per request, at `wp_enqueue_scripts` for a site-wide
+		 * feature or while the content renders for element motion (scripts
+		 * enqueued here print in the footer). NovaMotion Pro enqueues its own
+		 * runtime here, depending on `novamotion-frontend`.
 		 */
 		do_action( 'novamotion_enqueue_frontend' );
 	}
