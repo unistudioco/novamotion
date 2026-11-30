@@ -9,3 +9,6 @@ parameters:
 		- src
 	bootstrapFiles:
 		- bin/phpstan-constants.php
+	# Elementor's classes (bin/elementor-stubs.sh): declarations only.
+	scanFiles:
+		- tests/stubs/elementor.php
