@@ -67,7 +67,38 @@ panel.registerView( 'probe', {
 	},
 } );
 
-window.novaMotionProbe = { ready: true };
+// The Timeline dock, through `novaMotion.dock` only: a part that draws on
+// every row, a tool, a menu item, and a mode that follows an element the
+// probe wiggles (outside any Timeline) on a 0-100% ruler.
+const dock = window.novaMotion.dock;
+const tally = { tool: 0, menu: 0 };
+
+dock.registerPart( 'probe', {
+	label: 'Probe',
+	legend: { key: 'probe', label: 'Probe bar' },
+	draw( lane, row, entry, kit ) {
+		const bar = kit.el( 'div', 'nm-dock__bar probe-bar', { text: 'probe' } );
+		kit.position( bar, row.in[ 1 ], row.in[ 1 ] + 0.25 );
+		bar.dataset.part = 'probe';
+		lane.appendChild( bar );
+	},
+} );
+
+dock.registerTool( { id: 'probe', icon: 'plus', label: 'Probe tool', action: () => tally.tool++ } );
+
+dock.registerMenu( ( entry, part ) => ( 'in' === part ? [ { label: 'Probe item', action: () => tally.menu++ } ] : [] ) );
+
+dock.registerMode( 'probe', {
+	match: ( c ) => ( c && 'yes' === get( c, 'nm_probe_on' ) ? c : null ),
+	map: () => ( {
+		tl: { time: () => 0, paused: () => true, progress: () => 0, play() {}, pause() {}, isActive: () => false, timeScale() {}, restart() {} },
+		rows: [], round: 5, content: 5, repeat: 0, repeatDelay: 0, hold: 0, fade: 0, trigger: 'probe',
+	} ),
+	label: ( t ) => Math.round( t * 10 ) + '%',
+	step: 0.1,
+} );
+
+window.novaMotionProbe = { ready: true, tally };
 
 // Its conflict layer (the twin of its `novamotion_conflict_rules` filter), a
 // line of its own in the Scroll tab, and the tab marked while it is on.

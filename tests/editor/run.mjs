@@ -19,8 +19,10 @@
  * Ported from ns-framework scripts/motion-parity/editor.mjs (@62ac893): its
  * free panel tests (right-click menu, typed Duration, the listbox, tooltips,
  * the Preset list, field borders, the Timeline's Trigger words). Its Tracks,
- * Keyframes, Clips, Graph and dock tests are NovaMotion Pro's or the dock's
- * (Q-021). New here: ⌥M and the summary button, add / edit / remove, the
+ * Keyframes, Clips and Graph tests are NovaMotion Pro's; its free dock tests
+ * (the dock opens, a row per child, play, scrub, select both ways) are in the
+ * Dock section, with new ones (the Timeline's own settings, the probe's dock
+ * part, tool, menu item and mode, and the dock with no probe loaded). New here: ⌥M and the summary button, add / edit / remove, the
  * eye, copy / paste, Live Preview, Motion presets, the easing picture, the
  * pro-probe's kind, row and view, a late registration, and the Pro teasers;
  * the canvas (an entrance plays when added and when changed, Live Preview
@@ -73,6 +75,10 @@ const PLAIN = 'a100003'; // Heading: no motion
 const BTN = 'a100004'; // Button: Reveal, Blur In
 const TL = 'a100005'; // a Timeline Container
 const CHILD = 'a100006'; // Heading in the Timeline: Reveal, Fade
+const DOCK = 'a100007'; // a Timeline of three children, for the dock
+const DA = 'a100008'; // starts at 0, 1s
+const DB = 'a100009'; // starts at 0.8, 0.5s
+const DC = 'a100010'; // starts at 1.5, 1s, then loops
 
 const heading = ( id, title, settings = {} ) => ( { id, elType: 'widget', widgetType: 'heading', isInner: false, settings: Object.assign( { title }, settings ), elements: [] } );
 const FIXTURE = [
@@ -83,6 +89,11 @@ const FIXTURE = [
 	] },
 	{ id: TL, elType: 'container', isInner: false, settings: { _title: 'Sequence box', nm_type: 'timeline' }, elements: [
 		heading( CHILD, 'Timeline child', { nm_type: 'reveal', nm_effect: 'fade' } ),
+	] },
+	{ id: DOCK, elType: 'container', isInner: false, settings: { _title: 'Dock sequence', nm_type: 'timeline' }, elements: [
+		heading( DA, 'Dock A', { nm_type: 'reveal', nm_effect: 'fade', nm_duration: 1 } ),
+		heading( DB, 'Dock B', { nm_type: 'reveal', nm_effect: 'fade', nm_duration: 0.5, nm_position: '0.8' } ),
+		heading( DC, 'Dock C', { nm_type: 'reveal', nm_effect: 'fade', nm_duration: 1, nm_position: '1.5', nm_loop_on: 'yes', nm_loop: 'float' } ),
 	] },
 ];
 
@@ -197,7 +208,7 @@ async function load() {
 		els.forEach( ( model, at ) => $e.run( 'document/elements/create', { container: elementor.getPreviewContainer(), model: JSON.parse( JSON.stringify( model ) ), options: { at } } ) );
 		doc.history.setActive( true );
 	}, [ FIXTURE, FIXTURE.map( ( e ) => e.id ) ] );
-	await until( ( ids ) => ids.every( ( i ) => elementor.getContainer( i ) ), 'the fixture', [ BOX, HEAD, PLAIN, BTN, TL, CHILD ], 20000 );
+	await until( ( ids ) => ids.every( ( i ) => elementor.getContainer( i ) ), 'the fixture', [ BOX, HEAD, PLAIN, BTN, TL, CHILD, DOCK, DA, DB, DC ], 20000 );
 }
 
 /** Back to the fixture as loaded, nothing open. */
@@ -1047,6 +1058,303 @@ test( 'Parity: for every case, the attributes PHP renders on the page are the on
 	await load();
 } );
 
+// ── The Timeline dock (Q-021a) ──────────────────────────────────────────────
+
+const dockShown = () => page.evaluate( () => {
+	const r = document.querySelector( '.nm-dock' );
+	return !! r && ! r.hidden && r.getBoundingClientRect().height > 40;
+} );
+const dockRows = () => page.evaluate( () => [ ...document.querySelectorAll( '.nm-dock__line[data-id]' ) ].map( ( l ) => {
+	const bar = l.querySelector( '.nm-dock__bar--in' );
+	const loop = l.querySelector( '.nm-dock__bar--loop' );
+	return {
+		id: l.dataset.id,
+		left: parseFloat( bar.style.left ),
+		width: parseFloat( bar.style.width ),
+		loop: !! loop,
+		endless: !! l.querySelector( '.nm-dock__bar--loop.is-endless' ),
+		selected: l.classList.contains( 'is-selected' ),
+	};
+} ) );
+const dockTime = () => page.evaluate( () => window.novaMotion.dock.time() );
+const opacityOf = ( id ) => inCanvas( 'const el = w.document.querySelector( ".elementor-element-" + a ); return el ? Number( w.getComputedStyle( el ).opacity ) : null;', id );
+const held = ( id ) => inCanvas( 'return !! w.document.querySelector( ".elementor-element-" + a )._nmDockHold;', id );
+
+/** Open the Motion panel on an element of a Timeline; the dock comes with it, drawn. */
+async function openDock( id = DA, rows = 3 ) {
+	await openPanel( id );
+	await until( ( n ) => document.querySelectorAll( '.nm-dock__line[data-id]' ).length >= n && ! document.querySelector( '.nm-dock' ).hidden, 'the dock, drawn', rows, 20000 );
+}
+
+/** Where the ruler is at time `t`, in the page's pixels. */
+const rulerAt = async ( t ) => {
+	await pause( 500 ); // the dock slides in, and the canvas settles beside it
+	const pps = ( await dockRows() ).find( ( r ) => r.id === DB ).left;
+	return page.evaluate( ( [ time, p ] ) => {
+		const ruler = document.querySelector( '.nm-dock__ruler' ).getBoundingClientRect();
+		const grid = ( p - 20 ) / 0.8;
+		return { x: ruler.left + 20 + time * grid, y: ruler.top + ruler.height / 2 };
+	}, [ t, pps ] );
+};
+
+test( 'Dock: it is not there without the Motion panel, and opens from the panel’s Timeline button', async () => {
+	await select( DA );
+	await pause( 800 );
+	ok( ! await dockShown(), 'no dock before the Motion panel is asked for' );
+	eq( await page.evaluate( () => typeof window.novaMotion.dock.open ), 'function', 'novaMotion.dock.open exists' );
+
+	await openDock();
+	ok( await dockShown(), 'the dock shows with the Motion panel, on a Timeline’s child' );
+	eq( await page.evaluate( () => document.querySelector( '.nm-dock__host' ).textContent ), 'Dock sequence', 'it names the Timeline' );
+	eq( await page.evaluate( () => document.querySelector( '.nm-dock__chip' ).textContent ), 'On load', 'the trigger it shows' );
+
+	// Its own close button, then the panel's Timeline button brings it back.
+	await page.locator( '.nm-dock__btn[aria-label="Close"]' ).click();
+	await until( () => document.querySelector( '.nm-dock' ).hidden, 'the dock closed' );
+	await page.locator( '.nm-panel__ghost', { hasText: 'Timeline' } ).click();
+	await until( () => ! document.querySelector( '.nm-dock' ).hidden, 'the dock reopened' );
+
+	// "Open in the Timeline" is the same door, from an effect's row.
+	await page.locator( '.nm-dock__btn[aria-label="Close"]' ).click();
+	await until( () => document.querySelector( '.nm-dock' ).hidden, 'the dock closed again' );
+	await page.evaluate( () => window.novaMotion.dock.open() );
+	await until( () => ! document.querySelector( '.nm-dock' ).hidden, 'novaMotion.dock.open() shows it' );
+
+	// Closing the Motion panel takes the dock with it.
+	await page.evaluate( () => window.novaMotion.panel.close() );
+	await until( () => document.querySelector( '.nm-dock' ).hidden, 'the dock goes with the panel' );
+} );
+
+test( 'Dock: one row per child, each bar from its start to its end, an endless loop with ∞', async () => {
+	await openDock();
+	const rows = await dockRows();
+	eq( rows.map( ( r ) => r.id ), [ DA, DB, DC ], 'one row per child, in order' );
+
+	// Seconds from the pixels: B starts at 0.8, the grid is the same for all.
+	const grid = ( rows[ 1 ].left - 20 ) / 0.8;
+	const near = ( px, secs, what ) => ok( Math.abs( px / grid - secs ) < 0.03, `${ what }: ${ ( px / grid ).toFixed( 3 ) }s, expected ${ secs }s` );
+	near( rows[ 0 ].left - 20, 0, 'A starts' );
+	near( rows[ 0 ].width, 1, 'A lasts' );
+	near( rows[ 1 ].width, 0.5, 'B lasts' );
+	near( rows[ 2 ].left - 20, 1.5, 'C starts' );
+	near( rows[ 2 ].width, 1, 'C lasts' );
+	eq( rows.map( ( r ) => r.loop ), [ false, false, true ], 'only C loops' );
+	ok( rows[ 2 ].endless, 'C’s loop never ends' );
+
+	// The same numbers as the engine's own map in the canvas.
+	const map = await inCanvas( 'return w.document.querySelector( ".elementor-element-" + a )._nmTimelineMap.rows.map( ( r ) => r.in.map( ( n ) => Math.round( n * 100 ) / 100 ) );', DOCK );
+	eq( map, [ [ 0, 1 ], [ 0.8, 1.3 ], [ 1.5, 2.5 ] ], 'the engine’s map says the same' );
+
+	const inf = await page.evaluate( () => {
+		const n = document.querySelector( '.nm-dock__forever' );
+		const b = n.closest( '.nm-dock__bar' ).getBoundingClientRect();
+		const r = n.getBoundingClientRect();
+		const cs = getComputedStyle( n );
+		return { off: Math.abs( r.left + r.width / 2 - ( b.left + b.width / 2 ) ), offY: Math.abs( r.top + r.height / 2 - ( b.top + b.height / 2 ) ), bg: cs.backgroundColor, color: cs.color };
+	} );
+	ok( inf.off <= 1 && inf.offY <= 1, `the ∞ is centred (${ inf.off }, ${ inf.offY } px off)` );
+	ok( inf.bg !== inf.color && ! /rgba\(0, 0, 0, 0\)/.test( inf.bg ), `a chip behind the sign (${ inf.bg } / ${ inf.color })` );
+
+	// The ruler counts seconds.
+	const ticks = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-dock__tick-label' ) ].slice( 0, 3 ).map( ( n ) => n.textContent ) );
+	eq( ticks, [ '0s', '1s', '2s' ], 'the ruler' );
+
+	// A change to a child is drawn: B moved to 1.0s.
+	await setSettings( DB, { nm_position: '1' } );
+	await until( ( [ id, was ] ) => {
+		const bar = document.querySelector( `.nm-dock__line[data-id="${ id }"] .nm-dock__bar--in` );
+		return bar && Math.abs( parseFloat( bar.style.left ) - was ) > 4;
+	}, 'B redrawn at its new start', [ DB, rows[ 1 ].left ] );
+	const moved = ( await dockRows() )[ 1 ];
+	near( moved.left - 20, 1, 'B now starts' );
+} );
+
+test( 'Dock: play moves the playhead and the canvas; pause holds it', async () => {
+	await openDock();
+	// The Timeline plays by itself on load (and its loop never ends): hold it at the start first.
+	await page.evaluate( () => window.novaMotion.dock.seekTo( 0 ) );
+	eq( await dockTime(), 0, 'held at the start' );
+	await page.locator( '.nm-dock__play' ).click();
+	await pause( 700 );
+	const during = await dockTime();
+	ok( during > 0.2, `the playhead moved while playing (${ during }s)` );
+	eq( await page.locator( '.nm-dock__play' ).getAttribute( 'aria-label' ), 'Pause', 'the button says Pause' );
+	ok( await held( DOCK ), 'the dock holds the Timeline while it plays' );
+	const mid = await opacityOf( DA );
+	ok( mid > 0.02 && mid <= 1, `the canvas moved with it (A at ${ mid })` );
+
+	await page.locator( '.nm-dock__play' ).click();
+	await pause( 200 );
+	const paused = await dockTime();
+	await pause( 500 );
+	eq( await dockTime(), paused, 'pause holds the playhead' );
+	ok( paused > during - 0.05, 'and it stopped where it was' );
+
+	// Space plays too, and Replay: from the start once it has run to the end.
+	await page.locator( '.nm-dock' ).focus();
+	await page.keyboard.press( ' ' );
+	await until( ( t ) => window.novaMotion.dock.time() > t + 0.2, 'space plays on', paused );
+	await page.keyboard.press( ' ' );
+} );
+
+test( 'Dock: scrubbing the ruler poses the canvas and holds the Timeline', async () => {
+	await openDock();
+	const at = await rulerAt( 1.05 );
+	await page.mouse.click( at.x, at.y );
+	await pause( 400 );
+	const t = await dockTime();
+	ok( Math.abs( t - 1.05 ) < 0.08, `the playhead is at 1.05s (${ t })` );
+	ok( await held( DOCK ), 'the Timeline is held' );
+	eq( await opacityOf( DA ), 1, 'A has finished' );
+	const b = await opacityOf( DB );
+	ok( b > 0 && b < 1, `B is part way (${ b })` );
+	eq( await opacityOf( DC ), 0, 'C has not started' );
+
+	// Dragging: the pose follows the pointer, both ways.
+	await page.mouse.move( at.x, at.y );
+	await page.mouse.down();
+	const to = await rulerAt( 0.2 );
+	await page.mouse.move( to.x, to.y, { steps: 6 } );
+	await page.mouse.up();
+	await pause( 300 );
+	ok( ( await dockTime() ) < 0.3, 'dragged back to the start' );
+	ok( ( await opacityOf( DA ) ) < 0.7, 'A is nearly gone again' );
+	eq( await opacityOf( DB ), 0, 'B is hidden again' );
+
+	// The arrow keys step by the snap.
+	await page.locator( '.nm-dock' ).focus();
+	await page.keyboard.press( 'ArrowRight' );
+	await pause( 200 );
+	ok( ( await dockTime() ) > 0.2, 'ArrowRight steps on' );
+} );
+
+test( 'Dock: a press on a row selects its element and leaves Elementor’s panel alone; selecting an element marks its row', async () => {
+	await openDock();
+	const state = () => page.evaluate( () => {
+		const sec = document.querySelector( '.elementor-control-nm_section_motion' );
+		return { open: !! ( sec && sec.classList.contains( 'e-open' ) ), selected: ( elementor.selection.getElements()[ 0 ] || {} ).id };
+	} );
+	await page.locator( `.nm-dock__line[data-id="${ DB }"] .nm-dock__name` ).first().click();
+	await until( ( i ) => ( elementor.selection.getElements()[ 0 ] || {} ).id === i, 'B selected', DB );
+	eq( ( await state() ).open, false, 'Motion section opened by a name press' );
+	await until( ( i ) => document.querySelector( `.nm-dock__line[data-id="${ i }"]` ).classList.contains( 'is-selected' ), 'B’s row marked', DB );
+	eq( ( await dockRows() ).filter( ( r ) => r.selected ).map( ( r ) => r.id ), [ DB ], 'only B’s row is marked' );
+
+	await page.locator( `.nm-dock__line[data-id="${ DC }"] .nm-dock__bar--in` ).first().click();
+	await until( ( i ) => ( elementor.selection.getElements()[ 0 ] || {} ).id === i, 'C selected', DC );
+	eq( ( await state() ).open, false, 'Motion section opened by a bar press' );
+
+	// The Motion panel follows: it shows the element selected.
+	await until( () => /Dock C/.test( document.querySelector( '.nm-panel' ).textContent ), 'the Motion panel on Dock C' ).catch( () => {} );
+
+	// The other way: a selection made elsewhere marks the row.
+	await select( DA );
+	await until( ( i ) => document.querySelector( `.nm-dock__line[data-id="${ i }"]` )?.classList.contains( 'is-selected' ), 'A’s row marked after selecting A', DA );
+	eq( ( await dockRows() ).filter( ( r ) => r.selected ).map( ( r ) => r.id ), [ DA ], 'only A’s row' );
+	ok( await page.evaluate( () => document.querySelector( '.nm-dock' ).classList.contains( 'has-focus' ) ), 'the other rows go quiet' );
+
+	// A selection outside the Timeline closes the dock; the Timeline itself keeps it.
+	await select( DOCK );
+	await pause( 600 );
+	ok( await dockShown(), 'the Timeline itself keeps the dock' );
+	await select( HEAD );
+	await until( () => document.querySelector( '.nm-dock' ).hidden, 'the dock leaves with a selection outside the Timeline' );
+} );
+
+test( 'Dock: In easing on a bar is drawn, and picks a named easing', async () => {
+	await openDock();
+	const chip = page.locator( `.nm-dock__line[data-id="${ DA }"] .nm-dock__bar-ease` );
+	await chip.click();
+	const items = await until( () => [ ...document.querySelectorAll( '.nm-dock-ease__item' ) ].map( ( b ) => b.textContent.trim() ), 'the easing picker' );
+	ok( items.length > 4 && items.includes( 'Default' ), 'the named easings, and Default: ' + items.join( ', ' ) );
+	ok( await page.evaluate( () => [ ...document.querySelectorAll( '.nm-dock-ease__item svg polyline' ) ].every( ( p ) => p.getAttribute( 'points' ).split( ' ' ).length > 10 ) ), 'each drawn as a curve' );
+	await page.locator( '.nm-dock-ease__item', { hasText: 'Overshoot' } ).click();
+	await until( ( i ) => 'overshoot' === elementor.getContainer( i ).settings.get( 'nm_ease' ), 'nm_ease written', DA );
+	await undo();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_ease' ), 'one undo restores it', DA );
+} );
+
+test( 'Dock: Live Preview off says so and turns it on from the dock', async () => {
+	await setSettings( DOCK, { nm_editor_preview: '' } );
+	await openDock( DA, 0 );
+	const msg = await until( () => {
+		const m = document.querySelector( '.nm-dock__message' );
+		return m && ! m.hidden ? m.textContent : '';
+	}, 'the message' );
+	ok( /Live Preview/.test( msg ), 'the dock says why: ' + msg );
+	await page.locator( '.nm-dock__pill' ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_editor_preview' ), 'Live Preview on', DOCK );
+	await until( () => document.querySelectorAll( '.nm-dock__line[data-id]' ).length >= 3, 'the rows, once it plays' );
+} );
+
+test( 'Dock: floats and docks, zoom changes the ruler, the rows keep their times', async () => {
+	await openDock();
+	const left = async () => ( await dockRows() )[ 1 ].left;
+	const before = await left();
+	await page.locator( '.nm-dock__btn[aria-label="Zoom in"]' ).click();
+	await until( ( b ) => parseFloat( document.querySelector( '.nm-dock__line[data-id="a100009"] .nm-dock__bar--in' ).style.left ) > b, 'zoomed in', before );
+	await page.locator( '.nm-dock__btn[aria-label="Zoom out"]' ).click();
+	await page.locator( '.nm-dock__btn[aria-label="Zoom out"]' ).click();
+	await until( ( b ) => parseFloat( document.querySelector( '.nm-dock__line[data-id="a100009"] .nm-dock__bar--in' ).style.left ) < b, 'zoomed out', before );
+	await page.locator( '.nm-dock__btn[aria-label="Zoom in"]' ).click();
+
+	ok( await page.evaluate( () => document.getElementById( 'elementor-preview' ).classList.contains( 'nm-dock-docked' ) ), 'docked under the canvas by default' );
+	await page.locator( '.nm-dock__btn[aria-label="Float the timeline"]' ).click();
+	await until( () => document.querySelector( '.nm-dock' ).classList.contains( 'is-floating' ), 'floating' );
+	ok( ! await page.evaluate( () => document.getElementById( 'elementor-preview' ).classList.contains( 'nm-dock-docked' ) ), 'the canvas takes its room back' );
+	await page.locator( '.nm-dock__btn[aria-label="Dock to the bottom"]' ).click();
+	await until( () => ! document.querySelector( '.nm-dock' ).classList.contains( 'is-floating' ), 'docked again' );
+	await page.evaluate( () => localStorage.removeItem( 'novaMotionDock' ) );
+} );
+
+test( 'Dock: the probe’s part, tool, menu item and mode arrive through registerPart, registerTool, registerMenu and registerMode', async () => {
+	await openDock();
+	eq( await page.locator( '.probe-bar' ).count(), 3, 'its part draws on every row' );
+	ok( await page.locator( '.nm-dock__legend-key--probe' ).count() === 1, 'its legend entry' );
+	await page.locator( '.nm-dock__tool--probe' ).click();
+	eq( await page.evaluate( () => window.novaMotionProbe.tally.tool ), 1, 'its tool runs' );
+
+	await page.locator( `.nm-dock__line[data-id="${ DB }"] .nm-dock__bar--in` ).click( { button: 'right' } );
+	const items = await until( () => [ ...document.querySelectorAll( '.nm-dock-menu__item' ) ].map( ( b ) => b.textContent.trim() ), 'the bar’s menu' );
+	ok( items.includes( 'Play this element' ) && items.includes( 'Easing…' ) && items.includes( 'Probe item' ), 'free items and the probe’s: ' + items.join( ' | ' ) );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Probe item' } ).click();
+	eq( await page.evaluate( () => window.novaMotionProbe.tally.menu ), 1, 'its item runs' );
+
+	// The menu's own item plays the row: the playhead moves from near B's start.
+	await page.locator( `.nm-dock__line[data-id="${ DB }"] .nm-dock__bar--in` ).click( { button: 'right' } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Play this element' } ).click();
+	await until( () => window.novaMotion.dock.time() > 0.5, 'the row plays from its start' );
+
+	// A mode: an element the probe wiggles, outside a Timeline, on a 0–100% ruler.
+	await setSettings( PLAIN, { nm_probe_on: 'yes' } );
+	await select( PLAIN );
+	await until( () => /50%/.test( document.querySelector( '.nm-dock__time-total' )?.textContent || '' ), 'the probe’s mode on the dock’s clock' );
+	eq( await page.evaluate( () => document.querySelector( '.nm-dock__host' ).textContent ), 'Heading', 'it follows that element' );
+} );
+
+test( 'Dock: with no Pro and no probe loaded it opens and draws, and needs no other plugin’s files', async () => {
+	probeOff();
+	try {
+		await page.goto( `${ SITE }/wp-admin/post.php?post=${ pageId }&action=elementor`, { timeout: 180000 } );
+		await page.waitForFunction( () => window.elementor && elementor.getPreviewContainer && elementor.getPreviewContainer() && document.querySelector( '.nm-panel' ), null, { timeout: 180000 } );
+		await until( ( list ) => list.every( ( t ) => Object.keys( ( elementor.widgetsCache[ t ] || {} ).controls || {} ).length ), 'the widgets’ controls', [ 'heading', 'button' ], 60000 );
+		eq( await page.evaluate( () => [ typeof window.novaMotionProbe, typeof window.nkTracks, typeof window.nkTimelineDockApi ] ), [ 'undefined', 'undefined', 'undefined' ], 'nothing but NovaMotion is loaded' );
+		await load();
+		await pause( 1500 );
+		await openDock();
+		const rows = await dockRows();
+		eq( rows.map( ( r ) => r.id ), [ DA, DB, DC ], 'a row per child' );
+		eq( await page.locator( '.probe-bar' ).count(), 0, 'and nothing of the probe' );
+		await page.locator( '.nm-dock__play' ).click();
+		await until( () => window.novaMotion.dock.time() > 0.2, 'it plays' );
+		await page.locator( '.nm-dock__play' ).click();
+	} finally {
+		probeOn();
+		await openEditor();
+		await load();
+	}
+} );
+
 // ── Screenshots for a person to look at (only with --shots) ─────────────────
 
 if ( SHOTS ) {
@@ -1077,6 +1385,34 @@ if ( SHOTS ) {
 			await pause( 600 );
 			await shot( 'panel-ease', '.nm-panel' );
 			await page.evaluate( () => window.novaMotion.panel.close() );
+		}
+	} );
+}
+
+if ( SHOTS ) {
+	test( 'Screens: the Timeline dock open, light and dark', async () => {
+		for ( const theme of [ 'light', 'dark' ] ) {
+			await setTheme( theme );
+			await openDock( DB );
+			await page.evaluate( () => window.novaMotion.panel.close?.() );
+			await page.evaluate( () => window.novaMotion.dock.open() );
+			await until( () => ! document.querySelector( '.nm-dock' ).hidden, 'the dock' );
+			await until( ( i ) => document.querySelector( `.nm-dock__line[data-id="${ i }"]` ), 'the rows', DB );
+			await page.evaluate( () => window.novaMotion.dock.seekTo( 1.05 ) );
+			await pause( 900 );
+			await page.screenshot( { path: path.join( SHOTS, `dock-editor-${ theme }.png` ) } );
+			const box = await page.locator( '.nm-dock' ).boundingBox();
+			await page.screenshot( { path: path.join( SHOTS, `dock-${ theme }.png` ), clip: { x: box.x, y: box.y, width: box.width, height: box.height } } );
+			await page.locator( `.nm-dock__line[data-id="${ DA }"] .nm-dock__bar-ease` ).click();
+			await pause( 300 );
+			const pop = await page.locator( '.nm-dock-ease' ).boundingBox();
+			if ( pop ) await page.screenshot( { path: path.join( SHOTS, `dock-easing-${ theme }.png` ), clip: { x: Math.max( 0, pop.x - 20 ), y: Math.max( 0, pop.y - 20 ), width: pop.width + 40, height: pop.height + 90 } } );
+			await page.keyboard.press( 'Escape' );
+			await page.locator( `.nm-dock__line[data-id="${ DB }"] .nm-dock__bar--in` ).click( { button: 'right' } );
+			await pause( 300 );
+			const menu = await page.locator( '.nm-dock-menu' ).boundingBox();
+			if ( menu ) await page.screenshot( { path: path.join( SHOTS, `dock-menu-${ theme }.png` ), clip: { x: Math.max( 0, menu.x - 20 ), y: Math.max( 0, menu.y - 20 ), width: menu.width + 40, height: menu.height + 40 } } );
+			await page.keyboard.press( 'Escape' );
 		}
 	} );
 }

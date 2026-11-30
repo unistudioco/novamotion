@@ -14,6 +14,10 @@
  *   novaMotion.conflicts  the conflicts explainer's extension points:
  *                         register, warn, inUse, label, rules, explain
  *                         (editor/conflicts.js)
+ *   novaMotion.dock       the Timeline dock: open, close, refresh, play and
+ *                         seek, and its extension points registerPart,
+ *                         registerMode, registerTool, registerMenu
+ *                         (editor/dock/)
  *
  * The panel is built once Elementor has started (`elementor:init`) and every
  * script has run (DOMContentLoaded comes after all module scripts), so an
@@ -30,6 +34,7 @@ import { startMenu } from './editor/menu.js';
 import { watchSummary } from './editor/summary.js';
 import { clipboardApi, hookLinkSync } from './editor/copy-paste.js';
 import { conflictsApi, startConflicts } from './editor/conflicts.js';
+import { dockApi, startDock } from './editor/dock/index.js';
 import { controlsOf, get, replay, selected, timelineOf, visible, write, writeMany } from './editor/elementor.js';
 
 registerFreeKinds();
@@ -45,6 +50,7 @@ window.novaMotion = Object.assign( existing, {
 	editor: { selected, get, write, writeMany, controlsOf, visible, timelineOf, replay },
 	clipboard: clipboardApi,
 	conflicts: conflictsApi,
+	dock: dockApi,
 } );
 
 let started = false;
@@ -52,6 +58,7 @@ let started = false;
 function start() {
 	if ( started || ! window.elementor?.hooks ) return;
 	started = true;
+	startDock();
 	build();
 	startMenu( handle );
 	watchSummary( () => handle.open() );

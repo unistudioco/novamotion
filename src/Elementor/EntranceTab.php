@@ -328,6 +328,21 @@ final class EntranceTab {
 			)
 		);
 
+		// Opens the Timeline dock under the canvas (assets/src/js/editor/dock/).
+		// The Motion panel's summary hears the same button and opens the panel
+		// with it, so the dock follows.
+		$element->add_control(
+			'nm_timeline_dock',
+			array(
+				'type'            => Controls_Manager::RAW_HTML,
+				'raw'             => '<button type="button" class="elementor-button nm-dock-open" data-nm-timeline-open>' // kses-exempt -- panel-only button.
+					. esc_html__( 'Open Timeline Editor', 'novamotion' )
+					. '</button>',
+				'content_classes' => 'nm-dock-open-wrap',
+				'condition'       => $only,
+			)
+		);
+
 		$element->add_control(
 			'nm_timeline_trigger',
 			array(
