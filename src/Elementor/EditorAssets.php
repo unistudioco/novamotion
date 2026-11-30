@@ -1,0 +1,209 @@
+<?php
+/**
+ * NovaMotion in the Elementor editor: the Motion panel, and motion in the
+ * canvas.
+ *
+ * @package NovaMotion
+ */
+
+declare( strict_types = 1 );
+
+namespace NovaMotion\Elementor;
+
+use NovaMotion\Spec;
+use NovaMotion\Support\Assets;
+use NovaMotion\Support\Easing;
+use NovaMotion\Support\Translations;
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Loads the Motion panel (the `editor` build entry, handle
+ * `novamotion-editor`) in the Elementor editor's window, and hands it the
+ * tables PHP renders from: the effect library (Vocabulary::export()) and the
+ * easings (Easing::CURVES). Printing them rather than restating them in
+ * JavaScript means a preset can never look one way in the panel and another
+ * on the page. The panel's bundle also carries the conflicts explainer
+ * (assets/src/js/editor/conflicts.js), which reads the same tables.
+ *
+ * The canvas half: in Elementor's preview iframe, the frontend and the
+ * `canvas` entry (handle `novamotion-canvas`), which writes each element's
+ * attributes from its settings and plays them while you edit — Elementor
+ * draws the document being edited in JavaScript, so the render hook that
+ * writes them on the page (Module::apply_attributes()) never runs there.
+ * The canvas gets the same tables (canvas_config()).
+ *
+ * The panel's words are translated in JavaScript (wp.i18n, with
+ * wp_set_script_translations() and Support\Translations), not printed here.
+ *
+ * Ported from ns-framework src/Modules/Elementor/Motion/
+ * EditorAssets.php (@62ac893): the panel's part and print_preview_vocabulary().
+ * The Timeline dock (its own task), Scroll Animation's recipes, clips,
+ * keyframes and the keyframe route are not in it (NovaMotion Pro's). The
+ * conflicts explainer's words are translated in JavaScript, not printed.
+ */
+final class EditorAssets {
+
+	/**
+	 * The panel's script and style handle.
+	 */
+	public const HANDLE = 'novamotion-editor';
+
+	/**
+	 * The canvas script's handle.
+	 */
+	public const CANVAS = 'novamotion-canvas';
+
+	/**
+	 * Where NovaMotion Pro is described (D-30). The panel's few Pro teasers
+	 * link here (D-42).
+	 */
+	private const PRO_URL = 'https://novamotion.unistudio.co/pro/';
+
+	/**
+	 * Whether the handle is registered.
+	 *
+	 * @var bool
+	 */
+	private static bool $registered = false;
+
+	/**
+	 * Hook the editor.
+	 *
+	 * The style has its own hook: Elementor prints the editor's styles before
+	 * `after_enqueue_scripts` fires, so a style enqueued there never reaches
+	 * the page.
+	 */
+	public static function register(): void {
+		add_action( 'elementor/editor/after_enqueue_styles', array( self::class, 'enqueue_styles' ) );
+		add_action( 'elementor/editor/after_enqueue_scripts', array( self::class, 'enqueue_scripts' ) );
+		add_action( 'elementor/preview/enqueue_scripts', array( self::class, 'enqueue_canvas' ) );
+		Translations::register();
+	}
+
+	/**
+	 * Register the `editor` build entry once: after Elementor's editor script,
+	 * with WordPress's i18n for its words.
+	 */
+	private static function register_handle(): void {
+		if ( self::$registered ) {
+			return;
+		}
+		self::$registered = true;
+
+		Assets::register( 'editor', array( 'elementor-editor', 'wp-i18n' ) );
+	}
+
+	/**
+	 * The panel's stylesheet.
+	 */
+	public static function enqueue_styles(): void {
+		self::register_handle();
+		wp_enqueue_style( self::HANDLE );
+	}
+
+	/**
+	 * The panel's script, its config and its translations.
+	 */
+	public static function enqueue_scripts(): void {
+		self::register_handle();
+
+		wp_enqueue_script( self::HANDLE );
+		wp_set_script_translations( self::HANDLE, 'novamotion', NOVAMOTION_PATH . 'languages' );
+		wp_add_inline_script(
+			self::HANDLE,
+			'window.novaMotion=Object.assign(window.novaMotion||{},{config:' . self::config_json() . '});',
+			'before'
+		);
+	}
+
+	/**
+	 * In the editor canvas (Elementor's preview, `wp_enqueue_scripts`): the
+	 * frontend — the kit, the engine, and NovaMotion Pro's runtime with it
+	 * (`novamotion_enqueue_frontend`) — and the canvas script after it.
+	 *
+	 * The frontend is otherwise enqueued only when PHP renders an element
+	 * with motion, which never happens for the document being edited.
+	 */
+	public static function enqueue_canvas(): void {
+		Module::enqueue_frontend();
+
+		Assets::register( 'canvas', array( Assets::FRONTEND ) );
+		wp_enqueue_script( self::CANVAS );
+
+		$json = wp_json_encode( (object) self::canvas_config(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES );
+
+		wp_add_inline_script(
+			self::CANVAS,
+			'window.novaMotion=window.novaMotion||{};window.novaMotion.config=Object.assign(window.novaMotion.config||{},{canvas:' . ( is_string( $json ) ? $json : '{}' ) . '});',
+			'before'
+		);
+	}
+
+	/**
+	 * What the canvas writes attributes from: `novaMotion.config.canvas`.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function canvas_config(): array {
+		return array(
+			// The effect library, interactions, loops and easings PHP renders from.
+			'vocab'       => Vocabulary::export(),
+			// The gate "Turn off on mobile" writes (Module::media_query()).
+			'mobileQuery' => Module::mobile_query(),
+		);
+	}
+
+	/**
+	 * The editor config: `window.novaMotion.config` in the editor's window.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function config(): array {
+		$config = array(
+			'version' => NOVAMOTION_VERSION,
+			// The effect library, for the Preset list's tiles.
+			'vocab'   => Vocabulary::export(),
+			// The easings as CSS, for the easing view's picture: the table the frontend plays.
+			'easings' => Easing::CURVES,
+			// The Motion Spec's table and vocabulary: novaMotion.spec (assets/src/js/spec/).
+			'spec'    => Spec::describe(),
+			// NovaMotion Pro, shown sparingly at the end of the Add list
+			// (assets/src/js/editor/pro-teasers.js holds their words).
+			'pro'     => array(
+				'url'     => self::PRO_URL,
+				'teasers' => array( 'ai', 'customize', 'keyframes' ),
+			),
+		);
+
+		/**
+		 * Data for the Motion panel: `window.novaMotion.config` in the editor.
+		 *
+		 * NovaMotion Pro adds what its panel parts need here, and empties
+		 * `pro.teasers` (the Add list's "Pro" entries) while it is active.
+		 *
+		 * @param array<string, mixed> $config The config.
+		 */
+		return self::array_or( apply_filters( 'novamotion_editor_config', $config ), $config );
+	}
+
+	/**
+	 * What a filter returned, when it is an array; else the value before it.
+	 *
+	 * @param mixed                $filtered What the filter returned.
+	 * @param array<string, mixed> $fallback The value before the filter.
+	 * @return array<string, mixed>
+	 */
+	private static function array_or( mixed $filtered, array $fallback ): array {
+		return is_array( $filtered ) ? $filtered : $fallback;
+	}
+
+	/**
+	 * The config as a JSON object.
+	 */
+	private static function config_json(): string {
+		$json = wp_json_encode( (object) self::config(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES );
+
+		return is_string( $json ) ? $json : '{}';
+	}
+}

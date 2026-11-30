@@ -1,0 +1,143 @@
+/**
+ * Which motion keeps a property when two want it — the JavaScript side of
+ * src/Elementor/Conflicts.php, for the canvas (attributes/build.js) and the
+ * conflicts explainer in Elementor's panel (editor/conflicts.js).
+ *
+ *   pin (Sticky)
+ *     › Mouse (Magnetic › Mouse Track › 3D Tilt)
+ *     › Hover / Click
+ *     › Loop
+ *     › Velocity Skew
+ *
+ * The Entrance plays first, so it only meets the pin. Keep in step with
+ * Conflicts.php and EntranceTab::loop_props(); the tables come from PHP
+ * (Vocabulary::export()).
+ *
+ * Extensions add their layers with `novaMotion.conflicts.register()` in the
+ * editor's window, the JavaScript twin of the `novamotion_conflict_rules`
+ * filter: a rule gets ( settings, resolved, isContainer ) and returns the
+ * resolved rule, the same four keys.
+ */
+import { has, toText, trim } from './php.js';
+import { base, interaction, loop, props } from './vocabulary.js';
+
+/** The values a Hover/Click moves the element to — Conflicts::interaction_values(). */
+export function interactionValues( vocab, s ) {
+	return { ...vocab.neutral, ...interaction( vocab, toText( s.nm_interaction_effect ?? 'grow' ) ) };
+}
+
+/** The Entrance's starting values — Conflicts::entrance_values(). */
+export function entranceValues( vocab, s ) {
+	return base( vocab, toText( s.nm_effect ?? 'fade-up' ) );
+}
+
+/** What the Entrance drives on the element itself — Conflicts::entrance_props(). */
+export function entranceProps( vocab, s ) {
+	if ( 'reveal' !== toText( s.nm_type ?? '' ) ) return [];
+	if ( 'stage' === ( s.nm_starts ?? 'view' ) || 'none' === ( s.nm_effect ?? '' ) ) return [];
+	if ( '' !== trim( s.nm_selector ?? '' ) || 'yes' === ( s.nm_stagger ?? '' ) ) return [];
+	return props( vocab, entranceValues( vocab, s ) );
+}
+
+/** The loop it plays, or '' — EntranceTab::loop_type(). */
+export function loopType( vocab, s ) {
+	if ( 'yes' !== ( s.nm_loop_on ?? '' ) ) return '';
+	const key = toText( s.nm_loop ?? 'float' );
+	return null !== loop( vocab, key ) ? key : '';
+}
+
+/** Whether the loop moves a Container's children instead — EntranceTab::loop_wave(). */
+export function loopWave( vocab, s ) {
+	return '' !== loopType( vocab, s ) && 'yes' === ( s.nm_loop_wave ?? '' );
+}
+
+/** What the loop moves on the element itself — EntranceTab::loop_props(). */
+export function loopProps( vocab, s ) {
+	const key = loopType( vocab, s );
+	if ( '' === key || loopWave( vocab, s ) ) return [];
+	return loop( vocab, key ) || [];
+}
+
+const isObject = ( v ) => !! v && 'object' === typeof v;
+
+/** The filtered rule, each part kept only with the right type — Conflicts::checked(). */
+function checked( filtered, own ) {
+	const f = isObject( filtered ) ? filtered : {};
+	return {
+		pin: 'string' === typeof f.pin ? f.pin : own.pin,
+		off: isObject( f.off ) ? f.off : own.off,
+		skip: isObject( f.skip ) ? f.skip : own.skip,
+		blocked: isObject( f.blocked ) ? f.blocked : own.blocked,
+	};
+}
+
+/**
+ * Who owns what on one element — Conflicts::resolve().
+ *
+ * @param {Object}     vocab       Vocabulary::export().
+ * @param {Object}     s           The element's display settings.
+ * @param {boolean}    isContainer Whether it is a Container.
+ * @param {Function[]} [rules]     Extensions' rules, ( settings, resolved, isContainer ) => resolved.
+ * @return {{ pin: string, off: Object, skip: Object, blocked: Object }}
+ */
+export function resolve( vocab, s, isContainer, rules = [] ) {
+	const off = {};
+	const skip = {};
+	const owner = {};
+
+	const pin = 'yes' === ( s.nm_sticky ?? '' ) ? 'sticky' : '';
+
+	if ( '' !== pin ) Object.values( vocab.transform ).forEach( ( prop ) => ( owner[ prop ] = pin ) );
+
+	const take = ( layer, list ) => {
+		const lost = list.filter( ( p ) => has( owner, p ) );
+		if ( lost.length ) skip[ layer ] = lost;
+		list.forEach( ( p ) => {
+			if ( ! has( owner, p ) ) owner[ p ] = layer;
+		} );
+	};
+
+	// Magnetic first, so Mouse Track is the one that yields when both want x/y.
+	[ 'magnet', 'track', 'tilt' ].forEach( ( mouse ) => {
+		if ( 'yes' === ( s[ 'nm_mouse_' + mouse ] ?? '' ) ) take( mouse, Object.values( vocab.mouse[ mouse ] || {} ) );
+	} );
+
+	if ( '' !== toText( s.nm_interaction ?? '' ) && '' === trim( s.nm_interaction_selector ?? '' ) ) {
+		take( 'interaction', props( vocab, interactionValues( vocab, s ) ) );
+	}
+
+	const looped = loopProps( vocab, s );
+	if ( looped.length ) take( 'loop', looped );
+
+	const entrance = entranceProps( vocab, s );
+
+	if ( '' !== pin ) {
+		const transform = Object.values( vocab.transform );
+		const moved = entrance.filter( ( p ) => transform.includes( p ) );
+		if ( moved.length ) skip.entrance = moved;
+	}
+
+	const blocked = { ...owner };
+	entrance.forEach( ( p ) => {
+		if ( ! has( blocked, p ) ) blocked[ p ] = 'entrance';
+	} );
+
+	if ( 'yes' === ( s.nm_velocity_skew ?? '' ) ) {
+		if ( has( blocked, 'skew' ) ) off.velocity_skew = true;
+		else blocked.skew = 'velocity_skew';
+	}
+
+	const own = { pin, off, skip, blocked };
+	let filtered = own;
+
+	rules.forEach( ( rule ) => {
+		try {
+			filtered = rule( s, filtered, isContainer );
+		} catch ( error ) {
+			// eslint-disable-next-line no-console
+			console.error( 'NovaMotion: a conflict rule failed', error );
+		}
+	} );
+
+	return checked( filtered, own );
+}

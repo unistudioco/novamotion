@@ -1,0 +1,72 @@
+<?php
+/**
+ * Plugin bootstrap.
+ *
+ * @package NovaMotion
+ */
+
+declare( strict_types = 1 );
+
+namespace NovaMotion;
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Boots NovaMotion once and registers its parts.
+ *
+ * Each part registers its own hooks inside a register() method, never in a
+ * constructor, so loading a class never has side effects.
+ *
+ * Everything waits for `plugins_loaded` and then checks that Elementor really
+ * loaded. Hooking `elementor/loaded` directly does not work: Elementor fires it
+ * while its own plugin file is included, and plugins load in alphabetical
+ * order, so "elementor" has already fired it by the time "novamotion" is
+ * read. `plugins_loaded` comes after every plugin file, whatever the order.
+ *
+ * The "Requires Plugins: elementor" header keeps NovaMotion from being
+ * activated without Elementor, but Elementor can still be switched off (or
+ * fail its own PHP / WordPress version check) afterwards; NovaMotion then
+ * simply does nothing.
+ */
+final class Plugin {
+
+	/**
+	 * Whether boot() has already run.
+	 *
+	 * @var bool
+	 */
+	private static bool $booted = false;
+
+	/**
+	 * Start the plugin. Safe to call more than once.
+	 *
+	 * Runs while the main plugin file loads.
+	 */
+	public static function boot(): void {
+		if ( self::$booted ) {
+			return;
+		}
+		self::$booted = true;
+
+		add_action( 'plugins_loaded', array( self::class, 'register' ) );
+	}
+
+	/**
+	 * Register every part of the plugin, if Elementor is there.
+	 */
+	public static function register(): void {
+		if ( ! did_action( 'elementor/loaded' ) ) {
+			return;
+		}
+
+		Elementor\Module::register();
+		Spec::register();
+		Site\SiteMotion::register();
+
+		/**
+		 * NovaMotion is booted and Elementor is loaded. NovaMotion Pro and other
+		 * extensions register themselves here.
+		 */
+		do_action( 'novamotion_loaded' );
+	}
+}

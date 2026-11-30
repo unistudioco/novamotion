@@ -1,0 +1,22 @@
+/**
+ * Exposes the motion kit to the test runner (tests/kit/run.mjs).
+ *
+ * Ported from the ns-framework repository (the motion kit test harness,
+ * @62ac893); the engine's runtimes join here as they are ported.
+ */
+import * as kit from '../../assets/src/js/kit/index.js';
+import * as timelines from '../../assets/src/js/engine/timelines.js';
+import * as interactions from '../../assets/src/js/engine/interactions.js';
+import '../../assets/src/js/api.js';
+import { initSmoothScroll } from '../../assets/src/js/site/smooth-scroll.js';
+import { initAnchors } from '../../assets/src/js/site/anchors.js';
+
+window.kit = kit;
+window.motionTimelines = timelines;
+window.motionInteractions = interactions;
+// Smooth scrolling and anchor links: started by frontend.js, by hand here.
+// Lenis itself is fetched only when initSmoothScroll() turns it on.
+window.motionSite = { initSmoothScroll, initAnchors };
+// engine/mouse.js and engine/velocity.js are not imported here: the engine
+// loads them on demand (the tests check that it does).
+window.kitReady = true;

@@ -1,0 +1,1311 @@
+#!/usr/bin/env node
+/**
+ * Motion kit tests: every module of assets/src/js/kit, checked with exact
+ * numbers on a paused, hand-stepped clock.
+ *
+ *     node tests/kit/run.mjs            # all tests
+ *     node tests/kit/run.mjs pin split  # tests whose name contains a word
+ *
+ * Serves tests/kit with Vite (port 5180) for the run. Expected values come
+ * from definitions (e.g. out(4) at half time = 1 - 0.5^4), never from another
+ * engine.
+ *
+ * Ported from ns-framework scripts/motion-parity/kit.mjs (@62ac893): the tests
+ * of the kit itself. Tests of NovaMotion widgets stayed there; tests of the
+ * Timeline, Interactions and Scroll runtimes return as those are ported.
+ * The Mouse and Velocity Skew tests are new: the source had none; so are the
+ * tests of the hold, smooth scrolling and smooth anchor links.
+ */
+import { createRequire } from 'node:module';
+import { spawn, execSync, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname( fileURLToPath( import.meta.url ) );
+const ROOT = path.resolve( HERE, '../..' );
+// Playwright and its Chromium come with the machine (cloud containers) or
+// from a global install; resolve it from wherever node can find it.
+const { chromium } = loadPlaywright();
+
+function loadPlaywright() {
+    const require = createRequire( import.meta.url );
+    try {
+        return require( process.env.PLAYWRIGHT_MODULE || 'playwright' );
+    } catch {
+        // Not in this project: try the global install (npm root -g).
+        const globalRoot = execSync( 'npm root -g', { encoding: 'utf8' } ).trim();
+        return require( path.join( globalRoot, 'playwright' ) );
+    }
+}
+const URL = 'http://localhost:5180/';
+const filters = process.argv.slice( 2 );
+
+// ── server + browser ─────────────────────────────────────────────────────────
+
+function startServer() {
+    return new Promise( ( resolve, reject ) => {
+        const proc = spawn( path.join( ROOT, 'node_modules/.bin/vite' ), [ '--config', 'tests/kit/vite.config.js' ], { cwd: ROOT, stdio: [ 'ignore', 'pipe', 'pipe' ] } );
+        let out = '';
+        const ready = setInterval( async () => {
+            try {
+                const r = await fetch( URL );
+                if ( r.ok ) { clearInterval( ready ); resolve( proc ); }
+            } catch { /* not yet */ }
+        }, 200 );
+        proc.stdout.on( 'data', ( d ) => { out += d; } );
+        proc.stderr.on( 'data', ( d ) => { out += d; } );
+        proc.on( 'exit', ( code ) => { clearInterval( ready ); reject( new Error( `vite exited ${ code }: ${ out }` ) ); } );
+        setTimeout( () => { clearInterval( ready ); reject( new Error( 'vite did not start: ' + out ) ); }, 20000 );
+    } );
+}
+
+function browserExe() {
+    const roots = [ path.join( os.homedir(), 'Library', 'Caches', 'ms-playwright' ), path.join( os.homedir(), '.cache', 'ms-playwright' ) ];
+    const found = [];
+    const walk = ( dir, d ) => {
+        if ( d > 5 || ! fs.existsSync( dir ) ) return;
+        for ( const e of fs.readdirSync( dir, { withFileTypes: true } ) ) {
+            const p = path.join( dir, e.name );
+            if ( e.isFile() && [ 'Google Chrome for Testing', 'Chromium', 'chrome' ].includes( e.name ) ) found.push( p );
+            else if ( e.isDirectory() && ! e.name.startsWith( 'ffmpeg' ) ) walk( p, d + 1 );
+        }
+    };
+    roots.forEach( ( r ) => walk( r, 0 ) );
+    return process.env.MOTION_PARITY_BROWSER || found.sort().reverse()[ 0 ];
+}
+
+// ── test plumbing ────────────────────────────────────────────────────────────
+
+const tests = [];
+const test = ( name, fn, opts = {} ) => tests.push( { name, fn, opts } );
+let browser;
+
+async function fresh( { width = 1200, height = 800, reduced = false } = {} ) {
+    const ctx = await browser.newContext( { viewport: { width, height }, reducedMotion: reduced ? 'reduce' : 'no-preference' } );
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on( 'pageerror', ( e ) => errors.push( String( e ) ) );
+    await page.clock.install( { time: new Date( '2026-01-01T00:00:00Z' ) } );
+    await page.clock.pauseAt( new Date( '2026-01-01T00:00:00Z' ) );
+    await page.goto( URL );
+    await page.waitForFunction( () => true === window.kitReady );
+    page.errors = errors;
+    page.ctx = ctx;
+    return page;
+}
+
+const step = ( page, seconds ) => page.clock.runFor( Math.round( seconds * 1000 ) );
+const frames = ( page, n = 2 ) => page.clock.runFor( 17 * n );
+
+function near( actual, expected, tol, what ) {
+    if ( ! ( Math.abs( actual - expected ) <= tol ) ) throw new Error( `${ what }: expected ${ expected } ±${ tol }, got ${ actual }` );
+}
+function ok( cond, what ) {
+    if ( ! cond ) throw new Error( what );
+}
+
+// In-page helpers, installed per page.
+const HELPERS = `
+    window.$ = ( s ) => document.querySelector( s );
+    window.tx = ( el ) => new DOMMatrixReadOnly( getComputedStyle( typeof el === 'string' ? $( el ) : el ).transform ).m41;
+    window.top_ = ( el ) => ( typeof el === 'string' ? $( el ) : el ).getBoundingClientRect().top;
+    window.docTop = ( el ) => ( typeof el === 'string' ? $( el ) : el ).getBoundingClientRect().top + scrollY;
+    window.stage = ( html ) => { $( '#stage' ).innerHTML = html; };
+`;
+async function setup( page, html ) {
+    await page.evaluate( HELPERS );
+    if ( html ) await page.evaluate( ( h ) => window.stage( h ), html );
+}
+// Native scroll and media-query events are dispatched by the browser's real
+// frames, which the paused clock doesn't advance: wait for the real event, then
+// step virtual time.
+async function scrollTo( page, y ) {
+    await page.evaluate( ( v ) => new Promise( ( resolve ) => {
+        if ( Math.round( window.scrollY ) === Math.round( v ) ) return resolve();
+        window.addEventListener( 'scroll', () => resolve(), { once: true } );
+        window.scrollTo( 0, v );
+    } ), y );
+    await frames( page, 2 );
+}
+async function realFrames( page ) {
+    await page.waitForTimeout( 80 ); // real time: lets native events through
+    await frames( page, 2 );
+}
+
+// Read an element's translation from its computed transform.
+const txOf = ( page, sel ) => page.evaluate( ( s ) => new DOMMatrixReadOnly( getComputedStyle( document.querySelector( s ) ).transform ).m41, sel );
+const tyOf = ( page, sel ) => page.evaluate( ( s ) => new DOMMatrixReadOnly( getComputedStyle( document.querySelector( s ) ).transform ).m42, sel );
+
+// ── tests ────────────────────────────────────────────────────────────────────
+
+test( 'ease: NovaMotion words are the curves Motion always used', async () => {
+    const page = await fresh();
+    const r = await page.evaluate( () => {
+        const f = ( n, t ) => window.kit.easeFunction( n )( t );
+        return {
+            smooth: f( 'smooth', 0.3 ), inout: f( 'in-out', 0.3 ), over: f( 'overshoot', 0.3 ), lin: f( 'linear', 0.3 ),
+            power: f( 'power2.inOut', 0.3 ), none: f( 'none', 0.3 ), garbage: f( 'not-an-ease', 0.5 ), def: f( undefined, 0.5 ),
+            bezier: typeof window.kit.ease( 'cubic-bezier(0.22, 1, 0.36, 1)' ), bezierMid: f( 'cubic-bezier(0, 0, 1, 1)', 0.5 ),
+            expo0: f( 'expo', 0 ), expo1: f( 'expo', 1 ), sharp1: f( 'sharp', 1 ),
+        };
+    } );
+    near( r.smooth, 1 - Math.pow( 0.7, 5 ), 1e-6, 'smooth = quintic out' );
+    near( r.inout, 4 * Math.pow( 0.3, 3 ), 1e-6, 'in-out = cubic in-out' );
+    const s = 1.7, t = 0.3 - 1;
+    near( r.over, 1 + ( s + 1 ) * t * t * t + s * t * t, 1e-6, 'overshoot = back out (1.7)' );
+    near( r.lin, 0.3, 1e-9, 'linear' );
+    near( r.power, r.inout, 1e-9, 'power2.inOut = in-out' );
+    near( r.none, 0.3, 1e-9, 'none = linear' );
+    near( r.garbage, 1 - Math.pow( 0.5, 4 ), 1e-6, 'unknown → default out(4)' );
+    near( r.def, 1 - Math.pow( 0.5, 4 ), 1e-6, 'no ease → default out(4)' );
+    ok( 'function' === r.bezier, 'cubic-bezier → a function' );
+    near( r.bezierMid, 0.5, 1e-3, 'cubic-bezier(0,0,1,1) is linear' );
+    near( r.expo0, 0, 1e-9, 'expo starts at 0' );
+    near( r.expo1, 1, 1e-9, 'expo ends at 1' );
+    near( r.sharp1, 1, 1e-9, 'sharp ends at 1' );
+    return page;
+} );
+
+test( 'defaults: 0.4 s with out(4)', async () => {
+    const page = await fresh();
+    await setup( page, '<div class="box" id="b"></div>' );
+    await page.evaluate( () => void window.kit.to( '#b', { x: 100 } ) );
+    await step( page, 0.2 );
+    near( await page.evaluate( () => tx( '#b' ) ), 100 * ( 1 - Math.pow( 0.5, 4 ) ), 0.6, 'x at 0.2 s' );
+    await step( page, 0.25 );
+    near( await page.evaluate( () => tx( '#b' ) ), 100, 0.01, 'x at the end' );
+    return page;
+} );
+
+test( 'reduced motion: animations finish almost at once', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, '<div class="box" id="b"></div>' );
+    await page.evaluate( () => void window.kit.to( '#b', { x: 100, duration: 1, ease: 'linear' } ) );
+    await frames( page, 3 );
+    near( await page.evaluate( () => tx( '#b' ) ), 100, 0.01, 'x after 3 frames' );
+    ok( await page.evaluate( () => window.kit.prefersReducedMotion() ), 'prefersReducedMotion()' );
+    return page;
+} );
+
+test( 'set, fromTo, kill', async () => {
+    const page = await fresh();
+    await setup( page, '<div class="box" id="b"></div>' );
+    await page.evaluate( () => void window.kit.set( '#b', { x: 50 } ) );
+    near( await page.evaluate( () => tx( '#b' ) ), 50, 0.01, 'set x' );
+    await page.evaluate( () => void window.kit.fromTo( '#b', { x: 0 }, { x: 200, duration: 1, ease: 'linear' } ) );
+    await step( page, 0.5 );
+    near( await page.evaluate( () => tx( '#b' ) ), 100, 3.5, 'fromTo halfway (± one 17 ms frame at 200 px/s)' );
+    await page.evaluate( () => void window.kit.kill( '#b' ) );
+    const atKill = await page.evaluate( () => tx( '#b' ) );
+    await step( page, 0.5 );
+    near( await page.evaluate( () => tx( '#b' ) ), atKill, 0.01, 'kill stops it where it is' );
+    return page;
+} );
+
+test( 'timeline + dock handle', async () => {
+    const page = await fresh();
+    await setup( page, '<div class="box" id="a"></div><div class="box" id="c"></div>' );
+    await page.evaluate( () => {
+        const tl = window.kit.timeline( { autoplay: false } );
+        tl.add( '#a', { x: 100, duration: 1, ease: 'linear' } ).add( '#c', { x: 100, duration: 1, ease: 'linear' } );
+        window.h = window.kit.timelineHandle( tl );
+        window.h.time( 1.5 );
+    } );
+    await frames( page, 1 );
+    near( await page.evaluate( () => tx( '#a' ) ), 100, 0.01, 'first child done at 1.5 s' );
+    near( await page.evaluate( () => tx( '#c' ) ), 50, 0.01, 'second child halfway at 1.5 s' );
+    near( await page.evaluate( () => window.h.progress() ), 0.75, 1e-6, 'progress()' );
+    ok( true === await page.evaluate( () => window.h.paused() ), 'paused() before play' );
+    await page.evaluate( () => { window.h.timeScale( 2 ); window.h.play(); } );
+    await step( page, 0.3 );
+    near( await page.evaluate( () => window.h.time() ), 2, 0.01, 'played at 2× to the end' );
+    ok( false === await page.evaluate( () => window.h.isActive() ), 'not active once complete' );
+    await page.evaluate( () => window.h.restart() );
+    await step( page, 0.25 );
+    near( await page.evaluate( () => window.h.time() ), 0.5, 0.02, 'restart at 2×: 0.5 s after 0.25 s' );
+    return page;
+} );
+
+test( 'timeline: steps take NovaMotion ease names too', async () => {
+    const page = await fresh();
+    await setup( page, '<div class="box" id="e"></div>' );
+    await page.evaluate( () => {
+        const tl = window.kit.timeline( { autoplay: false } );
+        tl.add( '#e', { x: { from: 0, to: 100 }, duration: 1, ease: 'expo.inOut' }, 0 );
+        tl.seek( 0.25 );
+    } );
+    const x = await txOf( page, '#e' );
+    ok( x < 5, `expo.inOut is barely moving a quarter in (got ${ x.toFixed( 1 ) }; linear would be 25)` );
+} );
+
+test( 'clearProps: a cleared transform leaves nothing for the next move to bring back', async () => {
+    const page = await fresh();
+    await setup( page, '<div class="box" id="cp"></div>' );
+    const r = await page.evaluate( async () => {
+        const { to, clearProps } = window.kit;
+        const el = document.getElementById( 'cp' );
+        const a = to( el, { scale: { from: 0.5, to: 1 }, rotate: { from: 30, to: 0 }, opacity: { from: 0, to: 1 }, duration: 1, autoplay: false } );
+        a.seek( 0.3 );                       // interrupted mid-way: scale and rotate caught part-way
+        clearProps( el, 'transform,opacity' );
+        const cleared = el.getAttribute( 'style' );
+        to( el, { x: { from: 0, to: 10 }, duration: 0.01 } ).seek( 0.01 ); // a later, unrelated move
+        return { cleared, after: el.style.transform };
+    } );
+    ok( ! r.cleared, `nothing inline after clearing (${ r.cleared })` );
+    ok( ! /scale|rotate/.test( r.after ), `the next move carries no stale scale or rotation (${ r.after })` );
+} );
+
+test( 'timeline: numeric positions are seconds', async () => {
+    const page = await fresh();
+    await setup( page, '<div class="box" id="a"></div>' );
+    await page.evaluate( () => {
+        const tl = window.kit.timeline( { autoplay: false } );
+        tl.add( '#a', { x: 100, duration: 1, ease: 'linear' }, 0.5 );
+        window.tlp = tl;
+        tl.seek( 1 );
+    } );
+    await frames( page, 1 );
+    near( await page.evaluate( () => tx( '#a' ) ), 50, 0.01, 'starts at 0.5 s: halfway at 1 s' );
+    near( await page.evaluate( () => window.tlp.duration ), 1.5, 1e-6, 'duration 1.5 s' );
+    return page;
+} );
+
+test( 'timeline: a later segment on the same property starts where the earlier one ended', async () => {
+    const page = await fresh();
+    await setup( page, '<div class="box" id="a"></div>' );
+    const ys = await page.evaluate( () => {
+        const tl = window.kit.timeline( { autoplay: false } );
+        tl.add( '#a', { y: { from: 0, to: -8 }, duration: 1, ease: 'linear' }, 0 );
+        tl.add( '#a', { y: 0, duration: 1, ease: 'linear' }, 1 );
+        return [ 1, 1.5, 2 ].map( ( t ) => { tl.seek( t ); return new DOMMatrixReadOnly( getComputedStyle( $( '#a' ) ).transform ).m42; } );
+    } );
+    near( ys[ 0 ], -8, 0.01, 'end of the first segment' );
+    near( ys[ 1 ], -4, 0.01, 'halfway back' );
+    near( ys[ 2 ], 0, 0.01, 'home' );
+    return page;
+} );
+
+test( 'after(): engine time', async () => {
+    const page = await fresh();
+    await page.evaluate( () => { window.fired = false; window.kit.after( 0.5, () => { window.fired = true; } ); } );
+    await step( page, 0.4 );
+    ok( false === await page.evaluate( () => window.fired ), 'not yet at 0.4 s' );
+    await step( page, 0.2 );
+    ok( true === await page.evaluate( () => window.fired ), 'fired by 0.6 s' );
+    return page;
+} );
+
+test( 'scroll: position forms', async () => {
+    const page = await fresh( { width: 1200, height: 800 } );
+    await setup( page, '<div style="height:1000px"></div><div id="t" style="height:200px"></div><div class="tall"></div>' );
+    const r = await page.evaluate( () => {
+        const p = ( spec, from ) => window.kit.parsePosition( spec, $( '#t' ), from );
+        return { a: p( 'top 85%' ), b: p( 'bottom top' ), c: p( 'top+=20 top' ), d: p( '+=600', 320 ), e: p( 'center center' ), f: p( 'max' ), g: p( () => 'top top' ), h: p( 'top top+=80' ) };
+    } );
+    near( r.a, 1000 - 0.85 * 800, 0.5, "'top 85%'" );
+    near( r.b, 1200, 0.5, "'bottom top'" );
+    near( r.c, 1020, 0.5, "'top+=20 top'" );
+    near( r.d, 920, 0.5, "'+=600' from 320" );
+    near( r.e, 1000 + 100 - 400, 0.5, "'center center'" );
+    ok( r.f > 4000, "'max' is the page's max scroll" );
+    near( r.g, 1000, 0.5, 'a function' );
+    near( r.h, 920, 0.5, "'top top+=80'" );
+    return page;
+} );
+
+test( 'pin without spacing (Sticky): fixed at its line, then rests at its container’s bottom', async () => {
+    const page = await fresh();
+    await setup( page, '<div style="height:500px"></div><div id="box" style="height:1500px;position:relative"><div id="s" style="height:50px;background:#0a0">sticky</div></div><div id="after" style="height:3000px"></div>' );
+    await page.evaluate( () => {
+        const el = $( '#s' ), c = $( '#box' );
+        window.kit.scene( { trigger: el, pin: true, pinSpacing: false, start: 'top top+=80', end: () => '+=' + ( c.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom ) } );
+    } );
+    await frames( page, 2 );
+    const afterTop = await page.evaluate( () => docTop( '#after' ) );
+    near( afterTop, 2000, 0.5, 'no spacing: content below unmoved' );
+    await scrollTo( page, 300 );
+    near( await page.evaluate( () => top_( '#s' ) ), 200, 0.5, 'before the pin it scrolls with the page' );
+    await scrollTo( page, 800 );
+    near( await page.evaluate( () => top_( '#s' ) ), 80, 0.5, 'pinned at 80 px' );
+    await scrollTo( page, 1800 );
+    near( await page.evaluate( () => top_( '#s' ) ), 80, 0.5, 'still pinned near the end' );
+    await scrollTo( page, 2600 );
+    const r = await page.evaluate( () => ( { s: $( '#s' ).getBoundingClientRect().bottom, c: $( '#box' ).getBoundingClientRect().bottom } ) );
+    near( r.s, r.c, 0.5, 'after the pin: its bottom rests on the container’s bottom' );
+    return page;
+} );
+
+test( 'pin with spacing: holds at its line and pushes the content below by the pin length', async () => {
+    const page = await fresh();
+    await setup( page, '<div style="height:1000px"></div><section id="p" style="height:400px;background:#ddd">pinned</section><div id="next" style="height:3000px"></div>' );
+    await page.evaluate( () => void window.kit.scene( { trigger: $( '#p' ), pin: true, start: 'top top', end: '+=600' } ) );
+    await frames( page, 2 );
+    near( await page.evaluate( () => docTop( '#next' ) ), 2000, 0.5, 'content below pushed by 600' );
+    await scrollTo( page, 1300 );
+    near( await page.evaluate( () => top_( '#p' ) ), 0, 0.5, 'pinned at the top' );
+    await scrollTo( page, 1700 );
+    near( await page.evaluate( () => top_( '#p' ) ), -100, 0.5, 'released at the end, scrolls on' );
+    return page;
+} );
+
+test( 'page order: a pin above is measured before the Sticky below (the GSAP-era bug)', async () => {
+    const page = await fresh();
+    await setup( page, '<div style="height:800px"></div><section id="track" style="height:400px">track</section><div id="box" style="height:1200px"><div id="s" style="height:50px">sticky</div></div><div class="tall"></div>' );
+    // The Sticky's scene is created FIRST, like the page that showed the bug.
+    await page.evaluate( () => {
+        const el = $( '#s' ), c = $( '#box' );
+        window.sticky = window.kit.scene( { trigger: el, pin: true, pinSpacing: false, start: 'top top+=80', end: () => '+=' + ( c.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom ) } );
+        window.kit.scene( { trigger: $( '#track' ), pin: true, start: 'top top', end: '+=900' } );
+    } );
+    await frames( page, 3 );
+    near( await page.evaluate( () => window.sticky.start ), 800 + 400 + 900 - 80, 0.5, 'Sticky starts below the track’s spacing' );
+    await scrollTo( page, 1800 );
+    const r = await page.evaluate( () => ( { s: $( '#s' ).getBoundingClientRect(), c: $( '#box' ).getBoundingClientRect() } ) );
+    ok( r.s.top >= r.c.top - 0.5 && r.s.bottom <= r.c.bottom + 0.5, `Sticky inside its container (sticky ${ r.s.top }..${ r.s.bottom }, container ${ r.c.top }..${ r.c.bottom })` );
+    return page;
+} );
+
+test( 'scrub: the animation follows the scroll, smoothed', async () => {
+    const page = await fresh();
+    await setup( page, '<div style="height:1000px"></div><div class="box" id="b"></div><div class="tall"></div>' );
+    await page.evaluate( () => {
+        const anim = window.kit.to( '#b', { x: [ 0, 1000 ], ease: 'linear', duration: 1, autoplay: false } );
+        window.sc = window.kit.scene( { trigger: $( '#b' ), start: 'top bottom', end: 'bottom top', scrub: 1, animation: anim } );
+    } );
+    await frames( page, 2 );
+    await scrollTo( page, 600 );
+    const target = await page.evaluate( () => window.sc.progress * 1000 );
+    const early = await page.evaluate( () => tx( '#b' ) );
+    ok( early < target - 50, `smoothing: right after the scroll it trails (got ${ early }, target ${ target })` );
+    await step( page, 2 );
+    near( await page.evaluate( () => tx( '#b' ) ), target, 1, 'settles on the scroll position' );
+    return page;
+} );
+
+test( 'actions and once', async () => {
+    const page = await fresh();
+    await setup( page, '<div style="height:1500px"></div><div class="box" id="b"></div><div class="box" id="o"></div><div class="tall"></div>' );
+    await page.evaluate( () => {
+        const anim = window.kit.to( '#b', { x: 100, duration: 0.5, ease: 'linear', autoplay: false } );
+        window.kit.scene( { trigger: $( '#b' ), start: 'top 80%', end: 'bottom 20%', animation: anim, actions: 'play none none reverse' } );
+        window.onceCount = 0;
+        window.kit.scene( { trigger: $( '#o' ), start: 'top 80%', once: true, onEnter: () => window.onceCount++ } );
+    } );
+    await frames( page, 2 );
+    near( await page.evaluate( () => tx( '#b' ) ), 0, 0.01, 'not played before entering' );
+    await scrollTo( page, 1200 );
+    await step( page, 0.6 );
+    near( await page.evaluate( () => tx( '#b' ) ), 100, 0.01, 'played on enter' );
+    await scrollTo( page, 0 );
+    await step( page, 0.6 );
+    near( await page.evaluate( () => tx( '#b' ) ), 0, 0.01, 'reversed on leave back' );
+    await scrollTo( page, 1200 );
+    await scrollTo( page, 0 );
+    await scrollTo( page, 1200 );
+    near( await page.evaluate( () => window.onceCount ), 1, 0, 'once: entered only once' );
+    return page;
+} );
+
+test( 'jumping over a scene (page opened lower down) still fires enter then leave', async () => {
+    const page = await fresh();
+    await setup( page, '<div style="height:1000px"></div><div class="box" id="b"></div><div class="tall"></div>' );
+    await scrollTo( page, 2500 ); // already past the scene before it exists
+    await page.evaluate( () => {
+        window.order = [];
+        const anim = window.kit.to( '#b', { x: 100, duration: 0.4, ease: 'linear', autoplay: false } );
+        window.kit.scene( { trigger: $( '#b' ), start: 'top 85%', end: 'bottom top', animation: anim, onEnter: () => window.order.push( 'enter' ), onLeave: () => window.order.push( 'leave' ) } );
+    } );
+    await step( page, 0.5 );
+    ok( 'enter,leave' === await page.evaluate( () => window.order.join( ',' ) ), 'enter then leave, in order' );
+    near( await page.evaluate( () => tx( '#b' ) ), 100, 0.01, 'the entrance played' );
+    return page;
+} );
+
+test( 'snap: nearest point ahead among overlapping snapping scenes', async () => {
+    const page = await fresh();
+    await setup( page, '<div style="height:1000px"></div><div id="a" style="height:600px"></div><div id="c" style="height:600px"></div><div class="tall"></div>' );
+    await page.evaluate( () => {
+        window.a = window.kit.scene( { trigger: $( '#a' ), start: 'top top', end: 'bottom top', snap: [ 0, 1 ] } ); // 1000..1600
+        window.c = window.kit.scene( { trigger: $( '#c' ), start: 'top 50%', end: 'bottom top', snap: [ 0, 0.5, 1 ] } ); // 1200..2200, points 1200/1700/2200
+    } );
+    await frames( page, 2 );
+    await scrollTo( page, 1260 ); // travelling down: ahead are 1600, 1700, 2200 → 1600 (never 1200, behind)
+    await step( page, 1.2 );
+    near( await page.evaluate( () => scrollY ), 1600, 1, 'settled on the nearest point ahead' );
+    await scrollTo( page, 1660 ); // down again: a has ended; ahead in c: 1700, 2200 → 1700
+    await step( page, 1.2 );
+    near( await page.evaluate( () => scrollY ), 1700, 1, 'nearest ahead again' );
+    await scrollTo( page, 1240 ); // travelling up: ahead are 1200 (c) and 1000 (a) → 1200
+    await step( page, 1.2 );
+    near( await page.evaluate( () => scrollY ), 1200, 1, 'scrolling up settles on the nearest point above' );
+    return page;
+} );
+
+test( 'once scenes entering in the same scroll all fire', async () => {
+    const page = await fresh();
+    await setup( page, '<div style="height:1200px"></div><div class="row"><div class="box" id="o1"></div><div class="box" id="o2"></div><div class="box" id="o3"></div><div class="box" id="o4"></div></div><div class="tall"></div>' );
+    await page.evaluate( () => {
+        window.fired = [];
+        [ 'o1', 'o2', 'o3', 'o4' ].forEach( ( id ) => window.kit.scene( { trigger: $( '#' + id ), start: 'top 80%', once: true, onEnter: () => window.fired.push( id ) } ) );
+    } );
+    await frames( page, 2 );
+    await scrollTo( page, 700 ); // all four cross in this one scroll
+    ok( 'o1,o2,o3,o4' === ( await page.evaluate( () => window.fired.join() ) ), `all four fired (${ await page.evaluate( () => window.fired.join() ) })` );
+} );
+
+test( 'batch: elements entering together arrive in one call', async () => {
+    const page = await fresh();
+    await setup( page, '<div style="height:1200px"></div><div class="row">' + '<div class="box b"></div>'.repeat( 5 ) + '</div><div class="tall"></div>' );
+    await page.evaluate( () => {
+        window.calls = [];
+        window.kit.batch( document.querySelectorAll( '.b' ), { start: 'top 90%', onEnter: ( els ) => window.calls.push( els.length ) } );
+    } );
+    await frames( page, 2 );
+    await scrollTo( page, 800 );
+    await frames( page, 2 );
+    const calls = JSON.stringify( await page.evaluate( () => window.calls ) );
+    ok( '[5]' === calls, `one call with all 5 elements (calls: ${ calls })` );
+    return page;
+} );
+
+test( 'split: words with line masks, pieces, screen readers, release', async () => {
+    const page = await fresh();
+    const text = 'Motion that reads well in every language, déjà vu ✨ and <a href="#x">links</a> too.';
+    await setup( page, `<p id="p" style="width:300px">${ text }</p>` );
+    await page.evaluate( () => {
+        window.runs = 0;
+        window.sp = window.kit.splitText( $( '#p' ), { type: 'words', mask: 'lines' } ).effect( ( pieces ) => { window.runs++; window.lastPieces = pieces.length; } );
+    } );
+    await frames( page, 3 );
+    const r = await page.evaluate( () => ( {
+        runs: window.runs,
+        pieces: window.lastPieces,
+        words: document.querySelectorAll( '#p .nm-split-word' ).length,
+        lines: document.querySelectorAll( '#p .nm-split-line' ).length,
+        clip: ( () => { const l = $( '#p .nm-split-line' ); return l ? getComputedStyle( l.parentElement ).overflow + '|' + getComputedStyle( l ).overflow : 'none'; } )(),
+        link: !! $( '#p a[href="#x"]' ),
+        reader: ( () => { const p = $( '#p' ); const hidden = p.querySelectorAll( '[aria-hidden="true"]' ).length; return { label: p.getAttribute( 'aria-label' ), hidden, text: Array.from( p.childNodes ).filter( ( n ) => ! n.getAttribute?.( 'aria-hidden' ) ).map( ( n ) => n.textContent ).join( '' ).trim().slice( 0, 30 ) }; } )(),
+    } ) );
+    ok( r.runs >= 1, 'effect ran' );
+    ok( r.pieces === r.words && r.words >= 12, `pieces = words (${ r.pieces } / ${ r.words })` );
+    ok( r.lines >= 2, `split into lines (${ r.lines })` );
+    ok( /clip|hidden/.test( r.clip ), `lines are masked (${ r.clip })` );
+    ok( r.link, 'the link survives the split' );
+    ok( r.reader.label || r.reader.text, `screen readers get the text (${ JSON.stringify( r.reader ) })` );
+    await page.evaluate( () => void window.sp.release() );
+    ok( await page.evaluate( ( t ) => $( '#p' ).innerHTML === t, text ), 'release puts the original HTML back' );
+    return page;
+} );
+
+test( 'split: characters stay inside their words', async () => {
+    const page = await fresh();
+    await setup( page, '<p id="p" style="width:220px">Internationalisation everywhere</p>' );
+    await page.evaluate( () => void window.kit.splitText( $( '#p' ), { type: 'chars' } ) );
+    await frames( page, 2 );
+    const r = await page.evaluate( () => {
+        const chars = [ ...document.querySelectorAll( '#p .nm-split-char' ) ];
+        return { n: chars.length, inWords: chars.every( ( c ) => c.closest( '.nm-split-word' ) ), wordTops: [ ...document.querySelectorAll( '#p .nm-split-word' ) ].map( ( w ) => [ ...w.querySelectorAll( '.nm-split-char' ) ].map( ( c ) => Math.round( c.getBoundingClientRect().top ) ) ) };
+    } );
+    ok( r.n === 'Internationalisationeverywhere'.length, `one piece per character (${ r.n })` );
+    ok( r.inWords, 'every character inside a word' );
+    ok( r.wordTops.every( ( tops ) => new Set( tops ).size === 1 ), 'no word broken across lines' );
+    return page;
+} );
+
+test( 'split: narrowing the element re-splits and re-runs the effect on fresh pieces', async () => {
+    const page = await fresh();
+    await setup( page, '<p id="p" style="width:700px">One two three four five six seven eight nine ten eleven twelve</p>' );
+    await page.evaluate( () => {
+        window.runs = 0;
+        window.kit.splitText( $( '#p' ), { type: 'words', mask: 'lines' } ).effect( () => { window.runs++; } );
+    } );
+    await frames( page, 3 );
+    const before = await page.evaluate( () => ( { runs: window.runs, lines: document.querySelectorAll( '#p .nm-split-line' ).length } ) );
+    await page.evaluate( () => { $( '#p' ).style.width = '200px'; } );
+    await step( page, 1 );
+    const after = await page.evaluate( () => ( { runs: window.runs, lines: document.querySelectorAll( '#p .nm-split-line' ).length } ) );
+    ok( after.lines > before.lines, `more lines when narrower (${ before.lines } → ${ after.lines })` );
+    ok( after.runs > before.runs, `effect re-ran (${ before.runs } → ${ after.runs })` );
+    return page;
+} );
+
+test( 'layout: items glide from their old place to the new one', async () => {
+    const page = await fresh();
+    await setup( page, '<div id="g" class="row" style="width:500px;flex-wrap:wrap">' + [ 1, 2, 3, 4 ].map( ( i ) => `<div class="box it" id="i${ i }"></div>` ).join( '' ) + '</div>' );
+    const r0 = await page.evaluate( () => $( '#i2' ).getBoundingClientRect().left );
+    await page.evaluate( () => {
+        window.lay = window.kit.layoutOf( $( '#g' ), { children: '.it' } );
+        window.lay.record();
+        $( '#i1' ).style.display = 'none';
+        window.lay.animate( { duration: 1, ease: 'linear' } );
+    } );
+    await step( page, 0.5 );
+    const mid = await page.evaluate( () => $( '#i2' ).getBoundingClientRect().left );
+    await step( page, 0.6 );
+    const end = await page.evaluate( () => $( '#i2' ).getBoundingClientRect().left );
+    ok( end < r0 - 50, `#i2 moved left (${ r0 } → ${ end })` );
+    near( mid, ( r0 + end ) / 2, 8, 'halfway at half time' );
+    return page;
+} );
+
+test( 'follower glides toward its target', async () => {
+    const page = await fresh();
+    await setup( page, '<div class="box" id="b"></div>' );
+    await page.evaluate( () => { window.f = window.kit.follower( '#b', [ 'x' ], { duration: 0.4, ease: 'linear' } ); window.f.to( 'x', 100 ); } );
+    await step( page, 0.2 );
+    near( await page.evaluate( () => tx( '#b' ) ), 50, 3, 'halfway at half time' );
+    await step( page, 0.3 );
+    near( await page.evaluate( () => tx( '#b' ) ), 100, 0.5, 'arrived' );
+    return page;
+} );
+
+test( 'scrollToTarget (no Lenis): lands on the element plus offset', async () => {
+    const page = await fresh();
+    await setup( page, '<div style="height:2000px"></div><div id="t" class="box"></div><div class="tall"></div>' );
+    await page.evaluate( () => void window.kit.scrollToTarget( $( '#t' ), { offset: -100, duration: 0.5 } ) );
+    await step( page, 0.7 );
+    near( await page.evaluate( () => scrollY ), 1900, 1, 'scrollY' );
+    return page;
+} );
+
+test( 'whenMedia builds while it matches and tears down when it stops', async () => {
+    const page = await fresh( { width: 1200 } );
+    await page.evaluate( () => {
+        window.built = 0; window.down = 0;
+        window.kit.whenMedia( '(min-width: 1000px)', () => { window.built++; return () => window.down++; } );
+    } );
+    await page.setViewportSize( { width: 800, height: 800 } );
+    await realFrames( page );
+    await page.setViewportSize( { width: 1200, height: 800 } );
+    await realFrames( page );
+    ok( '2/1' === await page.evaluate( () => window.built + '/' + window.down ), 'built twice, torn down once' );
+    return page;
+} );
+
+test( 'kit atOwnSpeed: under reduced motion an animation keeps its own speed', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, '<div class="box" id="own"></div><div class="box" id="fast"></div>' );
+    await page.evaluate( () => {
+        const own = window.kit.timeline( { autoplay: false } );
+        own.add( $( '#own' ), { x: { from: 0, to: 100 }, duration: 1, ease: 'linear' }, 0 );
+        window.kit.atOwnSpeed( own );
+        own.play();
+        const fast = window.kit.timeline( { autoplay: false } );
+        fast.add( $( '#fast' ), { x: { from: 0, to: 100 }, duration: 1, ease: 'linear' }, 0 );
+        fast.play();
+    } );
+    await step( page, 0.5 );
+    near( await txOf( page, '#own' ), 50, 4, 'half way at half time' );
+    near( await txOf( page, '#fast' ), 100, 0.5, 'the rest still finishes at once' );
+} );
+
+const opacityOf = ( page, sel ) => page.evaluate( ( s ) => Number( getComputedStyle( document.querySelector( s ) ).opacity ), sel );
+const scaleOf = ( page, sel ) => page.evaluate( ( s ) => new DOMMatrixReadOnly( getComputedStyle( document.querySelector( s ) ).transform ).a, sel );
+
+test( 'follower: a jump does not change the moves after it', async () => {
+    const page = await fresh();
+    await setup( page, '<div class="box" id="g"></div>' );
+    await page.evaluate( () => {
+        window.g = window.kit.follower( $( '#g' ), [ 'x' ], { duration: 1, ease: 'linear' } );
+        window.g.set( 'x', 0 );       // a jump (duration 0)
+        window.g.to( 'x', 100 );      // then an ordinary move
+    } );
+    await step( page, 0.5 );
+    near( await txOf( page, '#g' ), 50, 4, 'still takes its own 1 s after the jump' );
+} );
+
+test( 'blend: numbers in place, colours mixed in any notation, mismatched shapes step', async () => {
+    const page = await fresh();
+    const r = await page.evaluate( () => {
+        const b = window.kit.blend;
+        return {
+            colour: b( 'rgb(0, 0, 0)', 'rgb(255, 255, 255)' )( 0.5 ),
+            mixed:  b( 'rgb(255, 0, 0)', 'oklch(0.5 0.1 250)' )( 0.25 ),
+            shadow: b( 'rgba(0, 0, 0, 0.1) 0px 4px 12px 0px', 'rgba(0, 0, 0, 0.3) 0px 8px 24px 0px' )( 0.5 ),
+            step:   b( '0px 1px red, 0px 2px blue', '0px 3px green' )( 0.5 ),
+            ends:   [ b( '1px', '3px' )( 0 ), b( '1px', '3px' )( 1 ) ],
+        };
+    } );
+    ok( /^color-mix\(in srgb, rgb\(0, 0, 0\), rgb\(255, 255, 255\) 50%\)$/.test( r.colour ), r.colour );
+    ok( /oklch\(0\.5 0\.1 250\) 25%/.test( r.mixed ), r.mixed );
+    ok( /0px 6px 18px 0px$/.test( r.shadow ), r.shadow );
+    ok( '0px 3px green' === r.step, r.step );
+    ok( '1px' === r.ends[ 0 ] && '3px' === r.ends[ 1 ], String( r.ends ) );
+    // What the browser makes of the mix: mid-grey.
+    const grey = await page.evaluate( ( c ) => { const d = document.createElement( 'div' ); d.style.color = c; document.body.append( d ); return getComputedStyle( d ).color; }, r.colour );
+    ok( /128|127|0\.5\b/.test( grey ), grey );
+    return page;
+} );
+
+const SWAP_LENGTH = { 'slide-up': 0.4, letters: 0.5, scramble: 0.7, clip: 0.4, flip: 0.4 };
+test( 'scene: the admin bar (a margin on <html>) moves where a scene starts, and a pin holds still as it engages', async () => {
+    const page = await fresh();
+    await setup( page, '<div style="height:600px"></div><div id="pn" class="box" style="height:200px"></div><div class="tall"></div>' );
+    await page.evaluate( () => {
+        document.documentElement.style.marginTop = '32px';
+        window.sc = window.kit.scene( { trigger: $( '#pn' ), start: 'top 100px', end: '+=400', pin: true } );
+        window.kit.refreshScenes();
+    } );
+    const real = await page.evaluate( () => Math.round( $( '#pn' ).getBoundingClientRect().top + scrollY ) );
+    near( await page.evaluate( () => window.sc.start ), real - 100, 0.5, 'starts where the element really is (bar included)' );
+    // Through the pin line, one pixel at a time: on screen it never jumps.
+    let last = null;
+    for ( let y = real - 104; y <= real - 96; y += 1 ) {
+        await scrollTo( page, y );
+        const top = await page.evaluate( () => $( '#pn' ).getBoundingClientRect().top );
+        if ( null !== last ) ok( Math.abs( top - last ) <= 1.01, `no jump at scroll ${ y } (${ last } → ${ top })` );
+        last = top;
+    }
+    near( last, 100, 0.5, 'held at its line' );
+    return page;
+} );
+
+
+// The Pro probe: the source engine's hover / click triggers, registered from
+// outside through the public API — what NovaMotion Pro will do. Test-only.
+const installPointerProbe = ( page ) => page.evaluate( () => window.novaMotion.timelines.extend( {
+    triggers: {
+        hover: { immediate: true, start: ( { bind, player } ) => {
+            bind( 'mouseenter', () => player.play() );
+            bind( 'mouseleave', () => player.reverse() );
+        } },
+        click: { immediate: true, start: ( { bind, player, anim } ) => {
+            let played = false;
+            bind( 'click', () => {
+                if ( played && ! anim().reversed ) { player.reverse(); played = false; } else { player.play(); played = true; }
+            } );
+        } },
+    },
+} ) );
+const startTimelines = ( page ) => page.evaluate( () => window.motionTimelines.initTimelines( document.getElementById( 'stage' ) ) );
+const child = ( attr, id = 'c' ) => `<div class="box" id="${ id }" data-nm-motion="${ attr }"></div>`;
+
+test( 'Timeline: a child waits in its start pose for its turn', async () => {
+    const page = await fresh();
+    await setup( page, `<div data-nm-timeline="delay: 0">${ child( "from: {x: 50}; duration: 0.5; ease: 'linear'", 'a' ) }${ child( "from: {x: 100}; duration: 0.5; ease: 'linear'", 'b' ) }</div>` );
+    await startTimelines( page );
+    await step( page, 0.25 );
+    near( await txOf( page, '#b' ), 100, 0.5, 'second child off-stage while the first plays' );
+    await step( page, 0.5 ); // 0.75 s in (+ the kit's 12 ms resume step)
+    near( await txOf( page, '#a' ), 0, 0.5, 'first child landed' );
+    near( await txOf( page, '#b' ), 48, 3, 'second child halfway' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+} );
+
+test( 'Timeline Reduced Motion: Fade only keeps the order and timing, and nothing moves', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, `<div data-nm-timeline="delay: 0; reduced: 'fade'; repeat: -1">${ child( "from: {opacity: 0, y: 40}; duration: 1; ease: 'linear'", 'a' ) }${ child( "from: {opacity: 0, x: 80, scale: 0.5}; duration: 1; ease: 'linear'", 'b' ) }</div>` );
+    await startTimelines( page );
+    await step( page, 0.5 );
+    const look = ( id ) => page.evaluate( ( i ) => { const c = getComputedStyle( $( '#' + i ) ); const m = new DOMMatrixReadOnly( c.transform ); return { o: +c.opacity, x: m.m41, y: m.m42, s: m.a }; }, id );
+    let a = await look( 'a' );
+    let b = await look( 'b' );
+    near( a.o, 0.5, 0.08, `first child fading, at its own speed (${ a.o })` );
+    near( a.y, 0, 0.01, 'and not moving' );
+    near( b.o, 0, 0.01, 'second waits its turn' );
+    near( b.x, 0, 0.01, 'second does not move either' );
+    near( b.s, 1, 0.001, 'or scale' );
+    await step( page, 1.0 );
+    a = await look( 'a' );
+    b = await look( 'b' );
+    near( a.o, 1, 0.01, 'first in' );
+    near( b.o, 0.5, 0.08, `second fading in its turn (${ b.o })` );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+} );
+
+test( 'Timeline Reduced Motion: the default still shows everything at once', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, `<div data-nm-timeline="delay: 0">${ child( "from: {opacity: 0, y: 40}; duration: 1; ease: 'linear'", 'a' ) }${ child( "from: {opacity: 0, y: 40}; duration: 1; ease: 'linear'", 'b' ) }</div>` );
+    await startTimelines( page );
+    await step( page, 0.1 );
+    const o = await page.evaluate( () => [ 'a', 'b' ].map( ( i ) => +getComputedStyle( $( '#' + i ) ).opacity ) );
+    ok( o.every( ( v ) => v > 0.99 ), `both in place straight away (${ o })` );
+} );
+
+test( 'Stagger order Edges: the outer pieces lead, the centre comes last', async () => {
+    const page = await fresh();
+    const pieces = [ 1, 2, 3, 4, 5 ].map( ( n ) => `<span class="box" id="p${ n }" style="display:inline-block"></span>` ).join( '' );
+    await setup( page, `<div data-nm-timeline="delay: 0"><div id="c" data-nm-motion="from: {opacity: 0}; duration: 0.2; ease: 'linear'; stagger: 0.3; staggerFrom: 'edges'">${ pieces }</div></div>` );
+    await startTimelines( page );
+    await step( page, 0.1 );
+    const o = await page.evaluate( () => [ 1, 2, 3, 4, 5 ].map( ( n ) => +getComputedStyle( $( '#p' + n ) ).opacity ) );
+    ok( o[ 0 ] > 0.2 && o[ 4 ] > 0.2, `edges first (${ o })` );
+    ok( o[ 1 ] < 0.01 && o[ 2 ] < 0.01 && o[ 3 ] < 0.01, `the rest wait (${ o })` );
+    await step( page, 0.6 );
+    const o2 = await page.evaluate( () => [ 1, 2, 3, 4, 5 ].map( ( n ) => +getComputedStyle( $( '#p' + n ) ).opacity ) );
+    ok( o2[ 1 ] > 0.99 && o2[ 3 ] > 0.99 && o2[ 2 ] < 0.9, `then the next ring in, the centre last (${ o2 })` );
+} );
+
+test( 'Stagger Easing: the starts follow the curve instead of an even step', async () => {
+    const page = await fresh();
+    const pieces = [ 1, 2, 3 ].map( ( n ) => `<span class="box" id="q${ n }" style="display:inline-block"></span>` ).join( '' );
+    await setup( page, `<div data-nm-timeline="delay: 0"><div data-nm-motion="from: {opacity: 0}; duration: 0.2; ease: 'linear'; stagger: 0.5; staggerEase: 'smooth-in'">${ pieces }</div></div>` );
+    await startTimelines( page );
+    await step( page, 0.12 );
+    const o = await page.evaluate( () => [ 1, 2, 3 ].map( ( n ) => +getComputedStyle( $( '#q' + n ) ).opacity ) );
+    // Even, the middle piece would wait 0.5 s; on a quintic-in curve it starts almost at once.
+    ok( o[ 1 ] > 0.2, `the middle piece starts early on the curve (${ o })` );
+    ok( o[ 2 ] < 0.01, `the last still waits (${ o })` );
+} );
+
+test( 'Extension trigger: hover (the Pro probe) plays forward on enter and back on leave', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="on: 'hover'; delay: 0.5">${ child( "from: {x: 100}; duration: 1; ease: 'linear'" ) }</div>` );
+    await installPointerProbe( page );
+    await startTimelines( page );
+    await step( page, 0.3 );
+    near( await txOf( page, '#c' ), 100, 0.5, 'waits for the pointer' );
+    await page.evaluate( () => document.getElementById( 't' ).dispatchEvent( new MouseEvent( 'mouseenter' ) ) );
+    await step( page, 0.5 );
+    near( await txOf( page, '#c' ), 50, 3, 'no Delay on hover: halfway after 0.5 s' );
+    await page.evaluate( () => document.getElementById( 't' ).dispatchEvent( new MouseEvent( 'mouseleave' ) ) );
+    await step( page, 0.25 );
+    near( await txOf( page, '#c' ), 75, 3, 'leaving turns it back from where it was' );
+    await step( page, 1 );
+    near( await txOf( page, '#c' ), 100, 0.5, 'back at the start' );
+} );
+
+test( 'Extension trigger: click (the Pro probe) plays, a second click plays it back', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="on: 'click'">${ child( "from: {x: 100}; duration: 0.5; ease: 'linear'" ) }</div>` );
+    await installPointerProbe( page );
+    await startTimelines( page );
+    await page.evaluate( () => document.getElementById( 't' ).click() );
+    await step( page, 0.8 );
+    near( await txOf( page, '#c' ), 0, 0.5, 'first click plays it' );
+    await page.evaluate( () => document.getElementById( 't' ).click() );
+    await step( page, 0.8 );
+    near( await txOf( page, '#c' ), 100, 0.5, 'second click plays it back' );
+} );
+
+test( 'Timeline: Delay applies when it starts on load', async () => {
+    const page = await fresh();
+    await setup( page, `<div data-nm-timeline="delay: 0.5">${ child( "from: {x: 100}; duration: 1; ease: 'linear'" ) }</div>` );
+    await startTimelines( page );
+    await step( page, 0.4 );
+    near( await txOf( page, '#c' ), 100, 0.5, 'still waiting out the Delay' );
+    await step( page, 0.6 );
+    near( await txOf( page, '#c' ), 50, 3, 'halfway 0.5 s after the Delay' );
+} );
+
+test( 'Timeline: the dock handle reads the round and poses any moment', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="repeat: -1; hold: 0.5">${ child( "from: {x: 100}; duration: 1; ease: 'linear'" ) }</div>` );
+    await startTimelines( page );
+    const map = await page.evaluate( () => {
+        const m = document.getElementById( 't' )._nmTimelineMap;
+        return { round: m.round, content: m.content, hold: m.hold, same: m.tl === document.getElementById( 't' )._nmTimeline };
+    } );
+    near( map.round, 1.5, 0.001, 'round = content + hold' );
+    ok( map.same, 'the map hands the dock the same handle' );
+    await step( page, 1.8 );
+    near( await page.evaluate( () => document.getElementById( 't' )._nmTimeline.time() ), 0.3, 0.05, 'time() is within the current round' );
+    await page.evaluate( () => {
+        const h = document.getElementById( 't' )._nmTimeline;
+        h.pause();
+        h.time( 0.25 );
+    } );
+    await frames( page, 2 );
+    near( await txOf( page, '#c' ), 75, 0.5, 'held at the moment the dock asked for' );
+} );
+
+// ── Timeline clips (motion/clips.js) ────────────────────────────────────────
+
+test( 'Timeline: a loop does not cancel the entrance before it', async () => {
+    const page = await fresh();
+    await setup( page, `<div data-nm-timeline="delay: 0"><div class="box" id="c" data-nm-motion="from: {y: 40}; duration: 1; ease: 'linear'" data-nm-loop="type: 'float'; duration: 1; amount: 3; after: 1;"></div></div>` );
+    await startTimelines( page );
+    near( await tyOf( page, '#c' ), 40, 0.5, 'start pose' );
+    await step( page, 0.5 );
+    near( await tyOf( page, '#c' ), 20, 2, 'entrance halfway (a loop on its own clock had cancelled it)' );
+    await step( page, 0.75 );
+    ok( await tyOf( page, '#c' ) < -0.5, 'then floats' );
+} );
+
+test( 'Without an extension, a hover Timeline plays on load (Pro off: nothing stays hidden)', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="on: 'hover'">${ child( "from: {x: 100, opacity: 0}; duration: 0.5; ease: 'linear'" ) }</div>` );
+    await startTimelines( page );
+    await step( page, 1 );
+    near( await txOf( page, '#c' ), 0, 0.5, 'played to its place' );
+    near( await page.evaluate( () => +getComputedStyle( $( '#c' ) ).opacity ), 1, 0.01, 'visible' );
+    return page;
+} );
+
+test( 'Extension child kind and row hook: laid out on the Timeline\'s clock', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="delay: 0">${ child( "from: {x: 100}; duration: 0.5; ease: 'linear'", 'a' ) }<div class="box" id="k" data-nm-probe="1"></div></div>` );
+    await page.evaluate( () => {
+        window.rowsSeen = [];
+        window.novaMotion.timelines.extend( {
+            selector: '[data-nm-probe]',
+            claims: ( el ) => el.hasAttribute( 'data-nm-probe' ),
+            child: ( ctx, el ) => {
+                if ( ! el.hasAttribute( 'data-nm-probe' ) ) return false;
+                const start = ctx.anchor;
+                ctx.tl.add( el, { x: { from: 0, to: 200 }, duration: 0.5, ease: 'linear' }, start );
+                ctx.rows.push( { el, in: [ start, start + 0.5 ], out: null, loop: null } );
+                ctx.reach( start + 0.5 );
+                return true;
+            },
+            row: ( ctx, el, row ) => { window.rowsSeen.push( el.id ); },
+        } );
+    } );
+    await startTimelines( page );
+    await step( page, 0.4 );
+    near( await txOf( page, '#k' ), 0, 0.5, 'the extension child waits for its turn after the free child' );
+    await step( page, 0.8 );
+    near( await txOf( page, '#a' ), 0, 0.5, 'the free child has arrived' );
+    near( await txOf( page, '#k' ), 200, 0.5, 'the extension child played on the same clock and landed' );
+    ok( 'a' === ( await page.evaluate( () => window.rowsSeen ) ).join(), 'row hook saw the free child' );
+    return page;
+} );
+
+test( 'Engine registry: a registered type runs, a broken one does not stop the others, the hold is lifted', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="box" id="e" data-nm-motion="from: {x: 100}; duration: 0.5; ease: 'linear'"></div><div class="box" id="u" data-nm-unknown="x"></div>` );
+    const r = await page.evaluate( () => {
+        document.documentElement.classList.add( 'nm-motion-hold' );
+        window.ran = [];
+        window.novaMotion.engine.register( 'probe-broken', { order: 30, init: () => { throw new Error( 'boom' ); }, destroy: () => {} } );
+        window.novaMotion.engine.register( 'probe', { order: 90, init: ( root ) => window.ran.push( root === document ), destroy: () => {} } );
+        const errors = [];
+        const original = console.error;
+        console.error = ( ...a ) => errors.push( String( a[ 0 ] ) );
+        window.novaMotion.engine.init();
+        console.error = original;
+        return { types: window.novaMotion.engine.types(), ran: window.ran, errors, hold: document.documentElement.classList.contains( 'nm-motion-hold' ) };
+    } );
+    ok( r.types.join() === 'timelines,sticky,probe-broken,entrances,interactions,loops,mouse,probe,velocity', 'run order: ' + r.types.join() );
+    ok( r.ran[ 0 ] === true, 'the probe type ran on the document' );
+    ok( 1 === r.errors.length && /probe-broken/.test( r.errors[ 0 ] ), 'the broken type is reported: ' + r.errors.join( ' | ' ) );
+    ok( ! r.hold, 'the first-paint hold is lifted' );
+    await step( page, 1 );
+    near( await txOf( page, '#e' ), 0, 0.5, 'the built-in entrance still played after the broken type' );
+    ok( 'visible' === await page.evaluate( () => getComputedStyle( $( '#u' ) ).visibility ), 'an unknown type is left visible' );
+    return page;
+} );
+
+
+test( 'Motion map: V4 elements get their motion by interaction id, every copy, data-nm-* only', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="box" id="v" data-interaction-id="abc"></div><div class="box" id="v2" data-interaction-id="abc"></div><div class="box" id="w" data-interaction-id="zzz" data-nm-motion="from: {x: 50}; duration: 0.5; ease: 'linear'"></div>` );
+    const r = await page.evaluate( () => {
+        const map = document.createElement( 'script' );
+        map.type = 'application/json';
+        map.id = 'novamotion-map';
+        map.textContent = JSON.stringify( {
+            abc: { 'data-nm-motion': "from: {x: 100}; duration: 0.5; ease: 'linear'", onclick: 'alert(1)' },
+            zzz: { 'data-nm-motion': "from: {x: 999}; duration: 0.5; ease: 'linear'" },
+        } );
+        document.body.appendChild( map );
+        window.novaMotion.engine.init();
+        return { onclick: $( '#v' ).hasAttribute( 'onclick' ), kept: $( '#w' ).getAttribute( 'data-nm-motion' ) };
+    } );
+    ok( ! r.onclick, 'only data-nm-* attributes are written' );
+    ok( /x: 50/.test( r.kept ), 'an attribute already there is kept' );
+    await step( page, 0.25 );
+    const mid = await txOf( page, '#v' );
+    ok( mid > 1 && mid < 99, `the V4 element is entering (x = ${ mid })` );
+    near( await txOf( page, '#v2' ), mid, 0.5, 'its copy with the same id moves with it' );
+    await step( page, 1 );
+    near( await txOf( page, '#v' ), 0, 0.5, 'arrived' );
+    return page;
+} );
+
+// ── Interactions, followers ─────────────────────────────────────────────────
+
+test( 'Interaction: hover with a Delay waits it once, and plays back on leave', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="box" id="c" data-nm-trigger="hover" data-nm-trigger-anim="to: {x: 100}; duration: 1; delay: 0.4; ease: 'linear';"></div>` );
+    await page.evaluate( () => window.motionInteractions.initInteractions( document.getElementById( 'stage' ) ) );
+    await page.evaluate( () => $( '#c' ).dispatchEvent( new MouseEvent( 'mouseenter' ) ) );
+    await step( page, 0.35 );
+    near( await txOf( page, '#c' ), 0, 0.5, 'still waiting out the Delay' );
+    await step( page, 0.55 ); // 0.9 s: 0.5 s into the move (the GSAP engine waited 0.8 s)
+    near( await txOf( page, '#c' ), 50, 3, 'Delay counted once' );
+    await page.evaluate( () => $( '#c' ).dispatchEvent( new MouseEvent( 'mouseleave' ) ) );
+    await step( page, 1.2 );
+    near( await txOf( page, '#c' ), 0, 0.5, 'back on leave' );
+    await page.evaluate( () => window.motionInteractions.destroyInteractions( document.getElementById( 'stage' ) ) );
+    ok( ! ( await page.evaluate( () => $( '#c' ).style.transform ) ), 'put back on destroy' );
+    return page;
+} );
+
+test( 'follower: writes nothing until its first move', async () => {
+    const page = await fresh();
+    await setup( page, '<div class="box" id="f"></div>' );
+    await page.evaluate( () => { window.f = window.kit.follower( $( '#f' ), [ 'x' ], { duration: 0.2 } ); } );
+    ok( ! ( await page.evaluate( () => $( '#f' ).getAttribute( 'style' ) ) ), 'nothing written at rest' );
+    near( await page.evaluate( () => window.f.get( 'x' ) ), 0, 0.01, 'reads where it is' );
+    await page.evaluate( () => window.f.to( 'x', 40, { duration: 0.5, ease: 'linear' } ) );
+    await step( page, 0.25 );
+    near( await txOf( page, '#f' ), 20, 2, 'a move with its own duration' );
+    return page;
+} );
+
+// ── Mouse and Velocity Skew (engine/mouse.js, engine/velocity.js) ───────────
+// New with the port: the source had no tests for these runtimes. Expected
+// values come from their own formulas (mouse.js: pointer offset × 2 ×
+// strength; velocity.js: -speed × max, clamped).
+
+/** The runtimes the page has fetched on demand, watched from here. */
+function lazyModules( page ) {
+    if ( ! page.lazyModules ) {
+        page.lazyModules = [];
+        page.on( 'requestfinished', ( r ) => {
+            if ( /engine\/(mouse|velocity)\.js/.test( r.url() ) ) page.lazyModules.push( r.url() );
+        } );
+    }
+    return page.lazyModules;
+}
+
+/** Start the engine on the stage and wait for the runtimes it loads on demand. */
+async function startEngine( page, modules ) {
+    const loaded = lazyModules( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    // Polled from here: the page's own timers and frames wait on the paused clock.
+    for ( let i = 0; i < 100 && loaded.length < modules; i++ ) await page.waitForTimeout( 50 );
+    await page.waitForTimeout( 100 ); // the import has resolved: let init() run
+    await frames( page, 1 );
+}
+
+const pointer = ( page, sel, type, fx, fy ) => page.evaluate( ( [ s, t, x, y ] ) => {
+    const el = s ? document.querySelector( s ) : window;
+    const r = s ? el.getBoundingClientRect() : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+    el.dispatchEvent( new PointerEvent( t, { clientX: r.left + r.width * x, clientY: r.top + r.height * y, bubbles: true } ) );
+}, [ sel, type, fx, fy ] );
+
+test( 'Engine: Mouse and Velocity Skew load only on a page that uses them', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="box" id="e" data-nm-motion="from: {x: 100}; duration: 0.5; ease: 'linear'"></div>` );
+    const loaded = lazyModules( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await page.waitForTimeout( 300 );
+    ok( 0 === loaded.length, 'nothing fetched without them: ' + loaded.join( ', ' ) );
+    await page.evaluate( () => window.stage( '<div class="box" id="m" data-nm-mouse="tilt: true; tiltGlare: false"></div><div class="box" id="v" data-nm-velocity-skew="max: 8;"></div>' ) );
+    await startEngine( page, 2 );
+    ok( loaded.some( ( n ) => /mouse\.js/.test( n ) ) && loaded.some( ( n ) => /velocity\.js/.test( n ) ), 'both fetched once used: ' + loaded.join( ', ' ) );
+    ok( await page.evaluate( () => 'none' === $( '#m' ).style.transition && 'none' === $( '#v' ).style.transition ), 'and started' );
+    return page;
+} );
+
+test( 'Mouse Track: follows the pointer over its parent, the other way with Against, back on leave', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="p" style="width:400px;height:400px"><div class="box" id="m" data-nm-mouse="track: true; trackDir: with; trackStrength: 20; trackRel: parent; trackSmooth: 0.2;"></div></div>
+        <div id="q" style="width:400px;height:400px"><div class="box" id="a" data-nm-mouse="track: true; trackDir: against; trackStrength: 20; trackRel: parent; trackSmooth: 0.2;"></div></div>` );
+    await startEngine( page, 1 );
+    await pointer( page, '#p', 'pointermove', 1, 0.5 );
+    await pointer( page, '#q', 'pointermove', 1, 0.5 );
+    await step( page, 0.5 );
+    near( await txOf( page, '#m' ), 20, 0.5, 'at the right edge: + strength' );
+    near( await txOf( page, '#a' ), -20, 0.5, 'Against: − strength' );
+    await pointer( page, '#p', 'pointerleave', 1, 0.5 );
+    await step( page, 0.5 );
+    near( await txOf( page, '#m' ), 0, 0.5, 'back on leave' );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( document.getElementById( 'stage' ) ) );
+    ok( ! ( await page.evaluate( () => $( '#m' ).style.transform ) ), 'put back on destroy' );
+    return page;
+} );
+
+test( '3D Tilt: leans toward the pointer, scales, draws its glare, settles on leave', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="box" id="t" style="position:relative;width:200px;height:200px" data-nm-mouse="tilt: true; tiltMax: 10; tiltScale: 1.1; tiltSpeed: 0.2; tiltGlare: true;"></div>` );
+    await startEngine( page, 1 );
+    ok( await page.evaluate( () => !! $( '#t > .nm-tilt-glare' ) && $( '#t' ).classList.contains( 'nm-tilt' ) ), 'glare added' );
+    await pointer( page, '#t', 'pointermove', 1, 0.5 );
+    await step( page, 0.5 );
+    const leaning = await page.evaluate( () => $( '#t' ).style.transform );
+    ok( /rotateY\(10(\.0+)?deg\)/.test( leaning ) && /scale\(1\.1\)/.test( leaning ), 'right edge: rotateY = max, scaled: ' + leaning );
+    await pointer( page, '#t', 'pointerleave', 1, 0.5 );
+    await step( page, 0.5 );
+    const rest = await page.evaluate( () => $( '#t' ).style.transform );
+    ok( /rotateY\(0(\.0+)?deg\)/.test( rest ) && /scale\(1\)/.test( rest ), 'level again: ' + rest );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( document.getElementById( 'stage' ) ) );
+    ok( await page.evaluate( () => ! $( '#t > .nm-tilt-glare' ) && ! $( '#t' ).classList.contains( 'nm-tilt' ) ), 'glare removed on destroy' );
+    return page;
+} );
+
+test( 'Magnetic: pulled toward the pointer within reach, let go outside it', async () => {
+    const page = await fresh();
+    await setup( page, `<div style="padding:200px"><div class="box" id="g" data-nm-mouse="magnet: true; magnetStrength: 0.5; magnetReach: 60;"></div></div>` );
+    await startEngine( page, 1 );
+    // 40 px right of the centre (the box is 100 px): inside, pulled by half.
+    await page.evaluate( () => {
+        const r = $( '#g' ).getBoundingClientRect();
+        window.dispatchEvent( new PointerEvent( 'pointermove', { clientX: r.left + 90, clientY: r.top + 50 } ) );
+    } );
+    await step( page, 1 );
+    near( await txOf( page, '#g' ), 20, 0.5, 'pulled by strength × distance' );
+    await page.evaluate( () => window.dispatchEvent( new PointerEvent( 'pointermove', { clientX: 1100, clientY: 700 } ) ) );
+    await step( page, 1.5 );
+    near( await txOf( page, '#g' ), 0, 0.5, 'released outside its reach' );
+    return page;
+} );
+
+test( 'Velocity Skew: leans with the scroll speed, settles when it stops', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="tall"><div class="box" id="v" data-nm-velocity-skew="max: 8;"></div></div>` );
+    await startEngine( page, 1 );
+    await page.evaluate( () => window.scrollTo( 0, 0 ) );
+    await frames( page, 2 );
+    await page.evaluate( () => window.scrollTo( 0, 400 ) );
+    await frames( page, 1 );
+    const skew = await page.evaluate( () => /skewY\((-?[\d.]+)deg\)/.exec( $( '#v' ).style.transform || '' )?.[ 1 ] );
+    ok( undefined !== skew && Number( skew ) < -1 && Number( skew ) >= -8, `leaning back against a fast scroll down, at most max (${ skew })` );
+    await step( page, 1.2 );
+    const rest = await page.evaluate( () => /skewY\((-?[\d.]+)deg\)/.exec( $( '#v' ).style.transform || '' )?.[ 1 ] );
+    near( Number( rest ), 0, 0.05, 'settled once the scroll stopped' );
+    return page;
+} );
+
+test( 'Mouse and Velocity Skew stay still for visitors who prefer less motion', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, `<div class="box" id="t" data-nm-mouse="tilt: true; tiltGlare: true;"></div><div class="box" id="v" data-nm-velocity-skew="max: 8;"></div>` );
+    await startEngine( page, 2 );
+    await realFrames( page );
+    ok( await page.evaluate( () => ! $( '#t .nm-tilt-glare' ) && ! $( '#t' ).style.transition && ! $( '#v' ).style.transition ), 'neither built' );
+    return page;
+} );
+
+// ── Site: the first-paint hold, smooth scrolling, smooth anchor links ───────
+// New with the port: the source had no tests for these. The hold's rules and
+// script come from Site\SiteMotion itself (tests/kit/hold.php), not a copy.
+
+/** The hold as PHP prints it, with one selector added through the filter. */
+function holdMarkup() {
+    return JSON.parse( execFileSync( 'php', [ path.join( HERE, 'hold.php' ), JSON.stringify( [ '[data-test-held]', 'bad{}' ] ) ], { encoding: 'utf8' } ) );
+}
+
+/**
+ * A page whose <head> carries the hold, like a WordPress page's. An inline
+ * script after the content records what the first paint gets, before any
+ * module script (and so before the engine) has run.
+ */
+async function freshHold( body, { touch = false } = {} ) {
+    const hold = holdMarkup();
+    const ctx = await browser.newContext( touch ? { viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true } : { viewport: { width: 1200, height: 800 } } );
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on( 'pageerror', ( e ) => errors.push( String( e ) ) );
+    await page.clock.install( { time: new Date( '2026-01-01T00:00:00Z' ) } );
+    await page.clock.pauseAt( new Date( '2026-01-01T00:00:00Z' ) );
+    await page.route( URL + 'hold.html', ( route ) => route.fulfill( {
+        contentType: 'text/html',
+        body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>${ hold.css }</style><script>${ hold.script }</script>`
+            + '<style>body{margin:0}.box{width:100px;height:100px;background:#5b4bea}</style><script type="module" src="./harness.js"></script></head>'
+            + `<body><div id="stage">${ body }</div><script>window.atParse = {`
+            + 'hold: document.documentElement.classList.contains( "nm-motion-hold" ),'
+            + 'vis: Object.fromEntries( [ ...document.querySelectorAll( "#stage [id]" ) ].map( ( el ) => [ el.id, getComputedStyle( el ).visibility ] ) ),'
+            + 'opacity: Object.fromEntries( [ ...document.querySelectorAll( "#stage [id]" ) ].map( ( el ) => [ el.id, getComputedStyle( el ).opacity ] ) ),'
+            + 'kit: !! window.kitReady, hover: matchMedia( "(hover: hover)" ).matches };</script></body></html>',
+    } ) );
+    await page.goto( URL + 'hold.html' );
+    await page.waitForFunction( () => true === window.kitReady );
+    await page.evaluate( HELPERS );
+    page.errors = errors;
+    page.ctx = ctx;
+    return page;
+}
+
+const visibility = ( page, sel ) => page.evaluate( ( s ) => getComputedStyle( document.querySelector( s ) ).visibility, sel );
+const opacity = ( page, sel ) => page.evaluate( ( s ) => Number( getComputedStyle( document.querySelector( s ) ).opacity ), sel );
+const holding = ( page ) => page.evaluate( () => document.documentElement.classList.contains( 'nm-motion-hold' ) );
+
+test( 'Hold: an entrance is hidden from the first paint, shown in its start pose once the engine runs', async () => {
+    const page = await freshHold( `<div class="box" id="r" data-nm-motion="from: {opacity: 0}; duration: 0.5; ease: 'linear'"></div>`
+        + '<div class="box" id="sp" data-nm-split="type: words"></div><div class="box" id="x" data-test-held></div><div class="box" id="p"></div>' );
+    const first = await page.evaluate( () => window.atParse );
+    ok( first.hold && ! first.kit, 'the hold is on before any module script runs' );
+    ok( 'hidden' === first.vis.r && 'hidden' === first.vis.sp, `entrances hidden at first paint (${ first.vis.r }, ${ first.vis.sp })` );
+    ok( 'hidden' === first.vis.x, 'a selector added through novamotion_hold_selectors is held too' );
+    ok( 'visible' === first.vis.p, 'an element without motion is never held' );
+    ok( await holding( page ) && 'hidden' === await visibility( page, '#r' ), 'still held until the engine has run' );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    ok( ! await holding( page ), 'the engine lifts the hold after its first pass' );
+    ok( 'visible' === await visibility( page, '#r' ), 'the entrance is visible again' );
+    near( await opacity( page, '#r' ), 0, 0.05, 'standing in its start pose, not its final one (no flash)' );
+    await realFrames( page );
+    await step( page, 1 );
+    near( await opacity( page, '#r' ), 1, 0.01, 'and then it comes in' );
+    return page;
+} );
+
+test( 'Hold failsafe: lifted 1.5 s after the page is parsed when the engine never runs', async () => {
+    const page = await freshHold( `<div class="box" id="r" data-nm-motion="from: {opacity: 0}; duration: 0.5; ease: 'linear'"></div>` );
+    ok( await holding( page ), 'held at first' );
+    await step( page, 1.4 );
+    ok( await holding( page ), 'still held at 1.4 s' );
+    await step( page, 0.2 );
+    ok( ! await holding( page ), 'lifted by 1.6 s' );
+    ok( 'visible' === await visibility( page, '#r' ) && 1 === await opacity( page, '#r' ), 'the element simply shows, without motion' );
+    return page;
+} );
+
+test( 'Hidden Until Triggered: hidden from the first paint by the rules printed in <head>', async () => {
+    const body = '<div class="box nm-reveal-hidden" id="h"></div><div class="box nm-reveal-hidden nm-reveal-touch" id="t"></div><div class="box" id="p"></div>';
+    const desk = await freshHold( body );
+    let first = await desk.evaluate( () => window.atParse );
+    ok( first.hover, 'the desktop page can hover' );
+    ok( '0' === first.opacity.h && '0' === first.opacity.t, `invisible at first paint where it can be hovered (${ first.opacity.h }, ${ first.opacity.t })` );
+    ok( '1' === first.opacity.p, 'other elements untouched' );
+    if ( desk.errors.length ) throw new Error( 'page errors: ' + desk.errors.join( ' | ' ) );
+    await desk.ctx.close();
+    const phone = await freshHold( body, { touch: true } );
+    first = await phone.evaluate( () => window.atParse );
+    ok( ! first.hover, 'the phone cannot hover' );
+    ok( '1' === first.opacity.h, 'on a phone it shows (nothing would ever reveal it)' );
+    ok( '0' === first.opacity.t, 'unless Hidden on Touch Screens is on' );
+    return phone;
+} );
+
+/** Requests for Lenis, watched from here. */
+function lenisRequests( page ) {
+    if ( ! page.lenisRequests ) {
+        page.lenisRequests = [];
+        page.on( 'request', ( r ) => {
+            if ( /lenis/.test( r.url() ) ) page.lenisRequests.push( r.url() );
+        } );
+    }
+    return page.lenisRequests;
+}
+
+test( 'Smooth scroll: off fetches nothing; on runs Lenis on the kit clock as window.novaMotion.lenis', async () => {
+    const page = await fresh();
+    const requests = lenisRequests( page );
+    await setup( page, '<div class="tall"></div>' );
+    await page.evaluate( () => window.motionSite.initSmoothScroll( { smoothScroll: false } ) );
+    await page.waitForTimeout( 100 );
+    ok( ! await page.evaluate( () => !! window.novaMotion.lenis ) && 0 === requests.length, 'off: no Lenis, nothing fetched' );
+    const r = await page.evaluate( async () => {
+        let announced = null;
+        document.addEventListener( 'novamotion:lenis', ( e ) => ( announced = e.detail ), { once: true } );
+        await window.motionSite.initSmoothScroll( { smoothScroll: true, smoothScrollLerp: '0.04' } );
+        const lenis = window.novaMotion.lenis;
+        return {
+            on: !! lenis, lerp: lenis?.options.lerp, announced: announced === lenis,
+            cls: document.documentElement.classList.contains( 'lenis' ), behavior: document.documentElement.style.scrollBehavior,
+        };
+    } );
+    ok( r.on && requests.length > 0, 'on: Lenis is fetched and running' );
+    near( r.lerp, 0.04, 1e-9, 'Scroll Smoothness reaches Lenis' );
+    ok( r.announced, 'announced with novamotion:lenis' );
+    ok( r.cls && 'auto' === r.behavior, 'html.lenis, native smooth scrolling off' );
+    await page.evaluate( () => window.novaMotion.lenis.scrollTo( 600 ) );
+    await step( page, 0.1 );
+    const early = await page.evaluate( () => window.scrollY );
+    await step( page, 3 );
+    ok( early > 0 && early < 590, `glides (at 0.1 s: ${ early })` );
+    near( await page.evaluate( () => window.scrollY ), 600, 1, 'arrives, stepped by the kit clock' );
+    return page;
+} );
+
+test( 'Smooth scroll: visitors who prefer less motion keep the native scroll', async () => {
+    const page = await fresh( { reduced: true } );
+    const requests = lenisRequests( page );
+    await page.evaluate( () => window.motionSite.initSmoothScroll( { smoothScroll: true } ) );
+    await page.waitForTimeout( 100 );
+    ok( ! await page.evaluate( () => !! window.novaMotion.lenis ) && 0 === requests.length, 'no Lenis, nothing fetched' );
+    return page;
+} );
+
+const ANCHOR_PAGE = '<a id="go" href="#target">go</a> <a id="tab" role="tab" href="#target">tab</a> <a id="empty" href="#">top</a>'
+    + '<div class="tall"></div><div class="box" id="target"></div><div class="tall"></div>';
+
+test( 'Smooth anchors: glide to the target, the set offset above it, and the hash in the address', async () => {
+    const page = await fresh();
+    await setup( page, ANCHOR_PAGE );
+    await page.evaluate( () => window.motionSite.initAnchors( { enabled: true, offset: 50 } ) );
+    const prevented = await page.evaluate( () => [ '#tab', '#empty' ].map( ( s ) => ! $( s ).dispatchEvent( new MouseEvent( 'click', { bubbles: true, cancelable: true } ) ) ) );
+    ok( ! prevented[ 0 ] && ! prevented[ 1 ], 'a tab\'s link and a bare "#" are left to the browser' );
+    await page.evaluate( () => window.scrollTo( 0, 0 ) );
+    const dest = await page.evaluate( () => docTop( '#target' ) - 50 );
+    await page.click( '#go' );
+    await step( page, 0.5 );
+    const mid = await page.evaluate( () => window.scrollY );
+    ok( mid > 50 && mid < dest - 50, `glides (at 0.5 s: ${ mid } of ${ dest })` );
+    await step( page, 0.7 );
+    near( await page.evaluate( () => window.scrollY ), dest, 1, 'stops 50 px above the target' );
+    ok( '#target' === await page.evaluate( () => location.hash ), 'the hash is in the address' );
+    return page;
+} );
+
+test( 'Smooth anchors: without an offset, stop below a fixed header, or the bar Sticky pinned in it', async () => {
+    const page = await fresh();
+    await setup( page, '<header id="hd" style="position:fixed;top:0;left:0;right:0;height:60px;background:#eee;z-index:5"></header>'
+        + '<div style="height:120px"></div>' + ANCHOR_PAGE );
+    await page.evaluate( () => window.motionSite.initAnchors( { enabled: true, offset: null } ) );
+    let dest = await page.evaluate( () => docTop( '#target' ) - 60 );
+    await page.click( '#go' );
+    await step( page, 1.2 );
+    near( await page.evaluate( () => window.scrollY ), dest, 1, 'stops below the 60 px header' );
+    await page.evaluate( () => {
+        $( '#hd' ).style.position = 'static';
+        $( '#hd' ).innerHTML = '<div style="height:20px"></div><div data-nm-sticky style="position:fixed;top:0;left:0;right:0;height:70px"></div>';
+        window.scrollTo( 0, 0 );
+    } );
+    dest = await page.evaluate( () => docTop( '#target' ) - 70 );
+    await page.click( '#go' );
+    await step( page, 1.2 );
+    near( await page.evaluate( () => window.scrollY ), dest, 1, 'stops below the 70 px bar pinned inside the header' );
+    return page;
+} );
+
+test( 'Smooth anchors: visitors who prefer less motion jump straight there, offset kept', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, ANCHOR_PAGE );
+    await page.evaluate( () => window.motionSite.initAnchors( { enabled: true, offset: 50 } ) );
+    const dest = await page.evaluate( () => docTop( '#target' ) - 50 );
+    await page.click( '#go' );
+    near( await page.evaluate( () => window.scrollY ), dest, 1, 'there at once' );
+    return page;
+} );
+
+test( 'Smooth anchors ride Lenis when smooth scrolling is on', async () => {
+    const page = await fresh();
+    await setup( page, ANCHOR_PAGE );
+    await page.evaluate( async () => {
+        await window.motionSite.initSmoothScroll( { smoothScroll: true } );
+        window.motionSite.initAnchors( { enabled: true, offset: 50 } );
+        const lenis = window.novaMotion.lenis;
+        const original = lenis.scrollTo.bind( lenis );
+        window.lenisCalls = [];
+        lenis.scrollTo = ( ...a ) => {
+            window.lenisCalls.push( a );
+            return original( ...a );
+        };
+    } );
+    const dest = await page.evaluate( () => docTop( '#target' ) - 50 );
+    await page.click( '#go' );
+    await step( page, 2 );
+    const calls = await page.evaluate( () => window.lenisCalls );
+    ok( 1 === calls.length && Math.abs( calls[ 0 ][ 0 ] - dest ) < 1 && 1.2 === calls[ 0 ][ 1 ].duration, 'handed to Lenis: ' + JSON.stringify( calls ) );
+    near( await page.evaluate( () => window.scrollY ), dest, 1, 'arrives 50 px above the target' );
+    return page;
+} );
+
+// ── run ──────────────────────────────────────────────────────────────────────
+
+const server = await startServer();
+const exe = browserExe();
+browser = await chromium.launch( exe ? { executablePath: exe } : {} );
+let failed = 0;
+for ( const t of tests.filter( ( x ) => ! filters.length || filters.some( ( f ) => x.name.includes( f ) ) ) ) {
+    let page = null;
+    try {
+        page = await Promise.race( [ t.fn(), new Promise( ( _, no ) => setTimeout( () => no( new Error( 'timed out after 30 s' ) ), 30000 ) ) ] );
+        if ( page?.errors?.length ) throw new Error( 'page errors: ' + page.errors.join( ' | ' ) );
+        console.log( `  ok    ${ t.name }` );
+    } catch ( e ) {
+        failed++;
+        console.log( `  FAIL  ${ t.name }\n        ${ String( e.message ).split( '\n' )[ 0 ] }` );
+    } finally {
+        await page?.ctx?.close();
+    }
+}
+await browser.close();
+server.kill();
+console.log( failed ? `\n${ failed } failed` : '\nall passed' );
+process.exit( failed ? 1 : 0 );
