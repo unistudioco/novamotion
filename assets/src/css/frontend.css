@@ -28,4 +28,46 @@
 		transform: translateX(-100%);
 		will-change: transform;
 	}
+
+	/* Interaction › Hidden Until Triggered. It rests invisible and the hover
+	   or click fades it in. Only on a device that can hover unless "Hidden on
+	   Touch Screens" is on — a phone would never show it. Keyboard focus
+	   inside it always shows it, over the engine's inline opacity, so a link
+	   is never focused while invisible. */
+	@media (hover: hover) {
+		.nm-reveal-hidden {
+			opacity: 0;
+		}
+	}
+
+	.nm-reveal-hidden.nm-reveal-touch {
+		opacity: 0;
+	}
+
+	.nm-reveal-hidden:focus-within {
+		opacity: 1 !important;
+	}
+
+	/* In the editor canvas it stays faint and outlined, so it can be edited. */
+	body.elementor-editor-active .nm-reveal-hidden {
+		opacity: 0.3 !important;
+		outline: 1px dashed color-mix(in srgb, currentColor 45%, transparent);
+		outline-offset: 2px;
+	}
+
+	/* Interaction › 3D Tilt's glare (engine/mouse.js). */
+	.nm-tilt-glare {
+		position: absolute;
+		inset: 0;
+		z-index: 2;
+		border-radius: inherit;
+		pointer-events: none;
+		opacity: 0;
+		background: radial-gradient(circle at var(--nm-tilt-glare-x, 50%) var(--nm-tilt-glare-y, 50%), rgb(255 255 255 / 0.3), transparent 60%);
+		transition: opacity 0.3s ease;
+	}
+
+	.nm-tilt:hover > .nm-tilt-glare {
+		opacity: 1;
+	}
 }

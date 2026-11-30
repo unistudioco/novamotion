@@ -13,6 +13,7 @@
  * Ported from ns-framework scripts/motion-parity/kit.mjs (@62ac893): the tests
  * of the kit itself. Tests of NovaMotion widgets stayed there; tests of the
  * Timeline, Interactions and Scroll runtimes return as those are ported.
+ * The Mouse and Velocity Skew tests are new: the source had none.
  */
 import { createRequire } from 'node:module';
 import { spawn, execSync } from 'node:child_process';
@@ -876,7 +877,7 @@ test( 'Engine registry: a registered type runs, a broken one does not stop the o
         console.error = original;
         return { types: window.novaMotion.engine.types(), ran: window.ran, errors, hold: document.documentElement.classList.contains( 'nm-motion-hold' ) };
     } );
-    ok( r.types.join() === 'timelines,sticky,probe-broken,entrances,interactions,loops,probe', 'run order: ' + r.types.join() );
+    ok( r.types.join() === 'timelines,sticky,probe-broken,entrances,interactions,loops,mouse,probe,velocity', 'run order: ' + r.types.join() );
     ok( r.ran[ 0 ] === true, 'the probe type ran on the document' );
     ok( 1 === r.errors.length && /probe-broken/.test( r.errors[ 0 ] ), 'the broken type is reported: ' + r.errors.join( ' | ' ) );
     ok( ! r.hold, 'the first-paint hold is lifted' );
@@ -910,6 +911,161 @@ test( 'Motion map: V4 elements get their motion by interaction id, every copy, d
     near( await txOf( page, '#v2' ), mid, 0.5, 'its copy with the same id moves with it' );
     await step( page, 1 );
     near( await txOf( page, '#v' ), 0, 0.5, 'arrived' );
+    return page;
+} );
+
+// ── Interactions, followers ─────────────────────────────────────────────────
+
+test( 'Interaction: hover with a Delay waits it once, and plays back on leave', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="box" id="c" data-nm-trigger="hover" data-nm-trigger-anim="to: {x: 100}; duration: 1; delay: 0.4; ease: 'linear';"></div>` );
+    await page.evaluate( () => window.motionInteractions.initInteractions( document.getElementById( 'stage' ) ) );
+    await page.evaluate( () => $( '#c' ).dispatchEvent( new MouseEvent( 'mouseenter' ) ) );
+    await step( page, 0.35 );
+    near( await txOf( page, '#c' ), 0, 0.5, 'still waiting out the Delay' );
+    await step( page, 0.55 ); // 0.9 s: 0.5 s into the move (the GSAP engine waited 0.8 s)
+    near( await txOf( page, '#c' ), 50, 3, 'Delay counted once' );
+    await page.evaluate( () => $( '#c' ).dispatchEvent( new MouseEvent( 'mouseleave' ) ) );
+    await step( page, 1.2 );
+    near( await txOf( page, '#c' ), 0, 0.5, 'back on leave' );
+    await page.evaluate( () => window.motionInteractions.destroyInteractions( document.getElementById( 'stage' ) ) );
+    ok( ! ( await page.evaluate( () => $( '#c' ).style.transform ) ), 'put back on destroy' );
+    return page;
+} );
+
+test( 'follower: writes nothing until its first move', async () => {
+    const page = await fresh();
+    await setup( page, '<div class="box" id="f"></div>' );
+    await page.evaluate( () => { window.f = window.kit.follower( $( '#f' ), [ 'x' ], { duration: 0.2 } ); } );
+    ok( ! ( await page.evaluate( () => $( '#f' ).getAttribute( 'style' ) ) ), 'nothing written at rest' );
+    near( await page.evaluate( () => window.f.get( 'x' ) ), 0, 0.01, 'reads where it is' );
+    await page.evaluate( () => window.f.to( 'x', 40, { duration: 0.5, ease: 'linear' } ) );
+    await step( page, 0.25 );
+    near( await txOf( page, '#f' ), 20, 2, 'a move with its own duration' );
+    return page;
+} );
+
+// ── Mouse and Velocity Skew (engine/mouse.js, engine/velocity.js) ───────────
+// New with the port: the source had no tests for these runtimes. Expected
+// values come from their own formulas (mouse.js: pointer offset × 2 ×
+// strength; velocity.js: -speed × max, clamped).
+
+/** The runtimes the page has fetched on demand, watched from here. */
+function lazyModules( page ) {
+    if ( ! page.lazyModules ) {
+        page.lazyModules = [];
+        page.on( 'requestfinished', ( r ) => {
+            if ( /engine\/(mouse|velocity)\.js/.test( r.url() ) ) page.lazyModules.push( r.url() );
+        } );
+    }
+    return page.lazyModules;
+}
+
+/** Start the engine on the stage and wait for the runtimes it loads on demand. */
+async function startEngine( page, modules ) {
+    const loaded = lazyModules( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    // Polled from here: the page's own timers and frames wait on the paused clock.
+    for ( let i = 0; i < 100 && loaded.length < modules; i++ ) await page.waitForTimeout( 50 );
+    await page.waitForTimeout( 100 ); // the import has resolved: let init() run
+    await frames( page, 1 );
+}
+
+const pointer = ( page, sel, type, fx, fy ) => page.evaluate( ( [ s, t, x, y ] ) => {
+    const el = s ? document.querySelector( s ) : window;
+    const r = s ? el.getBoundingClientRect() : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+    el.dispatchEvent( new PointerEvent( t, { clientX: r.left + r.width * x, clientY: r.top + r.height * y, bubbles: true } ) );
+}, [ sel, type, fx, fy ] );
+
+test( 'Engine: Mouse and Velocity Skew load only on a page that uses them', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="box" id="e" data-nm-motion="from: {x: 100}; duration: 0.5; ease: 'linear'"></div>` );
+    const loaded = lazyModules( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await page.waitForTimeout( 300 );
+    ok( 0 === loaded.length, 'nothing fetched without them: ' + loaded.join( ', ' ) );
+    await page.evaluate( () => window.stage( '<div class="box" id="m" data-nm-mouse="tilt: true; tiltGlare: false"></div><div class="box" id="v" data-nm-velocity-skew="max: 8;"></div>' ) );
+    await startEngine( page, 2 );
+    ok( loaded.some( ( n ) => /mouse\.js/.test( n ) ) && loaded.some( ( n ) => /velocity\.js/.test( n ) ), 'both fetched once used: ' + loaded.join( ', ' ) );
+    ok( await page.evaluate( () => 'none' === $( '#m' ).style.transition && 'none' === $( '#v' ).style.transition ), 'and started' );
+    return page;
+} );
+
+test( 'Mouse Track: follows the pointer over its parent, the other way with Against, back on leave', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="p" style="width:400px;height:400px"><div class="box" id="m" data-nm-mouse="track: true; trackDir: with; trackStrength: 20; trackRel: parent; trackSmooth: 0.2;"></div></div>
+        <div id="q" style="width:400px;height:400px"><div class="box" id="a" data-nm-mouse="track: true; trackDir: against; trackStrength: 20; trackRel: parent; trackSmooth: 0.2;"></div></div>` );
+    await startEngine( page, 1 );
+    await pointer( page, '#p', 'pointermove', 1, 0.5 );
+    await pointer( page, '#q', 'pointermove', 1, 0.5 );
+    await step( page, 0.5 );
+    near( await txOf( page, '#m' ), 20, 0.5, 'at the right edge: + strength' );
+    near( await txOf( page, '#a' ), -20, 0.5, 'Against: − strength' );
+    await pointer( page, '#p', 'pointerleave', 1, 0.5 );
+    await step( page, 0.5 );
+    near( await txOf( page, '#m' ), 0, 0.5, 'back on leave' );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( document.getElementById( 'stage' ) ) );
+    ok( ! ( await page.evaluate( () => $( '#m' ).style.transform ) ), 'put back on destroy' );
+    return page;
+} );
+
+test( '3D Tilt: leans toward the pointer, scales, draws its glare, settles on leave', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="box" id="t" style="position:relative;width:200px;height:200px" data-nm-mouse="tilt: true; tiltMax: 10; tiltScale: 1.1; tiltSpeed: 0.2; tiltGlare: true;"></div>` );
+    await startEngine( page, 1 );
+    ok( await page.evaluate( () => !! $( '#t > .nm-tilt-glare' ) && $( '#t' ).classList.contains( 'nm-tilt' ) ), 'glare added' );
+    await pointer( page, '#t', 'pointermove', 1, 0.5 );
+    await step( page, 0.5 );
+    const leaning = await page.evaluate( () => $( '#t' ).style.transform );
+    ok( /rotateY\(10(\.0+)?deg\)/.test( leaning ) && /scale\(1\.1\)/.test( leaning ), 'right edge: rotateY = max, scaled: ' + leaning );
+    await pointer( page, '#t', 'pointerleave', 1, 0.5 );
+    await step( page, 0.5 );
+    const rest = await page.evaluate( () => $( '#t' ).style.transform );
+    ok( /rotateY\(0(\.0+)?deg\)/.test( rest ) && /scale\(1\)/.test( rest ), 'level again: ' + rest );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( document.getElementById( 'stage' ) ) );
+    ok( await page.evaluate( () => ! $( '#t > .nm-tilt-glare' ) && ! $( '#t' ).classList.contains( 'nm-tilt' ) ), 'glare removed on destroy' );
+    return page;
+} );
+
+test( 'Magnetic: pulled toward the pointer within reach, let go outside it', async () => {
+    const page = await fresh();
+    await setup( page, `<div style="padding:200px"><div class="box" id="g" data-nm-mouse="magnet: true; magnetStrength: 0.5; magnetReach: 60;"></div></div>` );
+    await startEngine( page, 1 );
+    // 40 px right of the centre (the box is 100 px): inside, pulled by half.
+    await page.evaluate( () => {
+        const r = $( '#g' ).getBoundingClientRect();
+        window.dispatchEvent( new PointerEvent( 'pointermove', { clientX: r.left + 90, clientY: r.top + 50 } ) );
+    } );
+    await step( page, 1 );
+    near( await txOf( page, '#g' ), 20, 0.5, 'pulled by strength × distance' );
+    await page.evaluate( () => window.dispatchEvent( new PointerEvent( 'pointermove', { clientX: 1100, clientY: 700 } ) ) );
+    await step( page, 1.5 );
+    near( await txOf( page, '#g' ), 0, 0.5, 'released outside its reach' );
+    return page;
+} );
+
+test( 'Velocity Skew: leans with the scroll speed, settles when it stops', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="tall"><div class="box" id="v" data-nm-velocity-skew="max: 8;"></div></div>` );
+    await startEngine( page, 1 );
+    await page.evaluate( () => window.scrollTo( 0, 0 ) );
+    await frames( page, 2 );
+    await page.evaluate( () => window.scrollTo( 0, 400 ) );
+    await frames( page, 1 );
+    const skew = await page.evaluate( () => /skewY\((-?[\d.]+)deg\)/.exec( $( '#v' ).style.transform || '' )?.[ 1 ] );
+    ok( undefined !== skew && Number( skew ) < -1 && Number( skew ) >= -8, `leaning back against a fast scroll down, at most max (${ skew })` );
+    await step( page, 1.2 );
+    const rest = await page.evaluate( () => /skewY\((-?[\d.]+)deg\)/.exec( $( '#v' ).style.transform || '' )?.[ 1 ] );
+    near( Number( rest ), 0, 0.05, 'settled once the scroll stopped' );
+    return page;
+} );
+
+test( 'Mouse and Velocity Skew stay still for visitors who prefer less motion', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, `<div class="box" id="t" data-nm-mouse="tilt: true; tiltGlare: true;"></div><div class="box" id="v" data-nm-velocity-skew="max: 8;"></div>` );
+    await startEngine( page, 2 );
+    await realFrames( page );
+    ok( await page.evaluate( () => ! $( '#t .nm-tilt-glare' ) && ! $( '#t' ).style.transition && ! $( '#v' ).style.transition ), 'neither built' );
     return page;
 } );
 

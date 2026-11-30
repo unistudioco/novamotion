@@ -648,53 +648,6 @@ final class Vocabulary {
 	}
 
 	/**
-	 * The Customize fields a buyer filled in, as motion vars — whatever their
-	 * value.
-	 *
-	 * The motion_vars() call leaves out a value equal to the neutral one, right for a
-	 * preset but wrong for an end state the buyer typed: an element resting at
-	 * opacity 0 or scaled down (Elementor's Transform) that should go TO
-	 * opacity 1 or scale 1 on hover. Dropped, the hover did nothing and the
-	 * element stayed hidden.
-	 *
-	 * @param array<string, mixed> $settings Element settings.
-	 * @param string               $prefix   Customize field prefix, e.g. 'nm_ic_'.
-	 * @return array<string, float|string>
-	 */
-	public static function explicit( array $settings, string $prefix ): array {
-		$map  = array(
-			'opacity'  => 'opacity',
-			'x'        => 'x',
-			'y'        => 'y',
-			'scale'    => 'scale',
-			'rotate'   => 'rotation',
-			'rotate_x' => 'rotationX',
-			'rotate_y' => 'rotationY',
-			'skew_x'   => 'skewX',
-			'skew_y'   => 'skewY',
-		);
-		$vars = array();
-
-		foreach ( $map as $field => $prop ) {
-			$raw = $settings[ $prefix . $field ] ?? '';
-			$raw = is_array( $raw ) ? ( $raw['size'] ?? '' ) : $raw;
-
-			if ( '' !== $raw && is_numeric( $raw ) ) {
-				$vars[ $prop ] = self::clamp( $field, (float) $raw );
-			}
-		}
-
-		$blur = $settings[ $prefix . 'blur' ] ?? '';
-		$blur = is_array( $blur ) ? ( $blur['size'] ?? '' ) : $blur;
-
-		if ( '' !== $blur && is_numeric( $blur ) ) {
-			$vars['filter'] = 'blur(' . max( 0.0, (float) $blur ) . 'px)';
-		}
-
-		return $vars;
-	}
-
-	/**
 	 * Values → motion vars; the body of motion_vars().
 	 *
 	 * @param array<string, int|float|string> $values Motion values.

@@ -13,6 +13,11 @@
  *   data-nm-motion / -split   entrances            engine/entrances.js
  *   data-nm-trigger(-anim)    hover / click        engine/interactions.js
  *   data-nm-loop              Then Loop            engine/loop.js
+ *   data-nm-mouse             Mouse Track, 3D Tilt, Magnetic   engine/mouse.js
+ *   data-nm-velocity-skew     Velocity Skew        engine/velocity.js
+ *
+ * Mouse and Velocity Skew are imported only when a page has their attribute
+ * (lazyType()): a separate chunk, so a page without them never downloads it.
  *
  * Extensions (NovaMotion Pro, other plugins) add their own types with
  * registerType() — Scroll Scenes, Scroll Animation, Keyframes… — exactly the
@@ -54,7 +59,8 @@ const types = [];
  * @param {Function} type.destroy     ( root ) → tear down every instance in root.
  * @param {number}   [type.order]     When it starts relative to the others (default 50).
  *                                    Timelines claim their children first (10);
- *                                    entrances follow (40); loops last (80).
+ *                                    entrances follow (40); loops (80), then
+ *                                    Mouse (90) and Velocity Skew (95).
  * @param {boolean}  [type.scoped]    Also started inside a re-rendered subtree
  *                                    (the Elementor editor). Default true; Sticky
  *                                    says false: a pin has no place in the canvas.
@@ -78,6 +84,62 @@ registerType( 'sticky', { init: initSticky, destroy: destroySticky, order: 20, s
 registerType( 'entrances', { init: initEntrances, destroy: destroyEntrances, order: 40, copies: [ '_nmEntrance' ] } );
 registerType( 'interactions', { init: initInteractions, destroy: destroyInteractions, order: 50 } );
 registerType( 'loops', { init: initLoops, destroy: destroyLoops, order: 80, copies: [ '_nmLoop' ] } );
+
+/**
+ * A type whose module is imported the first time `root` holds its selector.
+ *
+ * The earlier engine loaded these runtimes the same way, after every other
+ * motion had started. A root torn down before the import arrives is left
+ * alone when it does, so an editor re-render never starts a stale node.
+ *
+ * @param {string}   selector What the module acts on.
+ * @param {Function} load     () → import( … ), a module with init( root ) / destroy( root ).
+ * @return {{ init: Function, destroy: Function }}
+ */
+function lazyType( selector, load ) {
+    let module = null;
+    let loading = null;
+    const waiting = new Set();
+
+    return {
+        init( root ) {
+            if ( ! queryScoped( root, selector ).length ) return;
+            if ( module ) {
+                module.init( root );
+                return;
+            }
+
+            const wait = { root };
+            waiting.add( wait );
+            loading ??= load().then( ( m ) => ( module = m ) );
+            loading.then( ( m ) => {
+                if ( ! waiting.delete( wait ) ) return;
+                try {
+                    m.init( root );
+                } catch ( error ) {
+                    // eslint-disable-next-line no-console
+                    console.error( `NovaMotion: the runtime for ${ selector } failed`, error );
+                }
+            }, ( error ) => {
+                waiting.delete( wait );
+                loading = null; // a failed fetch may be retried by the next init
+                // eslint-disable-next-line no-console
+                console.error( `NovaMotion: could not load the runtime for ${ selector }`, error );
+            } );
+        },
+        destroy( root ) {
+            waiting.forEach( ( wait ) => {
+                if ( root === document || root === wait.root || root.contains?.( wait.root ) ) waiting.delete( wait );
+            } );
+            module?.destroy( root );
+        },
+    };
+}
+
+// Mouse previews in the editor canvas, as before; Velocity Skew is frontend and
+// Preview only, like Sticky.
+registerType( 'mouse', { ...lazyType( '[data-nm-mouse]', () => import( './mouse.js' ) ), order: 90 } );
+registerType( 'velocity', { ...lazyType( '[data-nm-velocity-skew]', () => import( './velocity.js' ) ), order: 95, scoped: false } );
 
 /** Run one type, so one broken type never stops the others. */
 function run( type, fn, root ) {

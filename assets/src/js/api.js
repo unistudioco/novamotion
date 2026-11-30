@@ -23,10 +23,10 @@
  *   novaMotion.lenis                   the smooth-scroll instance, when on
  *
  * Built-in type orders, for extensions placing their own between them:
- * timelines 10, sticky 20, entrances 40, interactions 50, loops 80.
- * The order the source engine used, which Pro keeps: timelines, scroll
- * scenes (15), sticky, entrances, interactions, scroll animations (60),
- * keyframes (70), loops.
+ * timelines 10, sticky 20, entrances 40, interactions 50, loops 80, mouse 90,
+ * velocity 95. The order the source engine used, which Pro keeps: timelines,
+ * scroll scenes (15), sticky, entrances, interactions, scroll animations (60),
+ * keyframes (70), loops, then the effects loaded on demand (mouse, velocity).
  *
  * The editor adds `novaMotion.panel` (the Motion panel's extension points)
  * in its own bundle.

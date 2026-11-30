@@ -17,10 +17,10 @@ defined( 'ABSPATH' ) || exit;
  * Registers the fields of one motion state behind a Customize toggle, on the
  * model of Elementor's own Transform controls.
  *
- * Used for the Entrance's starting state (`nm_c_*`) and the Hover/Click end
- * state (`nm_ic_*`). Every field starts empty, and empty means "keep the
- * chosen effect's value" (Vocabulary::overlay()), so a buyer nudges one thing
- * without having to restate the rest. The panel script shows each field's
+ * Used for the Entrance's starting state (`nm_c_*`); public, so an extension
+ * can give a state of its own the same fields. Every field starts empty, and
+ * empty means "keep the chosen effect's value" (Vocabulary::overlay()), so a
+ * buyer nudges one thing without having to restate the rest. The panel script shows each field's
  * effect value as its placeholder.
  */
 final class CustomizeControls {

@@ -1,5 +1,5 @@
 /**
- * The Motion attribute language: `data-nm-motion*` values written by PHP
+ * The Motion attribute language: `data-nm-*` values written by PHP
  * (EntranceTab, InteractionTab, ScrollTab, Dsl) → config objects.
  *
  * Engine-independent; moved verbatim from modules/motion-engine.js (G2), where
@@ -107,5 +107,34 @@ export function parseMotionAttr( attrString ) {
         config[ part.slice( 0, idx ).trim() ] = parseValue( part.slice( idx + 1 ).trim() );
     } );
 
+    return config;
+}
+
+/**
+ * Parse a flat `key: value; key2: value2` attribute into a config object —
+ * the simpler form the Mouse and Scroll Speed effects use (`data-nm-mouse`,
+ * `data-nm-velocity-skew`). Quotes are dropped, `true` / `false` and numbers
+ * are read as such, and anything else stays a string, so an unquoted selector
+ * (`tiltDepth: .layer`) arrives whole.
+ *
+ * Moved verbatim from the earlier runtime loader, where it was
+ * parseModuleAttr().
+ *
+ * @param {string} str
+ * @return {Object}
+ */
+export function parseModuleAttr( str ) {
+    const config = {};
+    if ( ! str ) return config;
+    str.split( ';' ).forEach( ( part ) => {
+        const idx = part.indexOf( ':' );
+        if ( idx === -1 ) return;
+        const key = part.slice( 0, idx ).trim();
+        const val = part.slice( idx + 1 ).trim().replace( /['"]/g, '' );
+        if ( val === 'true' ) config[ key ] = true;
+        else if ( val === 'false' ) config[ key ] = false;
+        else if ( ! isNaN( val ) && val !== '' ) config[ key ] = parseFloat( val );
+        else config[ key ] = val;
+    } );
     return config;
 }

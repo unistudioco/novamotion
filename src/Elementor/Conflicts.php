@@ -172,16 +172,17 @@ final class Conflicts {
 	}
 
 	/**
-	 * The values a Hover/Click moves the element TO.
+	 * The values a Hover/Click moves the element TO: its effect's. An effect
+	 * nobody knows (one from an extension that is switched off) moves
+	 * nothing, so InteractionTab writes no interaction for it.
 	 *
 	 * @param array<string, mixed> $settings Element display settings.
 	 * @return array<string, int|float|string>
 	 */
 	public static function interaction_values( array $settings ): array {
 		$effect = (string) ( $settings['nm_interaction_effect'] ?? 'grow' );
-		$base   = array_merge( Vocabulary::NEUTRAL, Vocabulary::interaction( $effect ) );
 
-		return Vocabulary::overlay( $base, $settings, 'nm_ic_' );
+		return array_merge( Vocabulary::NEUTRAL, Vocabulary::interaction( $effect ) );
 	}
 
 	/**
