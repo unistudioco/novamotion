@@ -120,7 +120,8 @@ final class EntranceTab {
 	}
 
 	/**
-	 * The effect library, Customize, and Split Text's own options.
+	 * The effect library and Split Text's own options. (Customize — tuning
+	 * an effect's values — is NovaMotion Pro, D-35.)
 	 *
 	 * @param \Elementor\Controls_Stack $element The control stack being built.
 	 */
@@ -131,8 +132,7 @@ final class EntranceTab {
 			$groups[ 'group-' . $group ] = $args;
 		}
 
-		$options          = Vocabulary::options();
-		$groups['custom'] = $options['custom'];
+		$options = Vocabulary::options();
 
 		$element->add_control(
 			'nm_effect',
@@ -145,8 +145,6 @@ final class EntranceTab {
 				'condition' => self::ANIMATED,
 			)
 		);
-
-		CustomizeControls::register( $element, 'nm_custom', 'nm_c_', self::ANIMATED, true );
 
 		$element->add_control(
 			'nm_split_by',

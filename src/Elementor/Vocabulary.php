@@ -28,7 +28,7 @@ defined( 'ABSPATH' ) || exit;
  * table(), which passes them through the `novamotion_vocabulary` filter, so an
  * extension adds a pack of its own without touching this file.
  *
- * Field names are the Customize controls' suffixes (`nm_c_{field}`):
+ * Field names (NovaMotion Pro's Customize controls are `nm_c_{field}`):
  *
  *   opacity            0..1, the starting (Entrance) or ending (Interaction) value
  *   x, y               px
@@ -440,8 +440,6 @@ final class Vocabulary {
 			$options[ (string) $key ] = self::preset_label( (string) $key );
 		}
 
-		$options['custom'] = esc_html__( 'Custom', 'novamotion' );
-
 		return $options;
 	}
 
@@ -502,7 +500,7 @@ final class Vocabulary {
 	 * The field values an effect starts from — a preset's, or neutral for
 	 * Custom and anything unknown.
 	 *
-	 * @param string $effect Preset key or 'custom'.
+	 * @param string $effect Preset key (anything else starts from neutral).
 	 * @return array<string, int|float|string>
 	 */
 	public static function base( string $effect ): array {
@@ -554,83 +552,6 @@ final class Vocabulary {
 	 */
 	public static function loop_undirected( string $loop ): bool {
 		return in_array( $loop, self::table()['loopsFixed'], true );
-	}
-
-	/**
-	 * A preset's values with the buyer's Customize fields laid over them.
-	 *
-	 * An empty Customize field means "keep the preset's", so a buyer who only
-	 * changes Offset Y keeps everything else Rise does. Values are validated
-	 * here, once, so nothing malformed reaches the attribute.
-	 *
-	 * @param array<string, int|float|string> $base     Starting values (base()).
-	 * @param array<string, mixed>            $settings Element display settings.
-	 * @param string                          $prefix   Customize control prefix, e.g. 'nm_c_'.
-	 * @return array<string, int|float|string>
-	 */
-	public static function overlay( array $base, array $settings, string $prefix ): array {
-		foreach ( self::NEUTRAL as $field => $neutral ) {
-			$raw = $settings[ $prefix . $field ] ?? '';
-
-			if ( is_array( $raw ) ) {
-				$raw = $raw['size'] ?? '';
-			}
-
-			if ( '' === $raw ) {
-				continue;
-			}
-
-			if ( is_string( $neutral ) ) {
-				$value = (string) $raw;
-
-				if ( self::valid_choice( $field, $value ) ) {
-					$base[ $field ] = $value;
-				}
-
-				continue;
-			}
-
-			if ( is_numeric( $raw ) ) {
-				$base[ $field ] = self::clamp( $field, (float) $raw );
-			}
-		}
-
-		return $base;
-	}
-
-	/**
-	 * Whether a text field's value is one it accepts. 'none' clears a preset's
-	 * clip, so Customize can turn Clip from Top into a plain fade.
-	 *
-	 * @param string $field Field name.
-	 * @param string $value Candidate value.
-	 */
-	private static function valid_choice( string $field, string $value ): bool {
-		return match ( $field ) {
-			'clip'     => 'none' === $value || isset( self::CLIP[ $value ] ),
-			'origin_x' => in_array( $value, array( 'left', 'center', 'right' ), true ),
-			'origin_y' => in_array( $value, array( 'top', 'center', 'bottom' ), true ),
-			default    => false,
-		};
-	}
-
-	/**
-	 * Keep a number inside the range its field can sensibly hold.
-	 *
-	 * @param string $field Field name.
-	 * @param float  $value Raw number.
-	 */
-	private static function clamp( string $field, float $value ): float {
-		[ $min, $max ] = match ( $field ) {
-			'opacity'                        => array( 0.0, 1.0 ),
-			'scale'                          => array( 0.0, 5.0 ),
-			'blur'                           => array( 0.0, 100.0 ),
-			'rotate', 'rotate_x', 'rotate_y' => array( -720.0, 720.0 ),
-			'skew_x', 'skew_y'               => array( -80.0, 80.0 ),
-			default                          => array( -5000.0, 5000.0 ),
-		};
-
-		return round( max( $min, min( $max, $value ) ), 4 );
 	}
 
 	/**

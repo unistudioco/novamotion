@@ -194,7 +194,7 @@ final class Conflicts {
 	public static function entrance_values( array $settings ): array {
 		$effect = (string) ( $settings['nm_effect'] ?? 'fade-up' );
 
-		return Vocabulary::overlay( Vocabulary::base( $effect ), $settings, 'nm_c_' );
+		return Vocabulary::base( $effect );
 	}
 
 	/**
