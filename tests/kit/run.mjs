@@ -1776,7 +1776,7 @@ test( 'Engine: SVG Draw loads only on a page that uses it, and a second init doe
 } );
 
 test( 'Hold: SVG Draw keeps the strokes off the path until the chunk has posed them, then lifts', async () => {
-    const page = await freshHold( DRAW_PAGE( 'start: load; dur: 1; ease: linear;', '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>' ) );
+    const page = await freshHold( DRAW_PAGE( 'start: load; dir: in; dur: 1; ease: linear;', '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>' ) );
     const dash = () => page.evaluate( () => [ getComputedStyle( $( '#a' ) ).strokeDasharray, getComputedStyle( $( '#a' ) ).strokeDashoffset ] );
     ok( '100000px' === ( await dash() )[ 0 ] || '100000' === ( await dash() )[ 0 ], 'held off the path at first paint: ' + ( await dash() ).join( ' / ' ) );
     // Same task as the init call: the chunk has not arrived, so the hold must still be on.
@@ -1796,7 +1796,7 @@ test( 'Hold: SVG Draw keeps the strokes off the path until the chunk has posed t
 } );
 
 test( 'Hold: SVG Draw failsafe leaves the shapes drawn when the engine never runs', async () => {
-    const page = await freshHold( DRAW_PAGE( 'start: load; dur: 1;', '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>' ) );
+    const page = await freshHold( DRAW_PAGE( 'start: load; dir: in; dur: 1;', '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>' ) );
     await step( page, 1.6 );
     ok( ! await holding( page ), 'the failsafe lifted the hold' );
     const [ array ] = await page.evaluate( () => [ getComputedStyle( $( '#a' ) ).strokeDasharray ] );
@@ -1875,6 +1875,48 @@ test( 'Hold failsafe: lifted 1.5 s after the page is parsed when the engine neve
     await step( page, 0.2 );
     ok( ! await holding( page ), 'lifted by 1.6 s' );
     ok( 'visible' === await visibility( page, '#r' ) && 1 === await opacity( page, '#r' ), 'the element simply shows, without motion' );
+    return page;
+} );
+
+test( 'Draw hold (real PHP rules): strokes and a fade fill held only where the draw starts by drawing in', async () => {
+    const shape = ( id ) => `<path id="${ id }" d="M0 10 L100 10" fill="#f00" stroke="#000" stroke-width="4"/>`;
+    const el = ( id, attr ) => `<div data-nm-draw="${ attr }"><svg viewBox="0 0 100 20" width="200" height="40">${ shape( id ) }</svg></div>`;
+    const page = await freshHold(
+        el( 'in', 'start: load; dir: in; dur: 1; delay: 0; ease: linear; stagger: 0; fill: none; once: 1;' )
+        + el( 'inout', 'start: load; dir: in-out; dur: 1; delay: 0; ease: linear; stagger: 0; fill: none; once: 1;' )
+        + el( 'out', 'start: load; dir: out; dur: 1; delay: 0; ease: linear; stagger: 0; fill: fade; once: 1;' )
+        + el( 'fade', 'start: load; dir: in; dur: 1; delay: 0; ease: linear; stagger: 0; fill: fade; once: 1;' )
+        + el( 'fadeio', 'start: view; dir: in-out; dur: 1; delay: 0; ease: linear; stagger: 0; fill: fade; once: 1; target: path;' ),
+    );
+    const read = () => page.evaluate( () => Object.fromEntries( [ 'in', 'inout', 'out', 'fade', 'fadeio' ].map( ( id ) => {
+        const cs = getComputedStyle( document.getElementById( id ) );
+        return [ id, { dash: cs.strokeDasharray, fill: cs.fillOpacity } ];
+    } ) ) );
+    const held = await read();
+    ok( '100000px' === held.in.dash || '100000' === held.in.dash, `dir in: stroke held (${ held.in.dash })` );
+    ok( held.inout.dash.startsWith( '100000' ), `dir in-out: stroke held (${ held.inout.dash })` );
+    ok( ! held.out.dash.startsWith( '100000' ), `dir out: the stroke is never hidden by the hold (${ held.out.dash })` );
+    ok( '1' === held.in.fill && '1' === held.inout.fill, 'fill none: the fill is not held' );
+    ok( '0' === held.fade.fill && '0' === held.fadeio.fill, `fill fade (in, in-out): fill-opacity 0 under the hold (${ held.fade.fill }, ${ held.fadeio.fill })` );
+    ok( '1' === held.out.fill, 'dir out with fill fade: the fill stays (it starts drawn)' );
+    await step( page, 1.6 );
+    ok( ! await holding( page ), 'the failsafe lifts the hold' );
+    const after = await read();
+    ok( Object.values( after ).every( ( v ) => 'none' === v.dash && '1' === v.fill ), `without the engine everything ends drawn and filled (${ JSON.stringify( after ) })` );
+    return page;
+} );
+
+test( 'Draw hold (real PHP rules): a held fade fill still fades in to its real level once the engine runs', async () => {
+    const page = await freshHold( '<div data-nm-draw="start: load; dir: in; dur: 1; delay: 0; ease: linear; stagger: 0; fill: fade; once: 1;">'
+        + '<svg viewBox="0 0 100 20" width="200" height="40"><path id="f" d="M0 10 L100 10" fill="#f00" fill-opacity="0.6" stroke="#000" stroke-width="4"/></svg></div>' );
+    const fill = () => page.evaluate( () => Number( getComputedStyle( document.getElementById( 'f' ) ).fillOpacity ) );
+    ok( 0 === await fill(), 'held transparent at first paint' );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    for ( let i = 0; i < 60 && await holding( page ); i++ ) await page.waitForTimeout( 50 );
+    ok( ! await holding( page ), 'the hold is lifted' );
+    ok( 0 === await fill(), 'the fill still stands transparent in the start pose (no flash)' );
+    await step( page, 3 );
+    near( await fill(), 0.6, 0.001, 'and fades to the fill the artwork rests at, not to the hold\'s 0' );
     return page;
 } );
 

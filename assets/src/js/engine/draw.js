@@ -35,8 +35,9 @@
  * it plays once whatever `once` says. A page intro delays `view` like it does
  * an entrance.
  *
- * No flash: Site\SiteMotion pushes every shape's stroke off its path under
- * `.nm-motion-hold` until the first pass. This module is lazy, so the engine
+ * No flash: Site\SiteMotion pushes the stroke of every shape (and, with
+ * `fill: fade`, its fill) away under `.nm-motion-hold` until the first pass,
+ * for the directions that start by drawing in. This module is lazy, so the engine
  * waits for it before lifting the hold (registerType( …, { hold: true } ));
  * by then every shape stands in its real start pose, set here before the
  * release. The page's 1.5 s failsafe still lifts the hold if the chunk never
@@ -128,7 +129,13 @@ function build( el, cfg ) {
     const drawIn = 'out' !== cfg.dir;
     const drawOut = 'in' !== cfg.dir;
     // The fill each shape rests at, and what its inline style held, before anything is written.
+    // The hold makes a fade fill transparent (Site\SiteMotion), so it is read with the hold off:
+    // synchronously, with no paint in between, the shapes never show.
+    const root = document.documentElement;
+    const held = root.classList.contains( 'nm-motion-hold' );
+    if ( held ) root.classList.remove( 'nm-motion-hold' );
     const rest = new Map( shapes.map( ( s ) => [ s, parseFloat( window.getComputedStyle( s ).fillOpacity ) ] ) );
+    if ( held ) root.classList.add( 'nm-motion-hold' );
     const inline = new Map( shapes.map( ( s ) => [ s, s.style.getPropertyValue( 'fill-opacity' ) ] ) );
     const level = ( s ) => ( Number.isFinite( rest.get( s ) ) ? rest.get( s ) : 1 );
 

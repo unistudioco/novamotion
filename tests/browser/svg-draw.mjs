@@ -1,0 +1,143 @@
+#!/usr/bin/env node
+/**
+ * SVG Draw on a real page (Q-071d): measured stroke state, not source reading.
+ *
+ *     bin/dev-site.sh                  # start (or reuse) the dev site on :8890
+ *     node tests/browser/svg-draw.mjs  # ~1 min; exits 1 on any failure
+ *
+ * Needs the dev site (bin/dev-site.sh), WP-CLI and Playwright (set
+ * PLAYWRIGHT_MODULE to its path if `playwright` does not resolve). No secrets:
+ * it talks to the local site through WP-CLI and reads only the optional
+ * NOVAMOTION_URL / NOVAMOTION_WP_PATH from the environment or .dev.env. Makes throw-away pages with an HTML
+ * widget holding an inline SVG (a stroked 3-path drawing and a fill-only
+ * circle) and a container with a Target Selector, and deletes them at the end.
+ * Checks: draw in / out / in-out end states, in-view start (nothing before the
+ * scroll), no frame of a finished outline before the draw, reduced motion,
+ * "Turn off on mobile", the 1.5 s failsafe (lazy chunk blocked), a bad selector,
+ * and the hold fixes: draw-out never has its stroke hidden before the erase,
+ * and `fill: fade` has fill-opacity 0 on every frame until the stroke is drawn.
+ */
+import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve( path.dirname( fileURLToPath( import.meta.url ) ), '../..' );
+const { chromium } = createRequire( import.meta.url )( process.env.PLAYWRIGHT_MODULE || 'playwright' );
+const ENV = Object.fromEntries( ( fs.existsSync( path.join( ROOT, '.dev.env' ) ) ? fs.readFileSync( path.join( ROOT, '.dev.env' ), 'utf8' ) : '' ).split( '\n' ).map( ( l ) => l.match( /^([A-Z_]+)="?([^"]*)"?$/ ) ).filter( Boolean ).map( ( m ) => [ m[ 1 ], m[ 2 ] ] ) );
+const SITE = ( process.env.NOVAMOTION_URL || ENV.NOVAMOTION_URL || 'http://127.0.0.1:8890' ).replace( /\/$/, '' );
+const WP_PATH = process.env.NOVAMOTION_WP_PATH || ENV.NOVAMOTION_WP_PATH || '/root/nm-dev';
+const wp = ( ...a ) => execFileSync( 'wp', [ `--path=${ WP_PATH }`, '--allow-root', '--quiet', ...a ], { encoding: 'utf8' } ).trim();
+
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" width="200" height="100" fill="none" stroke="#e11d48" stroke-width="4"><path id="p1" d="M10 90 L60 10 L110 90"/><path id="p2" d="M120 90 C120 10 190 10 190 90"/><path id="p3" d="M20 60 H100"/><circle id="fo" cx="150" cy="70" r="12" fill="#2563eb" stroke="none"/></svg>';
+const SVGF = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" width="200" height="100" stroke="#e11d48" stroke-width="4"><path id="pf" d="M20 20 H180 V80 H20 Z" fill="#2563eb"/></svg>';
+const draw = ( o = {} ) => Object.assign( { nm_draw: 'yes', nm_draw_start: 'load', nm_draw_dir: 'in', nm_draw_duration: 1, nm_draw_delay: 0, nm_draw_ease: 'linear', nm_draw_stagger: 0, nm_draw_fill: 'none', nm_draw_once: 'yes' }, o );
+const html = ( id, s, svg = SVG ) => ( { id, elType: 'widget', widgetType: 'html', isInner: false, settings: Object.assign( { html: svg, _element_id: 't-' + id }, s ), elements: [] } );
+const box = ( id, s ) => ( { id, elType: 'container', isInner: false, settings: Object.assign( { content_width: 'full', _element_id: 't-' + id }, s ), elements: [ { id: id + 'h', elType: 'widget', widgetType: 'html', isInner: false, settings: { html: '<div class="lg">' + SVG + '</div>' }, elements: [] } ] } );
+const spacer = ( id ) => ( { id, elType: 'container', isInner: false, settings: { content_width: 'full', min_height: { unit: 'px', size: 1600, sizes: [] } }, elements: [] } );
+
+const made = [];
+function page( title, data ) {
+	const id = wp( 'post', 'create', '--post_type=page', '--post_status=publish', '--post_title=' + title, '--porcelain' );
+	made.push( id );
+	wp( 'post', 'meta', 'update', id, '_wp_page_template', 'elementor_canvas' );
+	wp( 'post', 'meta', 'update', id, '_elementor_edit_mode', 'builder' );
+	wp( 'post', 'meta', 'update', id, '_elementor_data', JSON.stringify( data ) );
+	return id;
+}
+
+// Recorder from document start: per frame, the visible fraction of each path (pathLength 1000 once drawn; the hold's 100000 dash is "hidden").
+const REC = `(()=>{window.__f=[];const t0=performance.now();const vis=(p)=>{const cs=getComputedStyle(p);const off=parseFloat(cs.strokeDashoffset)||0;if(p.hasAttribute('pathLength')){const d0=+(p.getAttribute('stroke-dasharray')||'0').split(/[ ,]+/)[0];const a=Math.max(0,-off),b=Math.min(1000,d0-off);return[a/1000,Math.max(a,b)/1000];}const d=parseFloat(cs.strokeDasharray);return d>=100000&&off>=100000?[0,0]:[0,1];};
+const tick=()=>{const e={};document.querySelectorAll('[data-nm-draw]').forEach(el=>{e[el.id]=[...el.querySelectorAll('path')].map(vis)});const f0=document.querySelector('#pf');window.__f.push({t:performance.now()-t0,e,fo:f0?+getComputedStyle(f0).fillOpacity:null});requestAnimationFrame(tick)};requestAnimationFrame(tick)})();`;
+
+let failed = 0;
+const ok = ( cond, what, extra = '' ) => {
+	console.log( ( cond ? '  ok    ' : '  FAIL  ' ) + what + ( cond ? '' : ' ' + extra ) );
+	if ( ! cond ) failed++;
+};
+const full = ( v ) => v[ 0 ] === 0 && v[ 1 ] > 0.999;
+const gone = ( v ) => v[ 1 ] - v[ 0 ] < 0.001;
+const last = ( fr, id ) => fr[ fr.length - 1 ].e[ id ];
+
+async function run( browser, id, { wait = 4500, ctx = {}, before, scroll } = {} ) {
+	const c = await browser.newContext( Object.assign( { viewport: { width: 1280, height: 800 } }, ctx ) );
+	const p = await c.newPage();
+	const logs = [];
+	p.on( 'console', ( m ) => [ 'error', 'warning' ].includes( m.type() ) && logs.push( m.text() ) );
+	p.on( 'pageerror', ( e ) => logs.push( e.message ) );
+	await p.addInitScript( REC );
+	if ( before ) await before( p );
+	await p.goto( `${ SITE }/?page_id=${ id }` );
+	await p.waitForTimeout( 2200 );
+	if ( scroll ) await scroll( p );
+	await p.waitForTimeout( wait );
+	const fr = await p.evaluate( () => window.__f );
+	await c.close();
+	return { fr, logs };
+}
+
+const browser = await chromium.launch();
+try {
+	for ( const dir of [ 'in', 'out', 'in-out' ] ) {
+		const k = dir.replace( '-', '' );
+		const id = page( 'QA draw ' + dir, [ html( 'b' + k, draw( { nm_draw_dir: dir } ) ), box( 'c' + k, Object.assign( draw( { nm_draw_dir: dir } ), { nm_draw_target: '.lg path' } ) ) ] );
+		const { fr, logs } = await run( browser, id, { wait: 3000 } );
+		for ( const key of [ 't-b' + k, 't-c' + k ] ) {
+			const end = last( fr, key );
+			ok( end.every( dir === 'in' ? full : gone ), `${ dir } / ${ key }: ends ${ dir === 'in' ? 'fully drawn' : 'fully erased' }`, JSON.stringify( end ) );
+			const mid = fr.find( ( f ) => f.e[ key ].every( ( v ) => v[ 1 ] > 0.2 && v[ 1 ] < 0.8 && v[ 0 ] === 0 ) || f.e[ key ].every( ( v ) => v[ 0 ] > 0.2 && v[ 0 ] < 0.8 ) );
+			ok( !! mid, `${ dir } / ${ key }: passes through a mid state` );
+			if ( dir === 'in' ) {
+				const start = fr.findIndex( ( f ) => f.e[ key ][ 0 ][ 1 ] > 0 );
+				ok( fr.slice( 0, start ).every( ( f ) => ! f.e[ key ] || gone( f.e[ key ][ 0 ] ) ), `${ key }: no frame of a finished outline before the draw`, 'a drawn frame before start' );
+			}
+		}
+		ok( ! logs.length, `${ dir }: no console errors`, JSON.stringify( logs ) );
+	}
+
+	// Hold fixes. Out: the stroke must never be hidden (by the hold) before the erase; a delay keeps the drawn state on screen long enough to count.
+	const outp = page( 'QA draw out hold', [ html( 'bho', draw( { nm_draw_dir: 'out', nm_draw_delay: 0.6 } ) ) ] );
+	const ho = await run( browser, outp, { wait: 2500 } );
+	const firstFull = ho.fr.findIndex( ( f ) => f.e[ 't-bho' ].every( full ) );
+	const hiddenBefore = firstFull < 0 ? -1 : ho.fr.slice( 0, firstFull ).filter( ( f ) => f.e[ 't-bho' ].some( gone ) ).length;
+	ok( firstFull >= 0 && hiddenBefore === 0, `out: ${ hiddenBefore } frames with a hidden stroke before the drawn state`, 'first drawn frame ' + firstFull );
+	ok( ho.fr.slice( 0, ho.fr.findIndex( ( f ) => f.e[ 't-bho' ].some( ( v ) => v[ 0 ] > 0 ) ) ).every( ( f ) => f.e[ 't-bho' ].every( full ) ), 'out: drawn on every frame until the erase starts' );
+	ok( last( ho.fr, 't-bho' ).every( gone ), 'out: ends erased' );
+
+	// Fade: the fill is transparent on the first painted frame and until the stroke is drawn.
+	const fade = page( 'QA draw fade hold', [ html( 'bfd', draw( { nm_draw_fill: 'fade', nm_draw_dur: 1 } ), SVGF ) ] );
+	const fd = await run( browser, fade, { wait: 3000 } );
+	const drawnAt = fd.fr.findIndex( ( f ) => f.e[ 't-bfd' ].every( full ) );
+	const fills = fd.fr.slice( 0, drawnAt ).map( ( f ) => f.fo );
+	ok( fd.fr[ 0 ].fo === 0, `fade: fill-opacity ${ fd.fr[ 0 ].fo } on the first painted frame`, 'expected 0' );
+	ok( drawnAt > 0 && fills.every( ( v ) => v === 0 ), `fade: fill-opacity 0 on all ${ fills.length } frames before the stroke is drawn`, 'max ' + Math.max( ...fills ) );
+	ok( fd.fr[ fd.fr.length - 1 ].fo > 0.99, 'fade: the fill ends fully visible', String( fd.fr[ fd.fr.length - 1 ].fo ) );
+
+	const view = page( 'QA draw view', [ spacer( 's1' ), html( 'bview', draw( { nm_draw_start: 'view' } ) ), spacer( 's2' ) ] );
+	const v = await run( browser, view, { wait: 2500, scroll: ( p ) => p.evaluate( () => scrollTo( 0, 1200 ) ) } );
+	const t = v.fr.findIndex( ( f ) => f.e[ 't-bview' ][ 0 ][ 1 ] > 0 );
+	ok( v.fr.slice( 0, t ).every( ( f ) => gone( f.e[ 't-bview' ][ 0 ] ) ) && t > 100, 'view: nothing drawn until scrolled in', 'start frame ' + t );
+	ok( last( v.fr, 't-bview' ).every( full ), 'view: drawn after the scroll', JSON.stringify( [ v.fr.length, last( v.fr, 't-bview' ), v.logs ] ) );
+
+	const rm = await run( browser, page( 'QA draw rm', [ html( 'brm', draw() ) ] ), { wait: 800, ctx: { reducedMotion: 'reduce' } } );
+	ok( rm.fr.every( ( f ) => f.e[ 't-brm' ].every( full ) ), 'reduced motion: fully drawn in every frame' );
+
+	const mob = page( 'QA draw mobile', [ html( 'bmob', draw( { nm_mobile_off: 'yes' } ) ) ] );
+	const m = await run( browser, mob, { wait: 2500, ctx: { viewport: { width: 390, height: 800 }, isMobile: true } } );
+	ok( last( m.fr, 't-bmob' ).every( full ) && m.fr.every( ( f ) => ! f.e[ 't-bmob' ].some( ( v ) => v[ 1 ] > 0 && v[ 1 ] < 1 ) ), 'mobile off: never animates at 390px' );
+	const d = await run( browser, mob, { wait: 2500 } );
+	ok( d.fr.some( ( f ) => f.e[ 't-bmob' ].some( ( v ) => v[ 1 ] > 0.1 && v[ 1 ] < 0.9 ) ), 'mobile off: animates at 1280px' );
+
+	const fs1 = page( 'QA draw failsafe', [ html( 'bfs', draw() ) ] );
+	const f = await run( browser, fs1, { wait: 2500, before: ( p ) => p.route( '**/draw-*.js*', ( r ) => r.abort() ) } );
+	ok( last( f.fr, 't-bfs' ).every( full ), 'lazy chunk blocked: SVG ends fully drawn' );
+
+	const bad = await run( browser, page( 'QA draw bad', [ box( 'cbad', draw( { nm_draw_target: 'path[[ ::bad' } ) ) ] ), { wait: 2000 } );
+	ok( last( bad.fr, 't-cbad' ).every( full ) && ! bad.logs.length, 'bad selector: drawn, no console error', JSON.stringify( bad.logs ) );
+} finally {
+	await browser.close();
+	made.forEach( ( id ) => wp( 'post', 'delete', id, '--force' ) );
+}
+console.log( failed ? `\n${ failed } failed` : '\nall passed' );
+process.exit( failed ? 1 : 0 );

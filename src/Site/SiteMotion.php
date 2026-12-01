@@ -115,29 +115,43 @@ final class SiteMotion {
 	}
 
 	/**
-	 * SVG Draw's hold: the stroke of every shape inside a `[data-nm-draw]`
-	 * element is pushed off its path until the engine's first pass has set the
-	 * shapes' real start state (engine/draw.js), so no finished outline flashes
-	 * before the draw.
+	 * SVG Draw's hold: until the engine's first pass has set the shapes' real
+	 * start state (engine/draw.js), nothing of a finished drawing may show.
 	 *
-	 * Only the stroke is hidden, not the shape: a fill (or a shape with no
-	 * stroke, which Draw skips) is never held. A dash and an offset far longer
-	 * than any path leave nothing visible; the engine's own inline values take
-	 * over when it releases the hold. Not under reduced motion — there the
-	 * shapes are drawn from the first paint and nothing animates. Like every
-	 * hold it sits under `.nm-motion-hold`, so with the hold script not
-	 * running (no JavaScript, or the 1.5 s failsafe) a shape is fully drawn.
+	 * Two rules, both only for elements that START by drawing in (`dir: in` or
+	 * `dir: in-out`; `dir: out` starts fully drawn, so holding its stroke would
+	 * blink it away and back):
+	 *
+	 * - the stroke of every shape is pushed off its path, by a dash and an
+	 *   offset far longer than any path; the engine's inline values take over
+	 *   when it releases the hold;
+	 * - with `fill: fade`, the fill is made transparent too, because the engine
+	 *   fades it in after the stroke and writes its `fill-opacity: 0` only on
+	 *   that first pass. Without `fade` a fill is never held.
+	 *
+	 * The selectors match the canonical `key: value;` text Draw writes
+	 * (`; dir: in`, `; fill: fade`, always after `start:`), so the key must
+	 * start a pair: a Target Selector cannot fake it, its text carries no `;`.
+	 * Not under reduced motion — there the shapes are drawn from the first
+	 * paint and nothing animates. Like every hold it sits under
+	 * `.nm-motion-hold`, so with the hold script not running (no JavaScript, or
+	 * the 1.5 s failsafe) a shape is fully drawn and filled.
 	 */
 	public static function draw_hold_css(): string {
-		$shapes = array();
+		$in     = '.nm-motion-hold [data-nm-draw*="; dir: in"]';
+		$stroke = array();
+		$fill   = array();
 
 		foreach ( Draw::SHAPES as $shape ) {
-			$shapes[] = '.nm-motion-hold [data-nm-draw] ' . $shape;
+			$stroke[] = $in . ' ' . $shape;
+			$fill[]   = $in . '[data-nm-draw*="; fill: fade"] ' . $shape;
 		}
 
 		return '@media (prefers-reduced-motion:no-preference){'
-			. implode( ',', $shapes )
-			. '{stroke-dasharray:100000;stroke-dashoffset:100000}}';
+			. implode( ',', $stroke )
+			. '{stroke-dasharray:100000;stroke-dashoffset:100000}'
+			. implode( ',', $fill )
+			. '{fill-opacity:0}}';
 	}
 
 	/**

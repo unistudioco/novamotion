@@ -147,13 +147,24 @@ novamotion_draw_eq( str_contains( Draw::value( $on + array( 'nm_draw_target' => 
 $appended = Draw::value( $on ) . ' scrub: 1;';
 novamotion_draw_eq( str_ends_with( $appended, 'once: 1; scrub: 1;' ), true, 'an extension can append a key (Pro: scrub)' );
 
-// Hold: only the stroke, under .nm-motion-hold, not under reduced motion.
+// Hold: the stroke (and a fade fill) of elements that start by drawing in, under .nm-motion-hold, not under reduced motion.
 $hold = SiteMotion::hold_css();
-novamotion_draw_eq( str_contains( $hold, '@media (prefers-reduced-motion:no-preference){.nm-motion-hold [data-nm-draw] path,' ), true, 'the hold has a stroke rule for the shapes, outside reduced motion' );
-novamotion_draw_eq( str_contains( $hold, '{stroke-dasharray:100000;stroke-dashoffset:100000}}' ), true, 'it pushes the stroke off the path' );
+$in   = '.nm-motion-hold [data-nm-draw*="; dir: in"]';
+novamotion_draw_eq( str_contains( $hold, '@media (prefers-reduced-motion:no-preference){' . $in . ' path,' ), true, 'the hold has a stroke rule for the shapes, outside reduced motion' );
+novamotion_draw_eq( str_contains( $hold, '{stroke-dasharray:100000;stroke-dashoffset:100000}' ), true, 'it pushes the stroke off the path' );
+novamotion_draw_eq( str_contains( $hold, $in . '[data-nm-draw*="; fill: fade"] path,' ) && str_contains( $hold, '{fill-opacity:0}}' ), true, 'fill: fade also holds the fill transparent' );
+novamotion_draw_eq( str_contains( $hold, 'dir: out' ), false, 'dir: out is never held (it starts fully drawn)' );
+
+// The selectors match what Draw really writes.
+foreach ( array( 'in' => true, 'in-out' => true, 'out' => false ) as $dir => $held ) {
+	$written = Draw::value( $on + array( 'nm_draw_dir' => $dir, 'nm_draw_fill' => 'fade' ) );
+	novamotion_draw_eq( str_contains( $written, '; dir: in' ), $held, "dir $dir: the stroke hold " . ( $held ? 'matches' : 'skips' ) . ' the written value' );
+	novamotion_draw_eq( str_contains( $written, '; fill: fade' ), true, "dir $dir: the fill selector matches the written value" );
+}
+novamotion_draw_eq( str_contains( Draw::value( $on + array( 'nm_draw_fill' => 'none' ) ), '; fill: fade' ), false, 'fill none does not match the fill selector' );
 
 foreach ( Draw::SHAPES as $shape ) {
-	novamotion_draw_eq( str_contains( $hold, '.nm-motion-hold [data-nm-draw] ' . $shape ), true, "the hold covers $shape" );
+	novamotion_draw_eq( str_contains( $hold, $in . ' ' . $shape ), true, "the hold covers $shape" );
 }
 
 novamotion_draw_eq( str_contains( $hold, '[data-nm-draw]{visibility' ), false, 'the shapes are not made invisible (fills stay)' );
