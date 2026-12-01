@@ -185,16 +185,15 @@ final class EditorAssets {
 	}
 
 	/**
-	 * The Pro features the panel shows, dimmed with a "Pro" badge (D-42, D-52),
+	 * The Pro features the panel shows, dimmed with the Pro crown (D-42, D-52, D-59),
 	 * and the single place that lists them.
 	 *
 	 * Each is { id, label, icon, group, summary }: `group` is the Add list
 	 * category it sits in (`appear`, `sequence`, `interaction`, `scroll`, or ''
 	 * for the top of the list); `icon` names one of the panel's own icons;
-	 * `summary` is the one line shown when the entry is pressed. An entry with a
-	 * `where` (`scrollfx`, `draw`) is shown at the end of that view instead of in
-	 * the Add list. Nothing here is a control: pressed, an entry shows its line
-	 * and a link, never a popup, never on its own.
+	 * `summary` is the one line shown when the entry is pressed. Nothing here is
+	 * a control: pressed, an entry shows its line and a link, never a popup,
+	 * never on its own.
 	 *
 	 * When NovaMotion Pro registers an effect kind with the same id as an entry
 	 * (`novaMotion.panel.registerEffectKind`), the real one replaces the entry;
@@ -301,24 +300,6 @@ final class EditorAssets {
 				'icon'    => 'paint-bucket',
 				'group'   => 'scroll',
 				'summary' => __( 'Fade the page background to a colour while this container fills the screen, and back as it leaves.', 'novamotion' ),
-			),
-			// Shown inside the Scroll Effects view.
-			array(
-				'id'      => 'scrollkeyframes',
-				'where'   => 'scrollfx',
-				'label'   => __( 'Scroll Keyframes', 'novamotion' ),
-				'icon'    => 'arrows-out-line-vertical',
-				'group'   => 'scroll',
-				'summary' => __( 'Animate any property across the scroll with keyframes, curves and scenes that pin the element.', 'novamotion' ),
-			),
-			// Shown inside the SVG Draw view.
-			array(
-				'id'      => 'drawscrub',
-				'where'   => 'draw',
-				'label'   => __( 'Scroll-scrubbed draw / Motion Path / Morph', 'novamotion' ),
-				'icon'    => 'morph',
-				'group'   => 'appear',
-				'summary' => __( 'Draw an outline as the page scrolls, send an element along a path, or morph one shape into another.', 'novamotion' ),
 			),
 		);
 	}

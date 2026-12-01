@@ -9,9 +9,10 @@
  * (elementor.js), so the panel and the NovaMotion tabs are two views of one
  * set of settings.
  *
- * Views: the effects list, Add, Motion presets, an effect's editor, a
- * popover's controls (Stagger) and the easing view — plus any view, section,
- * row type or effect kind registered with registry.js (NovaMotion Pro's).
+ * Views: the effects list, Add, Motion presets, an effect's editor (one for
+ * every kind), a popover's controls (Stagger, a Scroll Effects row) and the
+ * easing view — plus any view, section, row type or effect kind registered
+ * with registry.js (NovaMotion Pro's).
  * Light or dark follows Elementor.
  *
  * Ported from ns-framework assets/src/js/motion-editor/index.js
@@ -51,6 +52,9 @@ let root = null;
 /** Where the container's settings change: re-read, once per frame at most. */
 let watched = null;
 let watchedOff = null;
+
+/** How long Elementor takes to draw an element again after a change, before an editor's notes read it. */
+const REDRAW_MS = 450;
 
 /** Text Effects show their pieces one after another: a 0.15s stagger, unless one is set. */
 const splitStagger = ( c ) => ( 'yes' === get( c, 'nm_stagger' ) ? {} : { nm_stagger: 'yes', nm_stagger_duration: 0.15 } );
@@ -171,10 +175,11 @@ function template() {
 			${ close }
 		</div>
 		<div class="nm-panel__body">
-			<template x-for="g in editGroups" :key="g.head">
+			<template x-for="( g, i ) in editGroups" :key="g.head">
 				<section class="nm-panel__group nm-panel__group--fields">
 					<template x-if="g.head"><div class="nm-panel__group-head" x-text="g.head"></div></template>
 					${ ROWS( 'g.rows' ) }
+					<template x-for="n in ( i === editGroups.length - 1 ? editNotes : [] )" :key="n"><div class="nm-panel__note" role="status" x-text="n"></div></template>
 				</section>
 			</template>
 		</div>
@@ -218,6 +223,7 @@ function component() {
 		editing: null,
 		pop: null,
 		showTimer: 0,
+		notesTimer: 0,
 		teaser: '',
 
 		init() {
@@ -267,6 +273,11 @@ function component() {
 					const now = selected();
 					this.element = nameOf( now );
 					allViews().forEach( ( [ , def ] ) => def.onChange?.call( this, now ) );
+					// An editor's notes read the canvas, which Elementor draws again a moment later.
+					if ( 'edit' === this.view && kindOf( this.editing )?.notes ) {
+						clearTimeout( this.notesTimer );
+						this.notesTimer = window.setTimeout( () => this.rev++, REDRAW_MS );
+					}
 					emit( 'change', now );
 				} );
 			};
@@ -351,9 +362,7 @@ function component() {
 		},
 		edit( id ) {
 			this.editing = id;
-			// A kind with a view of its own (Scroll Effects, SVG Draw) opens that.
-			const own = kindOf( id )?.view;
-			this.go( own && viewOf( own ) ? own : 'edit' );
+			this.go( 'edit' );
 		},
 		toggleEffect( id ) {
 			toggle( selected(), id );
@@ -434,6 +443,13 @@ function component() {
 			this.rev; // eslint-disable-line no-unused-expressions
 			const kind = kindOf( this.editing );
 			return kind ? groups( selected(), kind.groups ) : [];
+		},
+		/** What the effect says under its last group (registry.js `notes`). */
+		get editNotes() {
+			this.rev; // eslint-disable-line no-unused-expressions
+			const kind = kindOf( this.editing );
+			const c = selected();
+			return kind?.notes && c ? ( kind.notes( c ) || [] ).map( String ) : [];
 		},
 		set( r, value ) {
 			const c = selected();

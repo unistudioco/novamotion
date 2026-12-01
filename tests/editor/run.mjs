@@ -702,110 +702,111 @@ test( 'Probe: a view registered after the panel was built rebuilds it, with a wa
 	eq( await effectNames( [ 'Fade Up' ] ), [ 'Fade Up' ], 'the list after the rebuild' );
 } );
 
-test( 'Scroll Effects view: opened by adding it from the Add list; the rows with a summary, a switch that writes the stored keys, one Pro entry', async () => {
+/** The open editor as drawn: each group (its heading, '' for none) with its rows' labels. */
+const editorLayout = () => page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__body > .nm-panel__group--fields' ) ].map( ( g ) => [
+	g.querySelector( '.nm-panel__group-head' )?.textContent.trim() || '',
+	[ ...g.querySelectorAll( '.nm-panel__row > .nm-panel__label > span:first-child' ) ].map( ( l ) => l.textContent.trim() ),
+] ) );
+const editTitle = () => page.evaluate( () => document.querySelector( '.nm-panel__head .nm-panel__title' )?.textContent.trim() || '' );
+
+test( 'Scroll Effects: the generic effect editor; six popover rows open their controls as Stagger does, Relative To under Advanced; no intro, no switch, no Pro row', async () => {
 	await openPanel( BOX );
 	eq( await effectNames( [] ), [], 'no effects yet' );
 	await panel( 'd.go( "add" );' );
 	await page.locator( '.nm-panel__pick', { hasText: 'Scroll Effects' } ).click();
 	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'the master key on', BOX );
-	eq( await view(), 'scrollfx', 'adding it opens its view' );
-	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__scrollfx' ).count(), 6, 'six fixed rows' );
-	const text = ( n ) => page.locator( '[data-nm-view="scrollfx"] .nm-panel__scrollfx .nm-panel__item-name' ).nth( n ).textContent().then( ( t ) => t.trim() );
-	eq( await text( 0 ), 'Vertical Scroll', 'a row that is off reads as its name' );
-	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__scrollfx .nm-panel__switch' ).nth( 0 ).click();
+	eq( [ await view(), await panel( 'return d.editing;' ) ], [ 'edit', 'scrollfx' ], 'adding it opens the effect editor' );
+	eq( await editTitle(), 'Scroll Effects', 'its name in the head' );
+	eq( await page.locator( '.nm-panel__head .nm-panel__btn[aria-label="Play this effect"]' ).count(), 0, 'nothing to play: it follows the scroll' );
+	eq( await editorLayout(), [ [ '', [ 'Vertical', 'Horizontal', 'Transparency', 'Blur', 'Rotate', 'Scale' ] ], [ 'Advanced', [ 'Relative To' ] ] ], 'six rows, then Relative To under Advanced' );
+	eq( await page.locator( '.nm-panel__body .nm-panel__btn--box' ).count(), 6, 'each row opens its controls' );
+	eq( await page.locator( '.nm-panel__body .nm-panel__switch, .nm-panel__body .nm-panel__note, .nm-panel__body .nm-panel__teaser' ).count(), 0, 'no switch, no intro, no Pro row' );
+	eq( await page.locator( '.nm-panel__body button[aria-label="Reset"]' ).count(), 0, 'no row is on: no Reset' );
+	// A row's button turns it on and opens its controls (the popover view), as Stagger's does.
+	await page.locator( '.nm-panel__row', { hasText: 'Vertical' } ).locator( '.nm-panel__btn--box' ).click();
 	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_sfx_y' ), 'Vertical on', BOX );
-	eq( [ await setting( BOX, 'nm_scroll_fx' ), await setting( BOX, 'nm_sfx_y' ) ], [ 'yes', 'yes' ], 'the row and the master are on' );
-	await until( () => /Vertical · Up · speed 4 · 0–100%/.test( document.querySelector( '[data-nm-view="scrollfx"] .nm-panel__item-name' )?.textContent || '' ), 'the summary' );
-	eq( await text( 0 ), 'Vertical · Up · speed 4 · 0–100%', 'a row that is on reads as its summary' );
-	// Switching a row on opens its editor, which writes the row's own settings.
-	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__row', { hasText: 'Speed' } ).locator( 'input[type="text"]' ).fill( '7' );
-	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__row', { hasText: 'Speed' } ).locator( 'input[type="text"]' ).press( 'Enter' );
+	eq( await view(), 'pop', 'its controls' );
+	eq( await editTitle(), 'Vertical', 'named for the row' );
+	eq( await editorLayout(), [ [ '', [ 'Direction', 'Speed', 'Range Start', 'Range End' ] ] ], 'direction, speed, range' );
+	const speed = page.locator( '.nm-panel__row', { hasText: 'Speed' } ).locator( 'input[type="text"]' );
+	await speed.fill( '7' );
+	await speed.press( 'Enter' );
 	await until( ( i ) => 7 === Number( elementor.getContainer( i ).settings.get( 'nm_sfx_y_speed' ) ), 'speed 7', BOX );
-	eq( await text( 0 ), 'Vertical · Up · speed 7 · 0–100%', 'the summary follows' );
-	// One Pro entry: a crown, a short line on request, a link; nothing written.
-	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__group--pro .nm-panel__item-name' ).allTextContents(), [ 'Scroll Keyframes' ], 'the Pro entry' );
-	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser .nm-panel__pro[role="img"][aria-label="Pro"]' ).count(), 1, 'with its crown, named "Pro"' );
-	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser' ).evaluate( ( r ) => /\bpro\b/i.test( r.querySelector( '.nm-panel__pick' ).innerText ) ), false, 'and no text "PRO"' );
-	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser-body' ).count(), 0, 'closed until pressed' );
-	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser .nm-panel__pick' ).click( FORCE );
-	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser-body a' ).getAttribute( 'href' ), 'https://novamotion.unistudio.co/pro/', 'the link' );
+	await shot( 'panel-scroll-effects-pop', '.nm-panel' );
+	await page.locator( '.nm-panel__head .nm-panel__btn[aria-label="Back"]' ).click();
+	eq( await view(), 'edit', 'back to the editor' );
+	// A row that is on shows its Reset, as Stagger does; Reset turns it off and puts its values back.
+	await until( () => 1 === document.querySelectorAll( '.nm-panel__body button[aria-label="Reset"]' ).length, 'Vertical’s Reset' );
+	eq( await page.locator( '.nm-panel__row', { hasText: 'Vertical' } ).locator( 'button[aria-label="Reset"]' ).count(), 1, 'on the Vertical row' );
 	await shot( 'panel-scroll-effects', '.nm-panel' );
-	// A row off again: its switch only; the effect stays in the list until it is removed there.
-	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__scrollfx .nm-panel__switch' ).nth( 0 ).click();
-	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_sfx_y' ), 'the row off', BOX );
-	eq( await setting( BOX, 'nm_scroll_fx' ), 'yes', 'the master stays on' );
+	await page.locator( '.nm-panel__row', { hasText: 'Vertical' } ).locator( 'button[aria-label="Reset"]' ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_sfx_y' ) && 4 === Number( elementor.getContainer( i ).settings.get( 'nm_sfx_y_speed' ) ), 'the row off, its speed back to 4', BOX );
+	eq( await setting( BOX, 'nm_scroll_fx' ), 'yes', 'the effect stays: the master is only turned off by removing it' );
+	// Relative To writes its own key.
+	await page.locator( '.nm-panel__row', { hasText: 'Relative To' } ).locator( '.nm-panel__select' ).click();
+	await page.locator( '.nm-panel__menu .nm-panel__opt-text:text-is("Entire page")' ).click();
+	await until( ( i ) => 'page' === elementor.getContainer( i ).settings.get( 'nm_sfx_relative' ), 'Relative To: Entire page', BOX );
 	await panel( 'd.go( "list" );' );
-	eq( await effectNames( [ 'Scroll Effects' ] ), [ 'Scroll Effects' ], 'listed, with no row on' );
+	eq( await effectNames( [ 'Scroll Effects' ] ), [ 'Scroll Effects' ], 'listed by its name, with no row on' );
 	await page.locator( '.nm-panel__remove' ).first().click();
 	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'removed', BOX );
-	eq( [ await setting( BOX, 'nm_scroll_fx' ), await setting( BOX, 'nm_sfx_y' ), await setting( BOX, 'nm_sfx_y_speed' ) ], [ '', '', 4 ], 'the master off, every row back to its defaults' );
+	eq( [ await setting( BOX, 'nm_scroll_fx' ), await setting( BOX, 'nm_sfx_y' ), await setting( BOX, 'nm_sfx_y_speed' ), await setting( BOX, 'nm_sfx_relative' ) ], [ '', '', 4, 'viewport' ], 'the master off, every row and Relative To back to their defaults' );
 	eq( await effectNames( [] ), [], 'gone from the list' );
 } );
 
-test( 'SVG Draw view: opened by adding it from the Add list; a switch that writes nm_draw, a one-line summary, the rows, the notes the canvas gives, one Pro entry', async () => {
+test( 'SVG Draw: the generic effect editor with Appear’s layout and words, a play button, Plays for Play Once, the canvas’s notes under the last group; no switch, no Pro row', async () => {
 	await openPanel( DRAW );
 	eq( await effectNames( [] ), [], 'no effects yet' );
 	await panel( 'd.go( "add" );' );
 	await page.locator( '.nm-panel__pick', { hasText: 'SVG Draw' } ).click();
 	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'Draw on', DRAW );
-	eq( await view(), 'draw', 'adding it opens its view' );
-	const name = () => page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__item-name' ).textContent().then( ( x ) => x.trim() );
-	// The switch in the view: off keeps the values and drops it from the list; on brings it back.
-	await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__effect .nm-panel__switch' ).click();
-	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'Draw off', DRAW );
-	eq( await name(), 'SVG Draw', 'off: its name' );
-	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__row' ).count(), 0, 'off: no rows' );
-	await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__effect .nm-panel__switch' ).click();
-	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'Draw on again', DRAW );
-	await until( () => /In view · Draw in · 1\.5 s/.test( document.querySelector( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__item-name' )?.textContent || '' ), 'the summary' );
-	eq( await name(), 'In view · Draw in · 1.5 s', 'on: the summary' );
-	const labels = await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__row .nm-panel__label' ).allTextContents().catch( () => [] );
-	const rowText = await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__row' ).allTextContents();
-	eq( rowText.length, 9, 'on: nine rows (' + labels.join( ',' ) + ')' );
-	// A number writes its key, and the summary follows.
-	const stagger = page.locator( '[data-nm-view="draw"] .nm-panel__row', { hasText: 'Stagger' } ).locator( 'input[type="text"]' );
+	eq( [ await view(), await panel( 'return d.editing;' ) ], [ 'edit', 'draw' ], 'adding it opens the effect editor' );
+	eq( await editTitle(), 'SVG Draw', 'its name in the head' );
+	eq( await page.locator( '.nm-panel__head .nm-panel__btn[aria-label="Play this effect"]' ).count(), 1, 'a play button, as Appear has' );
+	eq( await editorLayout(), [
+		[ '', [ 'Starts', 'Direction', 'Fill', 'Plays' ] ],
+		[ 'Timing', [ 'Duration', 'Delay', 'Easing' ] ],
+		[ 'Advanced', [ 'Stagger', 'Target' ] ],
+	], 'Appear’s groups and words' );
+	eq( await page.locator( '.nm-panel__body .nm-panel__switch, .nm-panel__body .nm-panel__teaser' ).count(), 0, 'no switch, no Pro row' );
+	const shown = ( label ) => page.locator( '.nm-panel__row', { hasText: label } ).locator( '.nm-panel__select-text' ).first().textContent().then( ( x ) => x.trim() );
+	eq( [ await shown( 'Starts' ), await shown( 'Plays' ) ], [ 'In view', 'Once' ], 'the panel’s words for the values' );
+	// Plays is the Play Once switch (nm_draw_once): Once = 'yes', Every time = ''.
+	await page.locator( '.nm-panel__row', { hasText: 'Plays' } ).locator( '.nm-panel__select' ).click();
+	eq( await menuItems(), [ 'Once', 'Every time' ], 'Once or Every time' );
+	await page.locator( '.nm-panel__menu .nm-panel__opt-text:text-is("Every time")' ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_draw_once' ), 'Every time writes the switch off', DRAW );
+	await until( () => /Every time/.test( [ ...document.querySelectorAll( '.nm-panel__row' ) ].find( ( r ) => /Plays/.test( r.textContent ) )?.textContent || '' ), 'Plays reads Every time' );
+	await page.locator( '.nm-panel__row', { hasText: 'Plays' } ).locator( '.nm-panel__select' ).click();
+	await page.locator( '.nm-panel__menu .nm-panel__opt-text:text-is("Once")' ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw_once' ), 'Once writes the switch on', DRAW );
+	// A number writes its key.
+	const stagger = page.locator( '.nm-panel__row', { hasText: 'Stagger' } ).locator( 'input[type="text"]' );
 	await stagger.fill( '0.1' );
 	await stagger.press( 'Enter' );
 	await until( ( i ) => 0.1 === Number( elementor.getContainer( i ).settings.get( 'nm_draw_stagger' ) ), 'stagger 0.1', DRAW );
-	await until( () => /stagger 0\.1/.test( document.querySelector( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__item-name' )?.textContent || '' ), 'the summary follows' );
-	eq( await name(), 'In view · Draw in · 1.5 s · stagger 0.1', 'the summary after a change' );
-	await panel( 'd.go( "list" );' );
-	eq( await effectNames( [ 'SVG Draw · In view · Draw in' ] ), [ 'SVG Draw · In view · Draw in' ], 'the list names it and how it starts' );
-	// Pressing its row opens the view again.
-	await page.locator( '.nm-panel__effect .nm-panel__item' ).first().click();
-	eq( await view(), 'draw', 'its row opens the view' );
 
-	// The canvas tells the panel what it drew: a shape with no stroke is skipped, and the note says so.
-	const note = page.locator( '[data-nm-view="draw"] .nm-panel__note--warn' );
-	await until( () => /Needs a stroke/.test( document.querySelector( '[data-nm-view="draw"] .nm-panel__note--warn' )?.textContent || '' ), 'the needs-a-stroke note', null, 12000 );
+	// The canvas tells the panel what it drew: a shape with no stroke is skipped, and a note under the last group says so.
+	await until( () => /Needs a stroke/.test( document.querySelector( '.nm-panel__body > .nm-panel__group--fields:last-child .nm-panel__note' )?.textContent || '' ), 'the needs-a-stroke note', null, 12000 );
+	const note = page.locator( '.nm-panel__body .nm-panel__note' );
 	ok( /1 shape has no stroke/.test( await note.first().textContent() ), 'the count: ' + await note.first().textContent() );
 	eq( await note.count(), 1, 'and only that note: the SVG is inline' );
-
-	// An SVG loaded as an image cannot be drawn.
-	await openPanel( DIMG );
-	await setSettings( DIMG, { nm_draw: 'yes' } );
-	await panel( 'd.go( "draw" );' );
-	await until( () => /This SVG is an image and cannot be drawn — use the Icon widget with an uploaded SVG, or paste the SVG into an HTML widget/.test( document.querySelector( '[data-nm-view="draw"] .nm-panel__note--warn' )?.textContent || '' ), 'the image note', null, 12000 );
-	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__note--warn' ).count(), 1, 'one note for an image' );
-	await setSettings( DIMG, { nm_draw: '' } );
-	await until( () => ! document.querySelector( '[data-nm-view="draw"] .nm-panel__note--warn' ), 'no note once Draw is off', null, 12000 );
-
-	// One Pro entry: a crown, a short line on request, a link; nothing written.
-	await openPanel( DRAW );
-	await panel( 'd.go( "draw" );' );
-	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__group--pro .nm-panel__item-name' ).allTextContents(), [ 'Scroll-scrubbed draw / Motion Path / Morph' ], 'the Pro entry' );
-	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__teaser .nm-panel__pro[role="img"][aria-label="Pro"]' ).count(), 1, 'with its crown, named "Pro"' );
-	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__teaser' ).evaluate( ( r ) => /\bpro\b/i.test( r.querySelector( '.nm-panel__pick' ).innerText ) ), false, 'and no text "PRO"' );
-	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__teaser-body' ).count(), 0, 'closed until pressed' );
-	await page.locator( '[data-nm-view="draw"] .nm-panel__teaser .nm-panel__pick' ).click( FORCE );
-	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__teaser-body a' ).getAttribute( 'href' ), 'https://novamotion.unistudio.co/pro/', 'the link' );
+	await page.locator( '.nm-panel__head .nm-panel__btn[aria-label="Play this effect"]' ).click();
 	await shot( 'panel-svg-draw', '.nm-panel' );
 
-	// Off again: the switch only; the values stay for next time.
-	await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__effect .nm-panel__switch' ).click();
-	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'Draw off', DRAW );
-	eq( Number( await setting( DRAW, 'nm_draw_stagger' ) ), 0.1, 'the values are kept' );
-	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__row' ).count(), 0, 'off: no rows' );
+	// In the list by its name; its row opens the editor again.
+	await panel( 'd.go( "list" );' );
+	eq( await effectNames( [ 'SVG Draw' ] ), [ 'SVG Draw' ], 'listed by its name' );
+	await page.locator( '.nm-panel__effect .nm-panel__item' ).first().click();
+	eq( [ await view(), await editTitle() ], [ 'edit', 'SVG Draw' ], 'its row opens the editor' );
+
+	// An SVG loaded as an image cannot be drawn.
+	await setSettings( DIMG, { nm_draw: 'yes' } );
+	await openPanel( DIMG, 'draw' );
+	await until( () => /This SVG is an image and cannot be drawn — use the Icon widget with an uploaded SVG, or paste the SVG into an HTML widget/.test( document.querySelector( '.nm-panel__body .nm-panel__note' )?.textContent || '' ), 'the image note', null, 12000 );
+	eq( await page.locator( '.nm-panel__body .nm-panel__note' ).count(), 1, 'one note for an image' );
+	await setSettings( DIMG, { nm_draw: '' } );
+	await until( () => ! document.querySelector( '.nm-panel__body .nm-panel__note' ), 'no note once Draw is off', null, 12000 );
 	await setSettings( DRAW, { nm_draw_stagger: 0 } );
 } );
 
@@ -821,28 +822,28 @@ test( 'Add list: Scroll Effects (Scroll) and SVG Draw (Appear, after Text Effect
 	eq( await addGroup( 'Scroll' ), [ 'Sticky', 'Scroll Speed', 'Scroll Effects', 'Probe Wiggle' ], 'Scroll Effects: Scroll, beside Sticky and Scroll Speed' );
 	ok( ! ( await addGroup( 'Loop' ) ).some( ( n ) => /Scroll|Draw/.test( n ) ), 'and in no other group' );
 
-	// Adding is like the other kinds: the master key on, the effect's own view.
+	// Adding is like the other kinds: the master key on, the effect editor.
 	await page.locator( '.nm-panel__pick', { hasText: 'SVG Draw' } ).click();
 	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'Draw on', PLAIN );
-	eq( await view(), 'draw', 'SVG Draw opens its view' );
+	eq( [ await view(), await panel( 'return d.editing;' ) ], [ 'edit', 'draw' ], 'SVG Draw opens the effect editor' );
 	await panel( 'd.go( "add" );' );
 	await page.locator( '.nm-panel__pick', { hasText: 'Scroll Effects' } ).click();
 	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'Scroll Effects on', PLAIN );
-	eq( await view(), 'scrollfx', 'Scroll Effects opens its view' );
-	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__scrollfx .nm-panel__switch' ).nth( 0 ).click();
-	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__scrollfx .nm-panel__switch' ).nth( 3 ).click();
+	eq( [ await view(), await panel( 'return d.editing;' ) ], [ 'edit', 'scrollfx' ], 'Scroll Effects opens the effect editor' );
+	await setSettings( PLAIN, { nm_sfx_y: 'yes', nm_sfx_blur: 'yes' } );
 	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_sfx_y' ) && 'yes' === elementor.getContainer( i ).settings.get( 'nm_sfx_blur' ), 'two rows on', PLAIN );
 
-	// In the Effects list as rows with a summary.
+	// In the Effects list by their names only (D-56).
 	await panel( 'd.go( "list" );' );
-	eq( await effectNames( [ 'Scroll Effects · Vertical, Blur', 'SVG Draw · In view · Draw in' ] ), [ 'Scroll Effects · Vertical, Blur', 'SVG Draw · In view · Draw in' ], 'both listed with a summary' );
+	eq( await effectNames( [ 'Scroll Effects', 'SVG Draw' ] ), [ 'Scroll Effects', 'SVG Draw' ], 'both listed by name' );
 	await shot( 'panel-effects-scroll-draw', '.nm-panel' );
 	// Added once: the Add list says so.
 	await panel( 'd.go( "add" );' );
 	for ( const label of [ 'SVG Draw', 'Scroll Effects' ] ) {
 		const pick = page.locator( '.nm-panel__pick', { hasText: label } );
 		ok( await pick.isDisabled(), label + ' is greyed out once added' );
-		eq( await pick.getAttribute( 'title' ), 'Already added', 'and says why' );
+		// The tip takes the title over while the pointer rests on it (tooltip.js).
+		eq( await pick.evaluate( ( b ) => b.getAttribute( 'title' ) || b.dataset.nmTip ), 'Already added', 'and says why' );
 	}
 	await panel( 'd.go( "list" );' );
 
@@ -852,7 +853,7 @@ test( 'Add list: Scroll Effects (Scroll) and SVG Draw (Appear, after Text Effect
 	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'Scroll Effects hidden', PLAIN );
 	eq( await setting( PLAIN, 'nm_off' ), 'scrollfx:yes', 'nm_off remembers how to switch it back on' );
 	eq( await setting( PLAIN, 'nm_sfx_y' ), 'yes', 'its rows keep their settings' );
-	eq( await effectNames( [ 'off:Scroll Effects · Vertical, Blur', 'SVG Draw · In view · Draw in' ] ), [ 'off:Scroll Effects · Vertical, Blur', 'SVG Draw · In view · Draw in' ], 'listed as hidden, name kept' );
+	eq( await effectNames( [ 'off:Scroll Effects', 'SVG Draw' ] ), [ 'off:Scroll Effects', 'SVG Draw' ], 'listed as hidden' );
 	await row( 'Scroll Effects' ).locator( '.nm-panel__eye' ).click();
 	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'shown again', PLAIN );
 	await row( 'SVG Draw' ).locator( '.nm-panel__eye' ).click();
@@ -860,9 +861,9 @@ test( 'Add list: Scroll Effects (Scroll) and SVG Draw (Appear, after Text Effect
 	await row( 'SVG Draw' ).locator( '.nm-panel__eye' ).click();
 	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ) && '' === elementor.getContainer( i ).settings.get( 'nm_off' ), 'SVG Draw shown again', PLAIN );
 
-	// Pressing a row opens its view.
+	// Pressing a row opens its editor.
 	await row( 'Scroll Effects' ).locator( '.nm-panel__item' ).click();
-	eq( await view(), 'scrollfx', 'the row opens Scroll Effects' );
+	eq( [ await view(), await panel( 'return d.editing;' ) ], [ 'edit', 'scrollfx' ], 'the row opens Scroll Effects' );
 	await panel( 'd.go( "list" );' );
 
 	// Remove: every setting it owns back to its default.
@@ -884,7 +885,8 @@ test( 'Add list: copy and remove effects still cover Scroll Effects and SVG Draw
 	await openPanel( PLAIN );
 	await page.locator( '.nm-panel__paste' ).click();
 	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ) && 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'pasted', PLAIN );
-	eq( await effectNames( [ 'Scroll Effects · Transparency', 'SVG Draw · In view · Draw out' ] ), [ 'Scroll Effects · Transparency', 'SVG Draw · In view · Draw out' ], 'both are in the pasted element’s list' );
+	eq( await effectNames( [ 'Scroll Effects', 'SVG Draw' ] ), [ 'Scroll Effects', 'SVG Draw' ], 'both are in the pasted element’s list' );
+	eq( [ await setting( PLAIN, 'nm_sfx_fade' ), await setting( PLAIN, 'nm_draw_dir' ) ], [ 'yes', 'out' ], 'with their settings' );
 	await page.evaluate( ( i ) => window.novaMotion.clipboard.reset( [ elementor.getContainer( i ) ] ), PLAIN );
 	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ) && '' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'removed', PLAIN );
 	eq( await effectNames( [] ), [], 'Remove effects takes both off' );
@@ -987,22 +989,21 @@ test( 'Add list: Pro effects sit dimmed in their categories with a Pro crown on 
 	eq( ( await addList() ).find( ( g ) => 'Sequence' === g.head ).items, [ 'Timeline', 'pro:Keyframes' ], 'Sequence on a Container: the free Timeline, then Keyframes' );
 } );
 
-test( 'Icons: no two effects share an icon (Add list, Pro entries, the views’ teasers, the Easing curve button), and each one is drawn', async () => {
-	// Every entry of the Add list on a plain element and on a Container (which also has the
-	// Timeline), then the Pro entries shown inside a view (Scroll Effects, SVG Draw).
+test( 'Icons: no two effects share an icon (Add list, Pro entries, the Easing curve button), and each one is drawn', async () => {
+	// Every entry of the Add list (Pro entries too) on a plain element and on a Container
+	// (which also has the Timeline).
 	const seen = [];
 	for ( const id of [ PLAIN, BOX ] ) {
 		await openPanel( id );
 		await panel( 'd.go( "add" );' );
 		seen.push( ...await panel( 'return d.addGroups.flatMap( ( g ) => g.items.map( ( i ) => ( { name: i.label, icon: i.icon, svg: d.ico( i.icon ) } ) ) );' ) );
 	}
-	seen.push( ...await panel( 'return ( window.novaMotion.config.pro.teasers || [] ).filter( ( p ) => p.where ).map( ( p ) => ( { name: p.label, icon: p.icon, svg: d.ico( p.icon ) } ) );' ) );
 	// The Easing row's curve button keeps an icon of its own.
 	await openPanel( HEAD );
 	await panel( 'd.edit( "appear" );' );
 	seen.push( { name: 'Easing: See the curve', icon: 'curve button', svg: await page.locator( '.nm-panel__ctl .nm-panel__btn--box' ).first().evaluate( ( b ) => b.querySelector( 'svg' ).innerHTML ) } );
 	await panel( 'd.go( "list" );' );
-	// The same effect shown twice (Scroll Keyframes in the Add list and inside the Scroll Effects view) has one icon.
+	// The same effect read twice (on the Heading and on the Container) has one icon.
 	const byName = new Map();
 	seen.forEach( ( s ) => {
 		const first = byName.get( s.name );

@@ -184,8 +184,8 @@ final class ScrollEffects {
 	 */
 	public static function label( string $row ): string {
 		return match ( $row ) {
-			'y'     => esc_html__( 'Vertical Scroll', 'novamotion' ),
-			'x'     => esc_html__( 'Horizontal Scroll', 'novamotion' ),
+			'y'     => esc_html__( 'Vertical', 'novamotion' ),
+			'x'     => esc_html__( 'Horizontal', 'novamotion' ),
 			'fade'  => esc_html__( 'Transparency', 'novamotion' ),
 			'blur'  => esc_html__( 'Blur', 'novamotion' ),
 			'rot'   => esc_html__( 'Rotate', 'novamotion' ),

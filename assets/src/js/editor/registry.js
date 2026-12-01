@@ -9,15 +9,16 @@
  *
  *   registerEffectKind( id, def )      an effect the panel lists, adds, edits and removes
  *       def: { label, group, key, on, active( c ), icon( c ), name( c ), owns( name ),
- *              groups, view, needs( c ), needsText, playable, add, blockedBy( c ), pins( c ),
+ *              groups, notes( c ), needs( c ), needsText, playable, add, blockedBy( c ), pins( c ),
  *              after, listed }
  *         key       the setting that turns it on (or ( c ) => key)
  *         on        the value written to add it ('yes' when not given; or ( c ) => value)
  *         active    whether it is on (else: key is 'yes' and its control shows)
  *         owns      the settings that belong to it (reset when it is removed)
  *         groups    its editor: [ [ heading, [ control names ] ], … ]
- *         view      a registered view that is its editor instead (Scroll Effects, SVG Draw):
- *                   adding it, or pressing its row in the Effects list, opens that view
+ *         notes     lines shown under the editor's last group, in the note style
+ *                   (SVG Draw's "Needs a stroke"); read again a moment after each
+ *                   change, once the canvas has drawn the element again
  *         add       more values written when it is added (or ( c ) => values)
  *         blockedBy why it cannot be added next to what is on ('' when it can)
  *         pins      true when it pins the element (Sticky and the Mouse effects clash with it)

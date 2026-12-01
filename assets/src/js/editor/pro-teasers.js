@@ -6,8 +6,8 @@
  * shown outside NovaMotion's own panel.
  *
  * The list lives in PHP and nowhere else (Elementor\EditorAssets::pro_teasers()):
- * `novaMotion.config.pro.teasers`, each { id, label, icon, group, summary,
- * where? }, through the `novamotion_editor_config` filter. NovaMotion Pro
+ * `novaMotion.config.pro.teasers`, each { id, label, icon, group, summary },
+ * through the `novamotion_editor_config` filter. NovaMotion Pro
  * empties the list, so with Pro active there are none; and when it registers
  * an effect kind with the same id as an entry (registry.js
  * registerEffectKind), the real one replaces that entry.
@@ -22,15 +22,14 @@ export const proUrl = () => String( window.novaMotion?.config?.pro?.url || '' );
  * has a real effect kind for.
  *
  * @param {string} query What the Add list's search holds.
- * @param {string} [where] Where they are shown: the Add list ('add') or a view of its own ('scrollfx', 'draw').
  * @return {{ id: string, label: string, icon: string, group: string, summary: string }[]}
  */
-export function teasers( query = '', where = 'add' ) {
+export function teasers( query = '' ) {
 	const list = window.novaMotion?.config?.pro?.teasers;
 	if ( ! Array.isArray( list ) || ! list.length || ! proUrl() ) return [];
 	const q = String( query ).trim().toLowerCase();
 	return list
-		.filter( ( p ) => p && 'object' === typeof p && p.id && p.label && ( p.where || 'add' ) === where && ! kindOf( p.id ) )
+		.filter( ( p ) => p && 'object' === typeof p && p.id && p.label && ! kindOf( p.id ) )
 		.map( ( p ) => ( {
 			id: String( p.id ),
 			label: String( p.label ),
