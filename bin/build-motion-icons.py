@@ -34,7 +34,8 @@ degrees, the turn baked into the path. The id is Phosphor's name, except
 motion-path (Phosphor's `path`) and horizontal-track; scroll-effects is
 Phosphor's hand-withdraw. wave-sine (the Easing row's curve button),
 bounding-box (Morph) and diamonds-four (Keyframes) are Phosphor's own names.
-scroll-text is the ns-framework drawing.
+scroll-text is the ns-framework drawing. dock-icons/scribble.svg is the same
+Phosphor scribble as icons/scribble.svg: the Timeline dock's SVG Draw bar.
 
 crown-simple is the exception: the "regular" weight, so it reads as an outline
 (1px at 16px). It is the Pro marker (D-59), shown through a CSS mask over a

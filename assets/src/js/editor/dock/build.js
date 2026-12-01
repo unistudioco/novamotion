@@ -19,7 +19,7 @@ import { copyPart, deletePart, pastePart } from './copy-paste.js';
 import { seek, stepTo, tick, togglePlay, release, tl } from './clock.js';
 import { editable } from './commit.js';
 import { nudge, startDrag, startMarkerDrag, startMarquee, startStaggerDrag } from './drag.js';
-import { openEasing } from './ease.js';
+import { hasEasing, openEasing } from './ease.js';
 import { entryOf, draw, markActive } from './rows.js';
 import { reveal, write } from './glue.js';
 import { icon, playIcon } from './icons.js';
@@ -252,7 +252,7 @@ function bind() {
 		openMenu( event.clientX, event.clientY, entry, part, { t: snapped( timeAt( event.clientX ) ) } );
 	} );
 
-	// Double-click: a marker's name, or an In bar's easing.
+	// Double-click: a marker's name, or an In (or Draw) bar's easing.
 	ui.track.addEventListener( 'dblclick', ( event ) => {
 		const flag = event.target.closest( '.nm-dock__marker' );
 		if ( flag ) {
@@ -261,8 +261,8 @@ function bind() {
 		}
 		if ( event.target.closest( '.nm-dock__name, .nm-dock__ruler, .nm-dock__bar-ease' ) ) return;
 		const entry = entryOf( event.target );
-		const bar = event.target.closest( '.nm-dock__bar--in' );
-		if ( entry && bar ) openEasing( event.clientX, bar.getBoundingClientRect().top, entry, 'in' );
+		const bar = event.target.closest( '.nm-dock__bar[data-part]' );
+		if ( entry && bar && ! bar.classList.contains( 'is-locked' ) && hasEasing( bar.dataset.part ) ) openEasing( event.clientX, bar.getBoundingClientRect().top, entry, bar.dataset.part );
 	} );
 
 	// A press on a bar selects its element and marks the bar.

@@ -107,9 +107,13 @@ export function shiftRow( entry, delta ) {
 	if ( 'function' === typeof modeDef()?.shift ) {
 		settings = modeDef().shift( entry, delta ) || {};
 	} else {
-		const delay = Math.max( 0, Number( setting( entry.container, 'nm_delay' ) ) || 0 );
-		const start = Math.max( 0, entry.row.in[ 0 ] + delta - delay );
-		settings = { nm_position: String( round( start ) ) };
+		settings = {};
+		// A row with no In (only an SVG Draw) moves through its part's `shift`.
+		if ( entry.row.in ) {
+			const delay = Math.max( 0, Number( setting( entry.container, 'nm_delay' ) ) || 0 );
+			const start = Math.max( 0, entry.row.in[ 0 ] + delta - delay );
+			settings.nm_position = String( round( start ) );
+		}
 	}
 
 	through( 'shift', entry, [ delta ], settings );

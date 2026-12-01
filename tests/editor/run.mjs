@@ -88,9 +88,15 @@ const DB = 'a100009'; // starts at 0.8, 0.5s
 const DC = 'a100010'; // starts at 1.5, 1s, then loops
 const DRAW = 'a100011'; // HTML widget holding an inline SVG: a stroked path and a fill-only circle
 const DIMG = 'a100012'; // HTML widget holding an <img src="….svg"> and no inline SVG
+const DT = 'a100013'; // a Timeline with SVG Draw children (Q-077, D-54)
+const DT1 = 'a100014'; // Heading: Reveal, Fade, 0 → 1s
+const DT2 = 'a100015'; // HTML SVG: Reveal at 0.5 for 0.5s, and a Draw 0.25s after its In, 1.5s long
+const DT3 = 'a100016'; // HTML SVG with only a Draw: 1s after the Timeline's start, 1s long
 
 const heading = ( id, title, settings = {} ) => ( { id, elType: 'widget', widgetType: 'heading', isInner: false, settings: Object.assign( { title }, settings ), elements: [] } );
 const svgBox = ( id, title, html ) => ( { id, elType: 'widget', widgetType: 'html', isInner: false, settings: { _title: title, html }, elements: [] } );
+const SVG_ART = ( n ) => `<svg viewBox="0 0 100 100" width="80" height="80"><path class="t${ n }" d="M10 10 L90 10 L90 90" fill="none" stroke="#2857f3" stroke-width="6"/></svg>`;
+const drawBox = ( id, title, n, settings ) => ( { id, elType: 'widget', widgetType: 'html', isInner: false, settings: Object.assign( { _title: title, html: SVG_ART( n ) }, settings ), elements: [] } );
 const FIXTURE = [
 	{ id: BOX, elType: 'container', isInner: false, settings: { _title: 'Box' }, elements: [
 		heading( HEAD, 'Motion heading', { nm_type: 'reveal', nm_effect: 'fade-up' } ),
@@ -107,6 +113,11 @@ const FIXTURE = [
 	] },
 	svgBox( DRAW, 'Draw box', '<svg viewBox="0 0 100 100" width="120" height="120"><path d="M10 10 L90 10 L90 90" fill="none" stroke="#fff" stroke-width="4"/><circle cx="50" cy="50" r="20" fill="#f00" stroke="none"/></svg>' ),
 	svgBox( DIMG, 'Image box', '<img src="/wp-admin/images/wordpress-logo.svg" width="40" height="40" alt="">' ),
+	{ id: DT, elType: 'container', isInner: false, settings: { _title: 'Draw sequence', nm_type: 'timeline' }, elements: [
+		heading( DT1, 'Draw title', { nm_type: 'reveal', nm_effect: 'fade', nm_duration: 1 } ),
+		drawBox( DT2, 'Drawn logo', 2, { nm_type: 'reveal', nm_effect: 'fade', nm_duration: 0.5, nm_position: '0.5', nm_draw: 'yes', nm_draw_dir: 'in', nm_draw_duration: 1.5, nm_draw_delay: 0.25, nm_draw_ease: 'smooth' } ),
+		drawBox( DT3, 'Drawn mark', 3, { nm_draw: 'yes', nm_draw_dir: 'in', nm_draw_duration: 1, nm_draw_delay: 1, nm_draw_ease: 'linear' } ),
+	] },
 ];
 
 // ── plumbing ─────────────────────────────────────────────────────────────────
@@ -233,7 +244,7 @@ async function load() {
 		els.forEach( ( model, at ) => $e.run( 'document/elements/create', { container: elementor.getPreviewContainer(), model: JSON.parse( JSON.stringify( model ) ), options: { at } } ) );
 		doc.history.setActive( true );
 	}, [ FIXTURE, FIXTURE.map( ( e ) => e.id ) ] );
-	await until( ( ids ) => ids.every( ( i ) => elementor.getContainer( i ) ), 'the fixture', [ BOX, HEAD, PLAIN, BTN, TL, CHILD, DOCK, DA, DB, DC, DRAW, DIMG ], 20000 );
+	await until( ( ids ) => ids.every( ( i ) => elementor.getContainer( i ) ), 'the fixture', [ BOX, HEAD, PLAIN, BTN, TL, CHILD, DOCK, DA, DB, DC, DRAW, DIMG, DT, DT1, DT2, DT3 ], 20000 );
 }
 
 /** Back to the fixture as loaded, nothing open. */
@@ -2480,6 +2491,318 @@ test( 'Dock editing: a registered part is dragged, committed, copied and deleted
 
 
 // ── The Motion Spec (Q-044) ─────────────────────────────────────────────────
+
+// ── Dock: SVG Draw as a bar (Q-077, D-54, D-58) ─────────────────────────────
+
+/** The Draw sequence's scale: pixels a second, from its first row's In bar (1s long). */
+const drawPps = async () => ( await boxOf( `.nm-dock__line[data-id="${ DT1 }"] .nm-dock__bar--in` ) ).width;
+const drawBar = ( id ) => boxOf( `.nm-dock__line[data-id="${ id }"] .nm-dock__bar--draw` );
+const drawGrip = ( id, edge ) => boxOf( `.nm-dock__line[data-id="${ id }"] .nm-dock__bar--draw .nm-dock__grip--${ edge }` );
+/** The engine's own map of the Draw sequence: each row's in and draw, to the millisecond. */
+const drawMap = () => inCanvas( `const m = w.document.querySelector( ".elementor-element-" + a )?._nmTimelineMap;
+	const r = ( s ) => ( s ? s.map( ( n ) => Math.round( n * 1000 ) / 1000 ) : null );
+	return m ? m.rows.map( ( row ) => ( { id: row.el.dataset.id, in: r( row.in ), draw: r( row.draw ), ease: row.drawEase || null } ) ) : null;`, DT );
+const drawSettingIs = ( id, key, value, what ) => until( ( [ i, k, v ] ) => JSON.stringify( elementor.getContainer( i ).settings.get( k ) ) === JSON.stringify( v ), what, [ id, key, value ] );
+const openDrawDock = async ( id = DT1 ) => {
+	await openDock( id, 3 );
+	await until( () => document.querySelector( '.nm-dock__host' )?.textContent === 'Draw sequence', 'the dock on the Draw sequence', null, 20000 );
+	await pause( 600 );
+};
+
+test( 'Dock: SVG Draw is a bar on its element’s row — beside the In, alone on a Draw-only row; its name, legend, tooltip, colour; the canvas plays it on the Timeline’s clock', async () => {
+	// The logo selected: its row keeps its colours (the others go grey, as for any row).
+	await openDrawDock( DT2 );
+	eq( await page.evaluate( () => [ ...document.querySelectorAll( '.nm-dock__line[data-id]' ) ].map( ( l ) => l.dataset.id ) ), [ DT1, DT2, DT3 ], 'one row per child, the Draw-only child included' );
+	eq( await drawMap(), [
+		{ id: DT1, in: [ 0, 1 ], draw: null, ease: null },
+		{ id: DT2, in: [ 0.5, 1 ], draw: [ 0.75, 2.25 ], ease: 'smooth' },
+		{ id: DT3, in: null, draw: [ 1, 2 ], ease: 'linear' },
+	], 'the engine’s map: the Draw 0.25s after the In’s start; the Draw-only child 1s after the Timeline’s start' );
+
+	const pps = await drawPps();
+	const lane = await boxOf( `.nm-dock__line[data-id="${ DT1 }"] .nm-dock__lane` );
+	const at = ( box ) => ( box.x - lane.x - 20 ) / pps;
+	const d2 = await drawBar( DT2 );
+	const d3 = await drawBar( DT3 );
+	near( at( d2 ), 0.75, 'the logo’s Draw starts at 0.75s' );
+	near( d2.width / pps, 1.5, 'and lasts 1.5s' );
+	near( at( d3 ), 1, 'the mark’s Draw starts at 1s' );
+	near( d3.width / pps, 1, 'and lasts 1s' );
+	const rowsOf = await page.evaluate( ( ids ) => ids.map( ( id ) => {
+		const l = document.querySelector( `.nm-dock__line[data-id="${ id }"]` );
+		const bar = l.querySelector( '.nm-dock__bar--draw' );
+		return {
+			bars: [ ...l.querySelectorAll( '.nm-dock__bar' ) ].map( ( b ) => b.dataset.part ).filter( ( p ) => 'probe' !== p ), // the probe draws its own on every In row
+			effect: l.querySelector( '.nm-dock__effect' ).textContent,
+			under: bar.classList.contains( 'is-under' ),
+			grips: bar.querySelectorAll( '.nm-dock__grip' ).length,
+			name: bar.querySelector( '.nm-dock__bar-name' )?.textContent || '',
+			icon: !! bar.querySelector( '.nm-dock__bar-name svg path' ),
+			title: bar.title,
+			ease: !! bar.querySelector( '.nm-dock__bar-ease' ),
+			bg: getComputedStyle( bar ).backgroundColor,
+		};
+	} ), [ DT2, DT3 ] );
+	eq( rowsOf.map( ( r ) => r.bars ), [ [ 'in', 'draw' ], [ 'draw' ] ], 'the logo’s row: its In and its Draw; the mark’s: its Draw alone' );
+	eq( rowsOf.map( ( r ) => r.effect ), [ 'Fade', 'SVG Draw' ], 'the name cell: the In’s effect, or SVG Draw on a Draw-only row' );
+	ok( rowsOf[ 0 ].under && ! rowsOf[ 1 ].under, 'the longer Draw lies under the In (the shorter bar on top)' );
+	ok( rowsOf.every( ( r ) => 2 === r.grips && 'SVG Draw' === r.name && r.icon && r.ease ), 'grips at both ends, the scribble and its name, an easing chip: ' + JSON.stringify( rowsOf ) );
+	ok( /^SVG Draw · Draw in · 1\.50s$/.test( rowsOf[ 0 ].title ), 'its tooltip: ' + rowsOf[ 0 ].title );
+	eq( rowsOf[ 0 ].bg, 'rgb(163, 230, 53)', 'the lime of the source palette (--nm-dock-draw)' );
+	const legend = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-dock__legend-key' ) ].map( ( k ) => k.textContent.trim() + ':' + getComputedStyle( k.querySelector( '.nm-dock__swatch' ) ).backgroundColor ) );
+	ok( legend.includes( 'SVG Draw:rgb(163, 230, 53)' ), 'the legend has SVG Draw in its colour: ' + legend.join( ' | ' ) );
+
+	// The canvas: the dock holds the Timeline and the Draw follows its clock.
+	await page.evaluate( () => window.novaMotion.dock.seekTo( 0.5 ) );
+	await pause( 300 );
+	eq( ( await drawnIn( DT2 ) ).map( ( n ) => Math.round( n * 100 ) / 100 ), [ 0, 0 ], 'at 0.5s the logo is not drawn yet (no flash)' );
+	eq( ( await drawnIn( DT3 ) ).map( ( n ) => Math.round( n * 100 ) / 100 ), [ 0, 0 ], 'nor the mark' );
+	await page.evaluate( () => window.novaMotion.dock.seekTo( 1.5 ) );
+	await pause( 300 );
+	near( ( await drawnIn( DT3 ) )[ 1 ], 0.5, 'at 1.5s the mark (linear, 1 → 2s) is half drawn', 0.03 );
+	await page.evaluate( () => window.novaMotion.dock.seekTo( 2.3 ) );
+	await pause( 300 );
+	eq( ( await drawnIn( DT2 ) ).map( ( n ) => Math.round( n * 100 ) / 100 ), [ 0, 1 ], 'at 2.3s the logo is drawn' );
+	ok( await inCanvas( 'return 0 === w.novaMotion.kit.allScenes().filter( ( s ) => s.trigger && s.trigger.closest && s.trigger.closest( ".elementor-element-" + a ) ).length;', DT ), 'no scroll scene of its own for a Draw in the Timeline' );
+	// Side by side for the eye (--shots): the Timeline itself selected (every
+	// row in colour), and with the logo's row selected, beside the dock
+	// sequence's In and Loop bars; dark, then light.
+	for ( const theme of [ 'dark', 'light' ] ) {
+		await setTheme( theme );
+		await select( DT );
+		await until( () => ! document.querySelector( '.nm-dock' ).classList.contains( 'has-focus' ), 'no row in focus' );
+		await page.evaluate( () => window.novaMotion.dock.seekTo( 1.2 ) );
+		await pause( 500 );
+		await shot( 'q077-draw-timeline', '.nm-dock' );
+		await select( DT2 );
+		await pause( 500 );
+		await shot( 'q077-draw-selected', '.nm-dock' );
+		await select( DOCK );
+		await until( () => document.querySelector( '.nm-dock__host' )?.textContent === 'Dock sequence', 'the dock sequence' );
+		await page.evaluate( () => window.novaMotion.dock.seekTo( 1.2 ) );
+		await pause( 500 );
+		await shot( 'q077-inloop-timeline', '.nm-dock' );
+	}
+} );
+
+test( 'Dock editing: dragging the Draw bar writes its Draw Delay, its grips its Draw Duration; never before its In; one undo each', async () => {
+	await openDrawDock();
+	const pps = await drawPps();
+
+	// The mark's Draw (Draw-only): +0.5s → Draw Delay 1.5 (from the Timeline's start).
+	const d3 = await drawBar( DT3 );
+	await dragFrom( d3.x + d3.width / 2, d3.y + d3.height / 2, Math.round( 0.5 * pps ), { alt: true } );
+	await drawSettingIs( DT3, 'nm_draw_delay', 1.5, 'the mark’s Draw Delay 1.5' );
+	eq( await setting( DT3, 'nm_draw_duration' ), 1, 'its Duration untouched' );
+	await until( ( i ) => {
+		const r = document.getElementById( 'elementor-preview-iframe' ).contentWindow.document.querySelector( '.elementor-element-' + i )._nmTimelineMap.rows[ 2 ];
+		return Math.abs( r.draw[ 0 ] - 1.5 ) < 0.005;
+	}, 'the engine’s map has it at 1.5s', DT );
+	await undo();
+	await drawSettingIs( DT3, 'nm_draw_delay', 1, 'one undo: back to 1' );
+
+	// Its left grip, -0.4s: starts at 0.6 and still ends at 2 — Delay and Duration in one step.
+	await pause( 600 );
+	const start = await drawGrip( DT3, 'start' );
+	await dragFrom( start.x + start.width / 2, start.y + start.height / 2, -Math.round( 0.4 * pps ), { alt: true } );
+	await drawSettingIs( DT3, 'nm_draw_delay', 0.6, 'Draw Delay 0.6' );
+	near( await setting( DT3, 'nm_draw_duration' ), 1.4, 'Draw Duration 1.4, the end kept' );
+	await undo();
+	await until( ( i ) => 1 === elementor.getContainer( i ).settings.get( 'nm_draw_delay' ) && 1 === elementor.getContainer( i ).settings.get( 'nm_draw_duration' ), 'one undo restores both', DT3 );
+
+	// The logo's Draw: its right grip +0.5s → Draw Duration 2.0; its Delay and the In untouched.
+	await pause( 600 );
+	const end = await drawGrip( DT2, 'end' );
+	await dragFrom( end.x + end.width / 2, end.y + end.height / 2, Math.round( 0.5 * pps ), { alt: true } );
+	await drawSettingIs( DT2, 'nm_draw_duration', 2, 'Draw Duration 2' );
+	eq( [ await setting( DT2, 'nm_draw_delay' ), await setting( DT2, 'nm_position' ), await setting( DT2, 'nm_duration' ) ], [ 0.25, '0.5', 0.5 ], 'the Delay and the In untouched' );
+	await undo();
+	await drawSettingIs( DT2, 'nm_draw_duration', 1.5, 'one undo' );
+
+	// Dragged far left it stops at its In's start: Draw Delay 0, never less.
+	await pause( 600 );
+	const d2 = await drawBar( DT2 );
+	await dragFrom( d2.x + d2.width - 40, d2.y + d2.height / 2, -Math.round( 2 * pps ), { alt: true } );
+	await drawSettingIs( DT2, 'nm_draw_delay', 0, 'Draw Delay 0: the Draw starts with its In' );
+	eq( await setting( DT2, 'nm_position' ), '0.5', 'the In stays' );
+} );
+
+test( 'Dock editing: the Draw bar’s easing — chip, double-click and Easing… open the picker with the Draw’s own easings and write nm_draw_ease; one undo', async () => {
+	await openDrawDock();
+	await page.locator( `.nm-dock__line[data-id="${ DT2 }"] .nm-dock__bar--draw .nm-dock__bar-ease` ).click();
+	const title = await until( () => document.querySelector( '.nm-dock-ease .nm-dock-menu__title' )?.textContent, 'the easing picker' );
+	eq( title, 'Easing · SVG Draw', 'the picker names the bar' );
+	const items = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-dock-ease__item' ) ].map( ( b ) => b.textContent.trim() + ( b.classList.contains( 'is-current' ) ? '*' : '' ) ) );
+	eq( items.length, 8, 'the Draw’s eight easings, no Default: ' + items.join( ', ' ) );
+	ok( items.includes( 'Smooth*' ) && ! items.some( ( t ) => /^Default/.test( t ) ), 'Smooth is the current one: ' + items.join( ', ' ) );
+	await page.locator( '.nm-dock-ease__item', { hasText: 'Bounce' } ).click();
+	await drawSettingIs( DT2, 'nm_draw_ease', 'bounce', 'nm_draw_ease written' );
+	eq( await setting( DT2, 'nm_ease' ), '', 'the In’s easing untouched' );
+	await undo();
+	await drawSettingIs( DT2, 'nm_draw_ease', 'smooth', 'one undo restores it' );
+
+	// The right-click menu: Easing…, copy, paste, delete — named SVG Draw.
+	await pause( 600 );
+	await page.locator( `.nm-dock__line[data-id="${ DT3 }"] .nm-dock__bar--draw` ).click( { button: 'right', position: { x: 30, y: 10 } } );
+	const menu = await until( () => [ ...document.querySelectorAll( '.nm-dock-menu__item' ) ].map( ( b ) => b.textContent.trim() ), 'the bar’s menu' );
+	eq( await page.evaluate( () => document.querySelector( '.nm-dock-menu__title' ).textContent ), 'Drawn mark · SVG Draw', 'the menu names the element and the bar' );
+	ok( [ 'Play this element', 'Easing…' ].every( ( t ) => menu.includes( t ) ) && menu.some( ( t ) => /^Copy SVG Draw/.test( t ) ) && menu.some( ( t ) => /^Delete SVG Draw/.test( t ) ), 'its items: ' + menu.join( ' | ' ) );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Easing…' } ).click();
+	await page.locator( '.nm-dock-ease__item', { hasText: 'Expo' } ).click();
+	await drawSettingIs( DT3, 'nm_draw_ease', 'expo', 'Easing… writes it too' );
+
+	// A double-click on the bar opens the same picker.
+	await pause( 600 );
+	const d3 = await drawBar( DT3 );
+	await page.mouse.dblclick( d3.x + 30, d3.y + d3.height / 2 );
+	eq( await until( () => document.querySelector( '.nm-dock-ease .nm-dock-menu__title' )?.textContent, 'the picker from a double-click' ), 'Easing · SVG Draw', 'double-click: the picker' );
+	await page.keyboard.press( 'Escape' );
+
+	// The footer, with the row selected.
+	await page.mouse.click( d3.x + 30, d3.y + d3.height / 2 );
+	const facts = await until( () => document.querySelector( '.nm-dock__facts' )?.textContent.includes( 'Draw' ) && document.querySelector( '.nm-dock__facts' ).textContent, 'the footer' );
+	ok( /Drawn mark/.test( facts ) && /SVG Draw · Draw in/.test( facts ) && /Draw 1\.00s → 2\.00s/.test( facts ) && /Expo/.test( facts ), 'the footer: name, SVG Draw, its span and easing: ' + facts );
+} );
+
+test( 'Dock editing: a Draw-only row moves whole (nudge, align, a group drag write its Draw Delay); a Draw moves with its In, and stays put when the In’s start is resized', async () => {
+	await openDrawDock();
+	const pps = await drawPps();
+
+	// Nudge the mark (its Draw bar active): +0.05s.
+	const d3 = await drawBar( DT3 );
+	await page.mouse.click( d3.x + 30, d3.y + d3.height / 2 );
+	await pause( 400 );
+	await page.locator( '.nm-dock' ).focus();
+	await page.keyboard.press( 'Alt+ArrowRight' );
+	await drawSettingIs( DT3, 'nm_draw_delay', 1.05, 'nudged: Draw Delay 1.05' );
+	await undo();
+	await drawSettingIs( DT3, 'nm_draw_delay', 1, 'undone' );
+
+	// Pick the title and the mark, align their starts: the mark's Draw goes to 0.
+	await pause( 600 );
+	const t1 = await barBox( DT1 );
+	await page.mouse.click( t1.x + 20, t1.y + t1.height / 2 );
+	await page.keyboard.down( 'Shift' );
+	await page.mouse.click( d3.x + 30, d3.y + d3.height / 2 );
+	await page.keyboard.up( 'Shift' );
+	await until( () => document.querySelectorAll( '.nm-dock__line.is-picked' ).length === 2, 'two rows picked' );
+	await page.locator( '.nm-dock__arrange-btn', { hasText: 'Align starts' } ).click();
+	await drawSettingIs( DT3, 'nm_draw_delay', 0, 'aligned: the mark’s Draw starts at 0' );
+	eq( await setting( DT1, 'nm_position' ) || '', '', 'the title stays where it is' );
+	await undo();
+	await drawSettingIs( DT3, 'nm_draw_delay', 1, 'one undo' );
+
+	// The two still picked: dragging the mark's Draw moves both (+0.5s).
+	await pause( 800 );
+	const again = await drawBar( DT3 );
+	await dragFrom( again.x + 30, again.y + again.height / 2, Math.round( 0.5 * pps ), { alt: true } );
+	await drawSettingIs( DT3, 'nm_draw_delay', 1.5, 'group drag: the mark +0.5' );
+	await positionIs( DT1, '0.5', 'and the title with it' );
+	await undo();
+	await drawSettingIs( DT3, 'nm_draw_delay', 1, 'one undo for both' );
+	await page.keyboard.press( 'Escape' );
+
+	// The logo's In dragged +0.5s: nm_position moves, the Draw goes with it (its Delay unchanged).
+	await pause( 800 );
+	const in2 = await barBox( DT2 );
+	await dragFrom( in2.x + 10, in2.y + in2.height / 2, Math.round( 0.5 * pps ), { alt: true } );
+	await positionIs( DT2, '1', 'the In at 1s' );
+	eq( await setting( DT2, 'nm_draw_delay' ), 0.25, 'the Draw Delay unchanged' );
+	await until( ( i ) => {
+		const r = document.getElementById( 'elementor-preview-iframe' ).contentWindow.document.querySelector( '.elementor-element-' + i )._nmTimelineMap.rows[ 1 ];
+		return Math.abs( r.draw[ 0 ] - 1.25 ) < 0.005;
+	}, 'the Draw follows: now at 1.25s', DT );
+	await undo();
+	await positionIs( DT2, '0.5', 'undone' );
+
+	// Its In's left grip -0.3s: the In starts at 0.2, the Draw stays at 0.75 (Delay 0.55).
+	await pause( 800 );
+	const g = await boxOf( `.nm-dock__line[data-id="${ DT2 }"] .nm-dock__bar--in .nm-dock__grip--start` );
+	await dragFrom( g.x + g.width / 2, g.y + g.height / 2, -Math.round( 0.3 * pps ), { alt: true } );
+	await positionIs( DT2, '0.2', 'the In starts at 0.2' );
+	near( await setting( DT2, 'nm_draw_delay' ), 0.55, 'the Draw stays where it was: Delay 0.55' );
+	await undo();
+	await until( ( i ) => '0.5' === elementor.getContainer( i ).settings.get( 'nm_position' ) && 0.25 === elementor.getContainer( i ).settings.get( 'nm_draw_delay' ), 'one undo restores the In and the Draw', DT2 );
+} );
+
+test( 'Dock editing: copy / paste and delete the SVG Draw part (as a Spec); copy / paste a Timeline’s timing carries each Draw', async () => {
+	await openDrawDock();
+
+	// Copy the logo's Draw, paste it on the mark: its settings, as the Spec's `draw`.
+	await page.locator( `.nm-dock__line[data-id="${ DT2 }"] .nm-dock__bar--draw` ).click( { button: 'right', position: { x: 120, y: 10 } } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Copy SVG Draw' } ).click();
+	const clip = await page.evaluate( () => JSON.parse( localStorage.getItem( 'novaMotionDockClipboard' ) ) );
+	// Duration 1.5 is the default, which a Spec leaves out; pasting (replace) writes it back.
+	eq( [ clip.part, clip.spec?.draw?.on, clip.spec?.draw?.duration ?? 'default', clip.spec?.draw?.delay ], [ 'draw', true, 'default', 0.25 ], 'kept as a Spec' );
+	await page.locator( `.nm-dock__line[data-id="${ DT3 }"] .nm-dock__bar--draw` ).click( { button: 'right', position: { x: 30, y: 10 } } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Paste SVG Draw' } ).click();
+	await drawSettingIs( DT3, 'nm_draw_duration', 1.5, 'the mark has the logo’s Draw Duration' );
+	eq( [ await setting( DT3, 'nm_draw_delay' ), await setting( DT3, 'nm_draw_ease' ), await setting( DT3, 'nm_type' ) || '' ], [ 0.25, 'smooth', '' ], 'its Delay and easing, and no In' );
+	await undo();
+	await drawSettingIs( DT3, 'nm_draw_duration', 1, 'one undo' );
+
+	// Delete with the key: the Draw goes off, the element stays; one undo brings it back.
+	await pause( 600 );
+	const d3 = await drawBar( DT3 );
+	await page.mouse.click( d3.x + 30, d3.y + d3.height / 2 );
+	await pause( 400 );
+	await page.locator( '.nm-dock' ).focus();
+	await page.keyboard.press( 'Delete' );
+	await drawSettingIs( DT3, 'nm_draw', '', 'Delete switched the Draw off' );
+	await until( ( i ) => ! document.querySelector( `.nm-dock__line[data-id="${ i }"]` ), 'its row is gone', DT3 );
+	await undo();
+	await drawSettingIs( DT3, 'nm_draw', 'yes', 'one undo brings it back' );
+	await until( ( i ) => document.querySelector( `.nm-dock__line[data-id="${ i }"] .nm-dock__bar--draw` ), 'and its bar', DT3 );
+
+	// Timing: copy, change both Draws, paste back: each Draw where it was — one undo step.
+	await pause( 600 );
+	await page.locator( '.nm-dock__ruler' ).click( { button: 'right', position: { x: 400, y: 12 } } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Copy this Timeline’s timing' } ).click();
+	const timing = await page.evaluate( () => JSON.parse( localStorage.getItem( 'novaMotionDockTiming' ) ) );
+	eq( timing.rows.map( ( r ) => [ r.in, r.parts?.draw || null ] ), [ [ [ 0, 1 ], null ], [ [ 0.5, 1 ], { at: 0.75, length: 1.5 } ], [ null, { at: 1, length: 1 } ] ], 'every row, the Draw-only one included, with its Draw' );
+	await setSettings( DT2, { nm_draw_delay: 1, nm_draw_duration: 0.5 } );
+	await setSettings( DT3, { nm_draw_delay: 3, nm_draw_duration: 2 } );
+	await until( ( i ) => document.getElementById( 'elementor-preview-iframe' ).contentWindow.document.querySelector( '.elementor-element-' + i )._nmTimelineMap.rows[ 2 ].draw[ 0 ] > 2.9, 'the changed Timeline', DT );
+	await pause( 1200 );
+	await page.locator( '.nm-dock__ruler' ).click( { button: 'right', position: { x: 400, y: 12 } } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Paste timing onto this Timeline' } ).click();
+	await drawSettingIs( DT3, 'nm_draw_delay', 1, 'the mark’s Draw back at 1s' );
+	eq( [ await setting( DT3, 'nm_draw_duration' ), await setting( DT2, 'nm_draw_delay' ), await setting( DT2, 'nm_draw_duration' ) ], [ 1, 0.25, 1.5 ], 'its length, and the logo’s Draw' );
+	await undo();
+	await drawSettingIs( DT3, 'nm_draw_delay', 3, 'ONE undo restores both Draws' );
+	eq( await setting( DT2, 'nm_draw_delay' ), 1, 'the logo’s too' );
+	// End on a step in force: an undone step left here is discarded by the
+	// next write, and "Spec: write()" counts history steps.
+	await setSettings( DT3, { nm_draw_delay: 1, nm_draw_duration: 1 } );
+	await drawSettingIs( DT3, 'nm_draw_delay', 1, 'put back' );
+} );
+
+test( 'Canvas: a Timeline’s Draw child follows Live Preview — off, it leaves the Timeline and its shapes stay drawn; on, it is back on the clock', async () => {
+	await openDrawDock();
+	await setSettings( DT3, { nm_editor_preview: '' } );
+	await until( ( i ) => {
+		const m = document.getElementById( 'elementor-preview-iframe' ).contentWindow.document.querySelector( '.elementor-element-' + i )?._nmTimelineMap;
+		return m && 2 === m.rows.length;
+	}, 'the Timeline without the mark', DT );
+	eq( await drawnIn( DT3 ), null, 'Live Preview off: nothing written on its shapes (fully drawn)' );
+	await until( ( i ) => ! document.querySelector( `.nm-dock__line[data-id="${ i }"]` ), 'its row is gone from the dock', DT3 );
+	await setSettings( DT3, { nm_editor_preview: 'yes' } );
+	await until( ( i ) => document.querySelector( `.nm-dock__line[data-id="${ i }"] .nm-dock__bar--draw` ), 'back on the Timeline', DT3 );
+	eq( ( await drawMap() )[ 2 ].draw, [ 1, 2 ], 'at its place on the clock' );
+} );
+
+test( 'Spec: context() gives a Timeline’s Draw rows — draw spans, a Draw-only child with in: null; the panel’s Sequence lists it', async () => {
+	await openDrawDock();
+	const ctxRows = await spec( 'return s.context( a ).tree.timeline.rows;', DT );
+	eq( ctxRows, [
+		{ element: DT1, in: [ 0, 1 ] },
+		{ element: DT2, in: [ 0.5, 1 ], draw: [ 0.75, 2.25 ] },
+		{ element: DT3, in: null, draw: [ 1, 2 ] },
+	], 'context(): the engine’s map, Draw included' );
+	await openPanel( DT );
+	const seq = await until( () => document.querySelectorAll( '.nm-panel__seq' ).length >= 3 && [ ...document.querySelectorAll( '.nm-panel__seq' ) ].map( ( n ) => n.textContent.replace( /\s+/g, ' ' ).trim() ), 'the Sequence list' );
+	ok( seq.some( ( t ) => /Drawn mark/.test( t ) && /1–2s/.test( t ) ), 'the Draw-only child is in the Sequence with its span: ' + seq.join( ' | ' ) );
+} );
 
 const spec = ( body, arg ) => page.evaluate( ( [ b, a ] ) => ( new Function( 's', 'a', b ) )( window.novaMotion.spec, a ), [ body, arg ] );
 /** Every setting of an element, as Elementor holds it (for exact before / after). */

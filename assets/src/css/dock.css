@@ -70,6 +70,13 @@ body.elementor-device-desktop #elementor-preview.nm-dock-docked #elementor-previ
     --nm-dock-loop-ink: #2b0a27;
     --nm-dock-out: #f3af28;
     --nm-dock-out-ink: #2b1d00;
+    /* SVG Draw (D-58): the lime of the source dock's own palette (its graph
+       colours, timeline-dock.js GRAPH_DARK #a3e635), the one hue no bar of
+       the source uses: blue is the In, pink the Loop, amber Pro's Out, teal
+       Pro's clips and the markers, violet the accent (selection, picks).
+       One colour in both themes, as the In and the Out keep theirs. */
+    --nm-dock-draw: #a3e635;
+    --nm-dock-draw-ink: #1a2e05;
     --nm-dock-hold: #2f343b;
     --nm-dock-hold-ink: #c9ced6;
     --nm-dock-key: #6f7682;
@@ -158,6 +165,8 @@ body.elementor-device-desktop #elementor-preview.nm-dock-docked #elementor-previ
     --nm-dock-loop-ink: #5c1752;
     --nm-dock-out: #f3af28;
     --nm-dock-out-ink: #3d2a00;
+    --nm-dock-draw: #a3e635;
+    --nm-dock-draw-ink: #1a2e05;
     --nm-dock-hold: #e6e9ee;
     --nm-dock-hold-ink: #3c4450;
     --nm-dock-key: #bcbcbc;
@@ -508,6 +517,38 @@ button.nm-dock__name:hover {
     cursor: pointer;
 }
 
+.nm-dock__bar--draw {
+    background: var(--nm-dock-draw);
+    color: var(--nm-dock-draw-ink);
+    cursor: grab;
+}
+
+/* Sharing a row with the In bar, the longer of the two lies under it (the
+   Loop's place), so the shorter one stays in reach (draw-part.js). */
+.nm-dock__bar--draw.is-under {
+    z-index: 1;
+}
+
+/* Its name: the scribble and "SVG Draw", cut short where the bar is. */
+.nm-dock__bar-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+}
+
+.nm-dock__bar-name > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nm-dock__bar-name .nm-dock__icon {
+    flex: none;
+}
+
 .nm-dock__bar--loop.is-endless {
     -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent);
     mask-image: linear-gradient(90deg, #000 85%, transparent);
@@ -604,6 +645,10 @@ button.nm-dock__name:hover {
 
 .nm-dock__swatch--loop {
     background: repeating-linear-gradient(135deg, var(--nm-dock-loop) 0, var(--nm-dock-loop) 3px, var(--nm-dock-loop-stripe) 3px, var(--nm-dock-loop-stripe) 6px);
+}
+
+.nm-dock__swatch--draw {
+    background: var(--nm-dock-draw);
 }
 
 .nm-dock__swatch--end {
@@ -1459,7 +1504,8 @@ button.nm-dock__name:hover {
     background: var(--nm-dock-accent);
 }
 
-.nm-dock__line.is-picked .nm-dock__bar--in {
+.nm-dock__line.is-picked .nm-dock__bar--in,
+.nm-dock__line.is-picked .nm-dock__bar--draw {
     box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--nm-dock-ink) 40%, transparent);
 }
 

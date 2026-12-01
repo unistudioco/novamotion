@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-01T05:31:19+00:00\n"
+"POT-Creation-Date: 2026-12-01T06:03:38+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: novamotion\n"
@@ -19,7 +19,7 @@ msgstr ""
 #: src/Admin/Menu.php:53
 #: src/Elementor/Module.php:128
 #: assets/src/js/admin/view.js:96
-#: assets/src/js/editor/panel.js:653
+#: assets/src/js/editor/panel.js:656
 #: assets/src/js/spec/index.js:216
 msgid "NovaMotion"
 msgstr ""
@@ -77,6 +77,7 @@ msgid "NovaMotion’s settings need JavaScript."
 msgstr ""
 
 #: src/Elementor/Draw.php:134
+#: assets/src/js/editor/dock/draw-part.js:37
 #: assets/src/js/editor/effects.js:187
 msgid "SVG Draw"
 msgstr ""
@@ -298,7 +299,7 @@ msgid "None"
 msgstr ""
 
 #: src/Elementor/EntranceTab.php:80
-#: assets/src/js/editor/dock/glue.js:66
+#: assets/src/js/editor/dock/glue.js:70
 msgid "Reveal"
 msgstr ""
 
@@ -373,10 +374,10 @@ msgstr ""
 
 #: src/Elementor/EntranceTab.php:222
 #: src/Elementor/InteractionTab.php:150
-#: assets/src/js/editor/dock/ease.js:75
-#: assets/src/js/editor/dock/ease.js:76
-#: assets/src/js/editor/dock/ease.js:106
-#: assets/src/js/editor/dock/ease.js:107
+#: assets/src/js/editor/dock/ease.js:89
+#: assets/src/js/editor/dock/ease.js:90
+#: assets/src/js/editor/dock/ease.js:120
+#: assets/src/js/editor/dock/ease.js:121
 #: assets/src/js/editor/fields.js:47
 #: assets/src/js/editor/views/ease.js:32
 msgid "Easing"
@@ -384,8 +385,8 @@ msgstr ""
 
 #: src/Elementor/EntranceTab.php:225
 #: src/Elementor/InteractionTab.php:153
-#: assets/src/js/editor/dock/ease.js:33
-#: assets/src/js/editor/dock/rows.js:398
+#: assets/src/js/editor/dock/ease.js:35
+#: assets/src/js/editor/dock/rows.js:419
 msgid "Default"
 msgstr ""
 
@@ -1206,7 +1207,7 @@ msgstr ""
 
 #: src/Elementor/Vocabulary.php:469
 #: src/Elementor/Vocabulary.php:504
-#: assets/src/js/editor/dock/rows.js:205
+#: assets/src/js/editor/dock/rows.js:206
 msgid "Fade"
 msgstr ""
 
@@ -1690,54 +1691,54 @@ msgstr ""
 msgid "Effects copied"
 msgstr ""
 
-#: assets/src/js/editor/dock/arrange.js:20
+#: assets/src/js/editor/dock/arrange.js:21
 msgid "Align starts"
 msgstr ""
 
-#: assets/src/js/editor/dock/arrange.js:21
+#: assets/src/js/editor/dock/arrange.js:22
 msgid "Align ends"
 msgstr ""
 
-#: assets/src/js/editor/dock/arrange.js:22
+#: assets/src/js/editor/dock/arrange.js:23
 msgid "Distribute"
 msgstr ""
 
-#: assets/src/js/editor/dock/arrange.js:23
+#: assets/src/js/editor/dock/arrange.js:24
 msgid "One after another"
 msgstr ""
 
-#: assets/src/js/editor/dock/arrange.js:93
+#: assets/src/js/editor/dock/arrange.js:95
 #, js-format
 msgid "%s selected"
 msgstr ""
 
-#: assets/src/js/editor/dock/arrange.js:106
+#: assets/src/js/editor/dock/arrange.js:108
 msgid "Seconds between starts"
 msgstr ""
 
-#: assets/src/js/editor/dock/arrange.js:115
 #: assets/src/js/editor/dock/arrange.js:117
+#: assets/src/js/editor/dock/arrange.js:119
 msgid "Cascade"
 msgstr ""
 
 #: assets/src/js/editor/dock/build.js:50
-#: assets/src/js/editor/dock/copy-paste.js:51
-#: assets/src/js/editor/dock/ease.js:55
+#: assets/src/js/editor/dock/copy-paste.js:55
+#: assets/src/js/editor/dock/ease.js:63
 msgid "Animation In"
 msgstr ""
 
 #: assets/src/js/editor/dock/build.js:51
-#: assets/src/js/editor/dock/copy-paste.js:52
+#: assets/src/js/editor/dock/copy-paste.js:56
 msgid "Then Loop"
 msgstr ""
 
 #: assets/src/js/editor/dock/build.js:56
-#: assets/src/js/editor/dock/rows.js:190
+#: assets/src/js/editor/dock/rows.js:191
 msgid "End of round"
 msgstr ""
 
 #: assets/src/js/editor/dock/build.js:82
-#: assets/src/js/editor/dock/glue.js:145
+#: assets/src/js/editor/dock/glue.js:149
 #: assets/src/js/editor/effects.js:77
 #: assets/src/js/editor/panel.js:128
 msgid "Timeline"
@@ -1753,7 +1754,7 @@ msgid "Previous element"
 msgstr ""
 
 #: assets/src/js/editor/dock/build.js:98
-#: assets/src/js/editor/dock/clock.js:181
+#: assets/src/js/editor/dock/clock.js:183
 msgid "Play"
 msgstr ""
 
@@ -1804,14 +1805,18 @@ msgstr ""
 msgid "Turn on Live Preview"
 msgstr ""
 
-#: assets/src/js/editor/dock/clock.js:181
+#: assets/src/js/editor/dock/clock.js:183
 msgid "Pause"
 msgstr ""
 
-#: assets/src/js/editor/dock/drag.js:313
-#: assets/src/js/editor/dock/rows.js:96
+#: assets/src/js/editor/dock/drag.js:335
+#: assets/src/js/editor/dock/rows.js:97
 #, js-format
 msgid "%s apart"
+msgstr ""
+
+#: assets/src/js/editor/dock/draw-part.js:159
+msgid "Draw"
 msgstr ""
 
 #: assets/src/js/editor/dock/follow.js:48
@@ -1840,45 +1845,45 @@ msgstr ""
 msgid "Nothing in this Timeline animates yet: give a child element an effect."
 msgstr ""
 
-#: assets/src/js/editor/dock/glue.js:61
+#: assets/src/js/editor/dock/glue.js:65
 #, js-format
 msgid "Split · %s"
 msgstr ""
 
-#: assets/src/js/editor/dock/glue.js:68
+#: assets/src/js/editor/dock/glue.js:72
 msgid "words + lines"
 msgstr ""
 
-#: assets/src/js/editor/dock/glue.js:69
+#: assets/src/js/editor/dock/glue.js:73
 msgid "words"
 msgstr ""
 
-#: assets/src/js/editor/dock/glue.js:70
+#: assets/src/js/editor/dock/glue.js:74
 msgid "lines"
 msgstr ""
 
-#: assets/src/js/editor/dock/glue.js:71
+#: assets/src/js/editor/dock/glue.js:75
 msgid "characters"
 msgstr ""
 
-#: assets/src/js/editor/dock/glue.js:74
+#: assets/src/js/editor/dock/glue.js:78
 msgid "line"
 msgstr ""
 
-#: assets/src/js/editor/dock/glue.js:75
+#: assets/src/js/editor/dock/glue.js:79
 msgid "word"
 msgstr ""
 
-#: assets/src/js/editor/dock/glue.js:76
+#: assets/src/js/editor/dock/glue.js:80
 msgid "character"
 msgstr ""
 
-#: assets/src/js/editor/dock/glue.js:80
+#: assets/src/js/editor/dock/glue.js:84
 #, js-format
 msgid "Split Text by %s"
 msgstr ""
 
-#: assets/src/js/editor/dock/glue.js:81
+#: assets/src/js/editor/dock/glue.js:85
 #, js-format
 msgid "mask each %s"
 msgstr ""
@@ -1943,92 +1948,92 @@ msgstr ""
 msgid "Play this element"
 msgstr ""
 
-#: assets/src/js/editor/dock/menu.js:160
+#: assets/src/js/editor/dock/menu.js:161
 msgid "Easing…"
 msgstr ""
 
-#: assets/src/js/editor/dock/menu.js:168
+#: assets/src/js/editor/dock/menu.js:169
 #, js-format
 msgid "Copy %s"
 msgstr ""
 
-#: assets/src/js/editor/dock/menu.js:169
-#: assets/src/js/editor/dock/menu.js:176
+#: assets/src/js/editor/dock/menu.js:170
+#: assets/src/js/editor/dock/menu.js:177
 #, js-format
 msgid "Paste %s"
 msgstr ""
 
-#: assets/src/js/editor/dock/menu.js:171
+#: assets/src/js/editor/dock/menu.js:172
 #, js-format
 msgid "Delete %s"
 msgstr ""
 
-#: assets/src/js/editor/dock/menu.js:176
+#: assets/src/js/editor/dock/menu.js:177
 msgid "Animation"
 msgstr ""
 
-#: assets/src/js/editor/dock/menu.js:179
+#: assets/src/js/editor/dock/menu.js:180
 msgid "Add Loop"
 msgstr ""
 
-#: assets/src/js/editor/dock/rows.js:67
+#: assets/src/js/editor/dock/rows.js:68
 #, js-format
 msgid "Starts %ss before the row above ends"
 msgstr ""
 
-#: assets/src/js/editor/dock/rows.js:96
+#: assets/src/js/editor/dock/rows.js:97
 #, js-format
 msgid "%s pieces"
 msgstr ""
 
-#: assets/src/js/editor/dock/rows.js:96
+#: assets/src/js/editor/dock/rows.js:97
 #, js-format
 msgid "%s each"
 msgstr ""
 
-#: assets/src/js/editor/dock/rows.js:100
+#: assets/src/js/editor/dock/rows.js:101
 msgid "Drag to change how far apart the pieces start"
 msgstr ""
 
-#: assets/src/js/editor/dock/rows.js:121
+#: assets/src/js/editor/dock/rows.js:122
 msgid "wave"
 msgstr ""
 
-#: assets/src/js/editor/dock/rows.js:155
+#: assets/src/js/editor/dock/rows.js:156
 msgid "Elements"
 msgstr ""
 
-#: assets/src/js/editor/dock/rows.js:156
+#: assets/src/js/editor/dock/rows.js:157
 msgid "Drag to widen the column"
 msgstr ""
 
-#: assets/src/js/editor/dock/rows.js:198
+#: assets/src/js/editor/dock/rows.js:199
 #: assets/src/js/editor/fields.js:31
 msgid "Hold"
 msgstr ""
 
-#: assets/src/js/editor/dock/rows.js:211
+#: assets/src/js/editor/dock/rows.js:212
 #, js-format
 msgid "Wait %ss"
 msgstr ""
 
-#: assets/src/js/editor/dock/rows.js:278
+#: assets/src/js/editor/dock/rows.js:284
 msgid "Loops until the page closes"
 msgstr ""
 
-#: assets/src/js/editor/dock/rows.js:381
+#: assets/src/js/editor/dock/rows.js:401
 msgid "Select a row to see its timing. Click the ruler to scrub; press space to play."
 msgstr ""
 
-#: assets/src/js/editor/dock/rows.js:396
+#: assets/src/js/editor/dock/rows.js:417
 msgid "In"
 msgstr ""
 
-#: assets/src/js/editor/dock/rows.js:399
+#: assets/src/js/editor/dock/rows.js:421
 msgid "Loop until"
 msgstr ""
 
-#: assets/src/js/editor/dock/rows.js:399
+#: assets/src/js/editor/dock/rows.js:421
 msgid "forever"
 msgstr ""
 
@@ -2329,7 +2334,7 @@ msgstr ""
 msgid "Reset"
 msgstr ""
 
-#: assets/src/js/editor/panel.js:395
+#: assets/src/js/editor/panel.js:398
 msgid "Already added"
 msgstr ""
 

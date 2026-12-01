@@ -2,7 +2,7 @@
  * The dock's right-click menu and the popover the easing picker shares.
  *
  * Free items: align / distribute / cascade for several picked rows, play
- * the element, (on an In bar) pick its easing, copy / paste / delete a part,
+ * the element, (on an In or Draw bar) pick its easing, copy / paste / delete a part,
  * Paste and Add Loop on the lane. NovaMotion Pro adds its own with
  * `registerMenu` (registry.js).
  *
@@ -22,7 +22,7 @@ import { icon } from './icons.js';
 import { menuList } from './registry.js';
 import { hooks, state, ui } from './state.js';
 import { el } from './util.js';
-import { openEasing } from './ease.js';
+import { hasEasing, openEasing } from './ease.js';
 
 let menu = null;
 
@@ -156,8 +156,9 @@ export function openMenu( clientX, clientY, entry, part, extra = {} ) {
 			tick();
 		},
 	} );
-	if ( 'in' === part ) {
-		items.push( { icon: 'ease', label: __( 'Easing…', 'novamotion' ), action: () => openEasing( clientX, clientY, entry, 'in' ) } );
+	// An In bar, or a part's bar with an easing of its own (SVG Draw).
+	if ( part && hasEasing( part ) ) {
+		items.push( { icon: 'ease', label: __( 'Easing…', 'novamotion' ), action: () => openEasing( clientX, clientY, entry, part ) } );
 	}
 
 	// Copy, paste and delete a part; on the lane itself, paste and add a loop.

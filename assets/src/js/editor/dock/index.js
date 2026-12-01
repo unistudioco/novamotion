@@ -1,7 +1,7 @@
 /**
  * The Timeline dock: a panel under the Elementor canvas that shows one
- * Timeline's children as bars on its clock — Animation In and Then Loop per
- * row, the round's Hold, Fade and Wait at the end. Click the ruler to see any
+ * Timeline's children as bars on its clock — Animation In, SVG Draw and Then
+ * Loop per row, the round's Hold, Fade and Wait at the end. Click the ruler to see any
  * moment in the canvas; play, pause and step; zoom; float it or dock it.
  *
  * `window.novaMotion.dock`, in the editor's window:
@@ -40,6 +40,9 @@ import '../../../css/dock.css';
 import { cueRow, playFrom, seek, tick } from './clock.js';
 import { close, motionMode, reopen, start, update } from './follow.js';
 import { registerMenu, registerMode, registerPart, registerTool } from './registry.js';
+import { leadOf } from './span.js';
+// SVG Draw's bar, a part like the ones NovaMotion Pro registers (D-54).
+import './draw-part.js';
 import { state, ui } from './state.js';
 
 /**
@@ -61,7 +64,8 @@ export const dockApi = {
 	},
 	rowStart: ( id ) => {
 		const entry = ui.rows[ id ];
-		return entry?.row?.in ? entry.row.in[ 0 ] : null;
+		const lead = entry?.row ? leadOf( entry.row ) : null;
+		return lead ? lead[ 0 ] : null;
 	},
 	playFrom,
 	cueRow,
