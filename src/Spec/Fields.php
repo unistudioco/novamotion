@@ -9,6 +9,7 @@ declare( strict_types = 1 );
 
 namespace NovaMotion\Spec;
 
+use NovaMotion\Elementor\Draw;
 use NovaMotion\Elementor\Vocabulary;
 use NovaMotion\Support\Easing;
 
@@ -393,6 +394,49 @@ final class Fields {
 			'scroll.velocity.max'       => array(
 				'key'  => 'nm_velocity_skew_max',
 				'type' => 'number',
+			),
+
+			// SVG Draw (Elementor\Draw): one object, `draw`; `on` is its master switch.
+			'draw.on'                   => array(
+				'key'  => 'nm_draw',
+				'type' => 'bool',
+			),
+			'draw.start'                => array(
+				'key'  => 'nm_draw_start',
+				'type' => 'enum',
+			),
+			'draw.dir'                  => array(
+				'key'  => 'nm_draw_dir',
+				'type' => 'enum',
+			),
+			'draw.duration'             => array(
+				'key'  => 'nm_draw_duration',
+				'type' => 'number',
+			),
+			'draw.delay'                => array(
+				'key'  => 'nm_draw_delay',
+				'type' => 'number',
+			),
+			'draw.ease'                 => array(
+				'key'  => 'nm_draw_ease',
+				'type' => 'enum',
+			),
+			'draw.stagger'              => array(
+				'key'  => 'nm_draw_stagger',
+				'type' => 'number',
+			),
+			'draw.fill'                 => array(
+				'key'  => 'nm_draw_fill',
+				'type' => 'enum',
+			),
+			'draw.once'                 => array(
+				'key'  => 'nm_draw_once',
+				'type' => 'bool',
+			),
+			'draw.target'               => array(
+				'key'        => 'nm_draw_target',
+				'type'       => 'selector',
+				'max_length' => Draw::TARGET_MAX,
 			),
 
 			// Below the tabs.

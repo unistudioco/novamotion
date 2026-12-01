@@ -10,6 +10,7 @@ declare( strict_types = 1 );
 
 namespace NovaMotion\Site;
 
+use NovaMotion\Elementor\Draw;
 use NovaMotion\Elementor\Module;
 use NovaMotion\Settings;
 use NovaMotion\Support\ElementorContext;
@@ -36,7 +37,8 @@ final class SiteMotion {
 	/**
 	 * Selectors NovaMotion itself holds hidden until the engine's first pass:
 	 * the elements an entrance puts in a start pose (engine/entrances.js,
-	 * engine/timelines.js).
+	 * engine/timelines.js). SVG Draw holds its shapes' strokes instead, with
+	 * its own rule (draw_hold_css()).
 	 */
 	private const HOLD_SELECTORS = array( '[data-nm-motion]', '[data-nm-split]' );
 
@@ -109,7 +111,33 @@ final class SiteMotion {
 		 */
 		$scoped = self::scope( apply_filters( 'novamotion_hold_selectors', self::HOLD_SELECTORS ) );
 
-		return $scoped ? implode( ',', $scoped ) . '{visibility:hidden}' : '';
+		return ( $scoped ? implode( ',', $scoped ) . '{visibility:hidden}' : '' ) . self::draw_hold_css();
+	}
+
+	/**
+	 * SVG Draw's hold: the stroke of every shape inside a `[data-nm-draw]`
+	 * element is pushed off its path until the engine's first pass has set the
+	 * shapes' real start state (engine/draw.js), so no finished outline flashes
+	 * before the draw.
+	 *
+	 * Only the stroke is hidden, not the shape: a fill (or a shape with no
+	 * stroke, which Draw skips) is never held. A dash and an offset far longer
+	 * than any path leave nothing visible; the engine's own inline values take
+	 * over when it releases the hold. Not under reduced motion — there the
+	 * shapes are drawn from the first paint and nothing animates. Like every
+	 * hold it sits under `.nm-motion-hold`, so with the hold script not
+	 * running (no JavaScript, or the 1.5 s failsafe) a shape is fully drawn.
+	 */
+	public static function draw_hold_css(): string {
+		$shapes = array();
+
+		foreach ( Draw::SHAPES as $shape ) {
+			$shapes[] = '.nm-motion-hold [data-nm-draw] ' . $shape;
+		}
+
+		return '@media (prefers-reduced-motion:no-preference){'
+			. implode( ',', $shapes )
+			. '{stroke-dasharray:100000;stroke-dashoffset:100000}}';
 	}
 
 	/**

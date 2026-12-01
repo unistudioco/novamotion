@@ -78,7 +78,7 @@ final class Clean {
 			'int'      => self::number( $field, $value, true ),
 			'slider'   => self::number( $field, $value, false ),
 			'bool'     => is_bool( $value ) ? self::ok( $value ) : self::refused(),
-			'selector' => is_string( $value ) ? self::changed( $value, self::selector( $value ) ) : self::refused(),
+			'selector' => is_string( $value ) ? self::changed( $value, self::selector( $value, (int) ( $field['max_length'] ?? self::LIMITS['selector'] ) ) ) : self::refused(),
 			'text'     => is_string( $value ) ? self::changed( $value, self::text( $value, (int) ( $field['max_length'] ?? self::LIMITS['text'] ) ) ) : self::refused(),
 			'color'    => self::color( $value ),
 			'markers'  => self::markers( $value ),
@@ -125,16 +125,18 @@ final class Clean {
 	/**
 	 * A CSS selector: text, without the characters that end a value in the
 	 * engine's attribute language (Dsl::safe()) or open markup, spaces
-	 * collapsed, at most 200 characters.
+	 * collapsed, at most 200 characters (a field may state a lower
+	 * `max_length`, e.g. SVG Draw's 120).
 	 *
 	 * @param string $value Selector.
+	 * @param int    $max   Most characters kept.
 	 */
-	public static function selector( string $value ): string {
+	public static function selector( string $value, int $max = self::LIMITS['selector'] ): string {
 		$value = self::text( $value, self::LIMITS['text'] );
 		$value = str_replace( array( "'", '"', ';', '<', '{', '}', '\\', '`' ), '', $value );
 		$value = trim( (string) preg_replace( '/ {2,}/', ' ', $value ), ' ' );
 
-		return mb_substr( $value, 0, self::LIMITS['selector'] );
+		return mb_substr( $value, 0, max( 0, min( $max, self::LIMITS['selector'] ) ) );
 	}
 
 	/**

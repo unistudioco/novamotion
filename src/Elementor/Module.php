@@ -21,7 +21,8 @@ defined( 'ABSPATH' ) || exit;
  * Three tabs, each one layer, combinable across tabs:
  *
  *   Entrance     how it arrives: Reveal, Split Text or Timeline, from the
- *                effect library or Customize; Then Loop.     (EntranceTab)
+ *                effect library or Customize; Then Loop; and, as a group of
+ *                its own below them, SVG Draw.           (EntranceTab, Draw)
  *   Interaction  under the pointer: Hover or Click, Mouse Track, 3D Tilt,
  *                Magnetic.                                    (InteractionTab)
  *   Scroll       Sticky, Velocity Skew.                       (ScrollTab)
@@ -47,6 +48,13 @@ final class Module {
 	 * @var EntranceTab|null
 	 */
 	private static ?EntranceTab $entrance = null;
+
+	/**
+	 * SVG Draw, the group after the Entrance's controls.
+	 *
+	 * @var Draw|null
+	 */
+	private static ?Draw $draw = null;
 
 	/**
 	 * The Interaction tab.
@@ -99,6 +107,7 @@ final class Module {
 	 */
 	private static function tabs(): void {
 		self::$entrance    ??= new EntranceTab();
+		self::$draw        ??= new Draw();
 		self::$interaction ??= new InteractionTab();
 		self::$scroll      ??= new ScrollTab();
 	}
@@ -130,6 +139,7 @@ final class Module {
 			array( 'label' => esc_html__( 'Entrance', 'novamotion' ) )
 		);
 		self::$entrance->register( $element );
+		self::$draw->register( $element );
 		self::extend( $element, 'entrance', $container );
 		self::register_warnings( $element, 'entrance' );
 		$element->end_controls_tab();
@@ -279,7 +289,7 @@ final class Module {
 				'default'      => 'yes',
 				'description'  => esc_html__(
 					// phpcs:ignore Generic.Files.LineLength.MaxExceeded -- a translatable string cannot be split.
-					'Play the Entrance, Hover/Click, Mouse and Scroll Effects in the editor canvas. Turn off if the editor feels slow — the frontend and Preview always play them.',
+					'Play the Entrance, SVG Draw, Hover/Click, Mouse and Scroll Effects in the editor canvas. Turn off if the editor feels slow — the frontend and Preview always play them.',
 					'novamotion'
 				),
 			)
@@ -317,6 +327,7 @@ final class Module {
 
 		$attrs = array_merge(
 			$preview ? self::$entrance->apply( $element, $settings, $resolved, $media ) : array(),
+			$preview ? self::$draw->apply( $settings, $media ) : array(),
 			$preview ? self::$interaction->apply( $element, $settings, $resolved, $media ) : array(),
 			$scroll
 		);

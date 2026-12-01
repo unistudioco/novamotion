@@ -783,6 +783,7 @@ final class Vocabulary {
 			'scrollFxRows' => ScrollEffects::ROWS,
 			'transform'    => self::TRANSFORM,
 			'ease'         => $table['ease'],
+			'draw'         => Draw::export(),
 		);
 	}
 }

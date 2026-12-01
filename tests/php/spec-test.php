@@ -699,6 +699,45 @@ novamotion_test_eq(
 	'the save guard fixes a direction, a range and a speed that are invalid, and leaves a valid value as stored'
 );
 
+// ── SVG Draw (Q-071a) ───────────────────────────────────────────────────────
+
+$novamotion_draw_stored = array(
+	'nm_draw'          => 'yes',
+	'nm_draw_start'    => 'load',
+	'nm_draw_dir'      => 'in-out',
+	'nm_draw_duration' => '2.5',
+	'nm_draw_stagger'  => '0.1',
+	'nm_draw_fill'     => 'fade',
+	'nm_draw_once'     => '',
+	'nm_draw_target'   => '.logo path',
+);
+novamotion_test_eq(
+	Spec::from_settings( $novamotion_draw_stored )['draw'] ?? null,
+	array(
+		'on'       => true,
+		'start'    => 'load',
+		'dir'      => 'in-out',
+		'duration' => 2.5,
+		'stagger'  => 0.1,
+		'fill'     => 'fade',
+		'once'     => false,
+		'target'   => '.logo path',
+	),
+	'SVG Draw reads as a draw object (keys at their default are left out)'
+);
+$novamotion_back = Spec::to_settings( Spec::from_settings( $novamotion_draw_stored ) );
+novamotion_test_eq( Spec::from_settings( $novamotion_back ), Spec::from_settings( $novamotion_draw_stored ), 'draw: settings → Spec → settings → Spec: the same Spec' );
+
+$novamotion_result = Spec::validate( array( 'spec' => 1, 'draw' => array( 'on' => true, 'duration' => 50, 'delay' => 99, 'stagger' => -1, 'target' => 'a;b' ) ) );
+novamotion_test_eq( $novamotion_result['spec']['draw'] ?? null, array( 'on' => true, 'duration' => 10, 'delay' => 10, 'stagger' => 0, 'target' => 'ab' ), 'draw: numbers clamped, selector cleaned' );
+novamotion_test_eq( novamotion_test_codes( $novamotion_result ), array( 'draw.duration' => 'clamped', 'draw.delay' => 'clamped', 'draw.stagger' => 'clamped', 'draw.target' => 'cleaned' ), 'draw: clamped and cleaned are reported' );
+novamotion_test_eq( novamotion_test_codes( Spec::validate( array( 'spec' => 1, 'draw' => array( 'dir' => 'sideways', 'start' => 'scrub', 'on' => 'yes' ) ) ) ), array( 'draw.dir' => 'unknown', 'draw.start' => 'unknown', 'draw.on' => 'invalid' ), 'draw: unknown choices and a non-boolean switch are refused' );
+novamotion_test_eq( novamotion_test_codes( Spec::validate( array( 'spec' => 1, 'draw' => 'on' ) ) ), array( 'draw' => 'unclaimed' ), 'draw that is not an object is refused' );
+novamotion_test_eq( Spec::to_settings( array( 'draw' => array( 'dir' => 'out' ) ), array( 'mode' => 'merge' ) ), array( 'nm_draw_dir' => 'out' ), 'draw: merge writes only the keys given' );
+
+$novamotion_guard = Spec::clean_settings( array( 'nm_draw' => 'yes', 'nm_draw_duration' => '40', 'nm_draw_dir' => 'in', 'nm_draw_target' => str_repeat( 'a', 300 ), 'nm_draw_scrub' => '1' ) );
+novamotion_test_eq( array( $novamotion_guard['nm_draw_duration'], $novamotion_guard['nm_draw_dir'], strlen( $novamotion_guard['nm_draw_target'] ), $novamotion_guard['nm_draw_scrub'] ), array( 10, 'in', 120, '1' ), 'draw: the save guard clamps and caps, keeps a valid value and an unknown key as stored' );
+
 $novamotion_failed = $GLOBALS['novamotion_failed'];
 $novamotion_ran    = $GLOBALS['novamotion_ran'];
 echo $novamotion_failed ? "\n$novamotion_failed of $novamotion_ran failed\n" : "\nall $novamotion_ran passed\n";

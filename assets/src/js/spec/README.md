@@ -72,6 +72,15 @@ each one applies, `when`). Types: `enum` (one of the choices), `number` /
 | `scroll.relative` | `nm_sfx_relative` | Scroll Effects: `viewport` or `page` |
 | `scroll.sticky.*` | `nm_sticky*` | Sticky |
 | `scroll.velocity.on` / `.max` | `nm_velocity_skew` / `_max` | Scroll Speed |
+| `draw.on` | `nm_draw` | SVG Draw: the master switch (`true` / `false`). Nothing below plays while it is off |
+| `draw.start` | `nm_draw_start` | `view` (default) or `load` |
+| `draw.dir` | `nm_draw_dir` | `in` (default), `out` or `in-out` |
+| `draw.duration` · `draw.delay` | `nm_draw_duration`, `nm_draw_delay` | Seconds: duration 0.1–10 (1.5), delay 0–10 (0) |
+| `draw.ease` | `nm_draw_ease` | `smooth` (default), `in-out`, `expo`, `sharp`, `overshoot`, `elastic`, `bounce`, `linear` |
+| `draw.stagger` | `nm_draw_stagger` | Seconds between paths, 0–2; 0 is off |
+| `draw.fill` | `nm_draw_fill` | `none` (default) or `fade` |
+| `draw.once` | `nm_draw_once` | `true` (default) plays once; `false` draws again each time it enters |
+| `draw.target` | `nm_draw_target` | CSS selector for the shapes, at most 120 characters, no tags, quotes, `;` or braces. Empty draws every shape in the element |
 | `off` | `nm_off` | the eye: `{ "loop": "yes" }` — effects hidden, and the value that shows each again |
 | `mobile_off` | `nm_mobile_off` | bool |
 | `preview` | `nm_editor_preview` | bool (Live Preview in Editor) |
