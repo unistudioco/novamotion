@@ -1,6 +1,6 @@
 /**
  * What NovaMotion Pro adds, shown sparingly inside the Motion panel (D-42,
- * D-52): in the Add list, each in its own category, dimmed with a "Pro" badge
+ * D-52): in the Add list, each in its own category, dimmed with a small crown (D-59)
  * on the right; pressed, a short line about it and a link to read more.
  * Nothing here opens by itself, nothing is a locked control, and nothing is
  * shown outside NovaMotion's own panel.

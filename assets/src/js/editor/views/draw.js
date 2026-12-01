@@ -18,7 +18,7 @@
  *   - the engine reports shapes with no stroke (`data-nm-draw-skipped`): fill-
  *     only artwork has no outline to draw.
  *
- * Below, one Pro-badged entry (D-42): scroll-scrubbed draw, Motion Path and
+ * Below, one entry marked with the Pro crown (D-42, D-59): scroll-scrubbed draw, Motion Path and
  * morph — a short line and a link, shown only while the config lists it
  * (`pro.teasers`, which NovaMotion Pro empties).
  *
@@ -29,7 +29,7 @@ import { __, _n, sprintf } from '../../lib/i18n.js';
 import { controlsOf, selected, write } from '../elementor.js';
 import { rows } from '../fields.js';
 import { registerEffectKind, registerView } from '../registry.js';
-import { ROWS, btn, t } from '../ui.js';
+import { PRO_MARK, ROWS, btn, t } from '../ui.js';
 import { teasers, proUrl } from '../pro-teasers.js';
 import { displaySettings } from '../../attributes/settings.js';
 import { values } from '../../attributes/draw.js';
@@ -170,7 +170,7 @@ function viewTemplate() {
 			<template x-if="drawTeaser"><div class="nm-panel__group nm-panel__group--pro">
 				<div class="nm-panel__teaser" :class="{ 'is-open': teaser === drawTeaser.id }">
 					<button type="button" class="nm-panel__pick nm-panel__pick--pro" aria-disabled="true" :aria-expanded="teaser === drawTeaser.id" @click="teaser = teaser === drawTeaser.id ? '' : drawTeaser.id">
-						<span class="nm-panel__item-icon" x-html="ico( drawTeaser.icon )"></span><span class="nm-panel__item-name" x-text="drawTeaser.label"></span><span class="nm-panel__badge">${ t( __( 'Pro', 'novamotion' ) ) }</span>
+						<span class="nm-panel__item-icon" x-html="ico( drawTeaser.icon )"></span><span class="nm-panel__item-name" x-text="drawTeaser.label"></span>${ PRO_MARK() }
 					</button>
 					<template x-if="teaser === drawTeaser.id"><div class="nm-panel__teaser-body">
 						<p x-text="drawTeaser.summary"></p>

@@ -722,9 +722,10 @@ test( 'Scroll Effects view: opened by adding it from the Add list; the rows with
 	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__row', { hasText: 'Speed' } ).locator( 'input[type="text"]' ).press( 'Enter' );
 	await until( ( i ) => 7 === Number( elementor.getContainer( i ).settings.get( 'nm_sfx_y_speed' ) ), 'speed 7', BOX );
 	eq( await text( 0 ), 'Vertical · Up · speed 7 · 0–100%', 'the summary follows' );
-	// One Pro entry: a badge, a short line on request, a link; nothing written.
+	// One Pro entry: a crown, a short line on request, a link; nothing written.
 	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__group--pro .nm-panel__item-name' ).allTextContents(), [ 'Scroll Keyframes' ], 'the Pro entry' );
-	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__badge' ).count(), 1, 'with its badge' );
+	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser .nm-panel__pro[role="img"][aria-label="Pro"]' ).count(), 1, 'with its crown, named "Pro"' );
+	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser' ).evaluate( ( r ) => /\bpro\b/i.test( r.querySelector( '.nm-panel__pick' ).innerText ) ), false, 'and no text "PRO"' );
 	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser-body' ).count(), 0, 'closed until pressed' );
 	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser .nm-panel__pick' ).click( FORCE );
 	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser-body a' ).getAttribute( 'href' ), 'https://novamotion.unistudio.co/pro/', 'the link' );
@@ -789,11 +790,12 @@ test( 'SVG Draw view: opened by adding it from the Add list; a switch that write
 	await setSettings( DIMG, { nm_draw: '' } );
 	await until( () => ! document.querySelector( '[data-nm-view="draw"] .nm-panel__note--warn' ), 'no note once Draw is off', null, 12000 );
 
-	// One Pro entry: a badge, a short line on request, a link; nothing written.
+	// One Pro entry: a crown, a short line on request, a link; nothing written.
 	await openPanel( DRAW );
 	await panel( 'd.go( "draw" );' );
 	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__group--pro .nm-panel__item-name' ).allTextContents(), [ 'Scroll-scrubbed draw / Motion Path / Morph' ], 'the Pro entry' );
-	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__badge' ).count(), 1, 'with its badge' );
+	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__teaser .nm-panel__pro[role="img"][aria-label="Pro"]' ).count(), 1, 'with its crown, named "Pro"' );
+	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__teaser' ).evaluate( ( r ) => /\bpro\b/i.test( r.querySelector( '.nm-panel__pick' ).innerText ) ), false, 'and no text "PRO"' );
 	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__teaser-body' ).count(), 0, 'closed until pressed' );
 	await page.locator( '[data-nm-view="draw"] .nm-panel__teaser .nm-panel__pick' ).click( FORCE );
 	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__teaser-body a' ).getAttribute( 'href' ), 'https://novamotion.unistudio.co/pro/', 'the link' );
@@ -892,7 +894,7 @@ test( 'Add list: copy and remove effects still cover Scroll Effects and SVG Draw
 
 const PRO_ADD = [ 'Create with AI', 'Custom', 'Leave', 'Motion Path', 'Morph', 'Keyframes', 'Cursor Effects', 'Scroll Keyframes', 'Scroll Draw', 'Scroll Pin', 'Horizontal Track', 'Text on Scroll', 'Image Distortion', 'Page Background' ];
 
-test( 'Add list: Pro effects sit dimmed in their categories with a PRO badge on the right; no separate Pro group', async () => {
+test( 'Add list: Pro effects sit dimmed in their categories with a Pro crown on the right (D-59); no separate Pro group', async () => {
 	await openPanel( PLAIN );
 	await panel( 'd.go( "add" );' );
 	const list = await addList();
@@ -907,30 +909,57 @@ test( 'Add list: Pro effects sit dimmed in their categories with a PRO badge on 
 	eq( pro( 'Scroll' ), [ 'Scroll Keyframes', 'Scroll Draw', 'Scroll Pin', 'Horizontal Track', 'Text on Scroll', 'Image Distortion', 'Page Background' ], 'Scroll' );
 	eq( await page.locator( '.nm-panel__group--pro' ).count(), 0, 'the old bottom group is gone' );
 	eq( list.flatMap( ( g ) => g.items ).filter( ( n ) => n.startsWith( 'pro:' ) ).map( ( n ) => n.slice( 4 ) ).filter( ( n ) => ! PRO_ADD.includes( n ) ), [], 'and nothing else is Pro' );
-	// Each: dimmed, aria-disabled but focusable, a badge on its right.
+	// Each: dimmed, aria-disabled but focusable, a crown on its right (D-59).
 	const rows = page.locator( '.nm-panel__pick--pro' );
 	eq( await rows.count(), PRO_ADD.length, 'fourteen Pro entries' );
-	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__badge' ).count(), PRO_ADD.length, 'each with a badge' );
+	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__pro' ).count(), PRO_ADD.length, 'each with a crown' );
+	eq( await page.locator( '.nm-panel__badge' ).count(), 0, 'and no text badge anywhere' );
+	eq( await rows.first().getByRole( 'img', { name: 'Pro', exact: true } ).count(), 1, 'the crown’s accessible name is "Pro"' );
 	const traits = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__pick--pro' ) ].map( ( b ) => {
 		const name = b.querySelector( '.nm-panel__item-name' );
-		const badge = b.querySelector( '.nm-panel__badge' );
+		const icon = b.querySelector( '.nm-panel__item-icon' );
+		const crown = b.querySelector( '.nm-panel__pro' );
+		const cs = getComputedStyle( crown );
+		const box = crown.getBoundingClientRect();
+		const label = name.getBoundingClientRect();
+		// What the crown is really painted with: its own opacity times every ancestor's, up to the panel.
+		let painted = 1;
+		for ( let el = crown; el && el.id !== 'nm-panel'; el = el.parentElement ) painted *= Number( getComputedStyle( el ).opacity );
 		return {
 			disabled: b.disabled,
 			aria: b.getAttribute( 'aria-disabled' ),
 			expanded: b.getAttribute( 'aria-expanded' ),
-			opacity: Number( getComputedStyle( name ).opacity ),
-			badge: badge.textContent.trim().toUpperCase(),
-			badgeOpacity: Number( getComputedStyle( badge ).opacity ),
-			right: badge.getBoundingClientRect().left >= name.getBoundingClientRect().right - 1,
+			labelOpacity: Number( getComputedStyle( name ).opacity ),
+			iconOpacity: Number( getComputedStyle( icon ).opacity ),
+			painted,
+			text: crown.textContent.trim(),
+			rowText: b.innerText.trim(),
+			role: crown.getAttribute( 'role' ),
+			label: crown.getAttribute( 'aria-label' ),
+			title: crown.getAttribute( 'title' ) || crown.dataset.nmTip || '',
+			size: [ box.width, box.height ],
+			right: box.left >= label.right - 1,
+			centred: Math.abs( ( box.top + box.height / 2 ) - ( label.top + label.height / 2 ) ) <= 1,
+			gradient: /linear-gradient/.test( cs.backgroundImage ) && 4 === ( cs.backgroundImage.match( /rgb\(/g ) || [] ).length,
+			masked: ( cs.maskImage || cs.webkitMaskImage ) && 'none' !== ( cs.maskImage || cs.webkitMaskImage ),
+			boxless: 'rgba(0, 0, 0, 0)' === cs.backgroundColor && '0px' === cs.borderTopWidth && '0px' === cs.borderTopLeftRadius && '0px' === cs.paddingLeft && 'none' === cs.boxShadow,
 			tabindex: b.tabIndex,
 		};
 	} ) );
-	ok( traits.every( ( t ) => ! t.disabled && 'true' === t.aria && 'false' === t.expanded && t.opacity < 1 && 'PRO' === t.badge && 1 === t.badgeOpacity && t.right && t.tabindex >= 0 ), 'dimmed, aria-disabled, focusable, badge on the right: ' + JSON.stringify( traits[ 0 ] ) );
+	ok( traits.every( ( t ) => ! t.disabled && 'true' === t.aria && 'false' === t.expanded && t.labelOpacity < 1 && t.iconOpacity < 1 && t.tabindex >= 0 ), 'dimmed, aria-disabled, focusable: ' + JSON.stringify( traits[ 0 ] ) );
+	ok( traits.every( ( t ) => 1 === t.painted ), 'the label and the icon dim, the crown keeps full colour: ' + JSON.stringify( traits[ 0 ].painted ) );
+	ok( traits.every( ( t ) => '' === t.text && ! /\bpro\b/i.test( t.rowText ) ), 'no text "PRO" is visible: ' + JSON.stringify( traits[ 0 ].rowText ) );
+	ok( traits.every( ( t ) => 'img' === t.role && 'Pro' === t.label && 'Pro' === t.title ), 'named "Pro" for assistive technology and as a tooltip' );
+	ok( traits.every( ( t ) => t.size[ 0 ] >= 14 && t.size[ 0 ] <= 16 && t.size[ 1 ] >= 14 && t.size[ 1 ] <= 16 ), 'about 14-16px: ' + JSON.stringify( traits[ 0 ].size ) );
+	ok( traits.every( ( t ) => t.right && t.centred ), 'on the right of the label, centred with it' );
+	ok( traits.every( ( t ) => t.gradient && t.masked && t.boxless ), 'the four-stop gradient cut to the crown by a mask; no fill, border, radius or shadow of its own: ' + JSON.stringify( [ traits[ 0 ].gradient, traits[ 0 ].masked, traits[ 0 ].boxless ] ) );
 	// Free entries are not dimmed.
 	eq( await page.evaluate( () => Number( getComputedStyle( document.querySelector( '.nm-panel__pick:not(.nm-panel__pick--pro) .nm-panel__item-name' ) ).opacity ) ), 1, 'free entries are plain' );
 	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'nothing open by itself' );
-	// The Add list as a whole (scrolled to its start, then to its end), the panel as tall as the window.
-	if ( SHOTS ) {
+	// The Add list as a whole (scrolled to its start, then to its end), the panel as tall as the window,
+	// in both themes (the crown's gradient reads on the light and the dark panel).
+	for ( const theme of SHOTS ? [ 'light', 'dark' ] : [] ) {
+		await setTheme( theme );
 		await page.evaluate( () => {
 			// The screenshot shows the free plugin: leave out the test-only probe's entry.
 			[ ...document.querySelectorAll( '.nm-panel__entry' ) ].filter( ( e ) => /Probe Wiggle/.test( e.textContent ) ).forEach( ( e ) => {
@@ -941,17 +970,17 @@ test( 'Add list: Pro effects sit dimmed in their categories with a PRO badge on 
 			r.style.height = ( innerHeight - 16 ) + 'px';
 		} );
 		await pause( 200 );
+		await page.evaluate( () => document.querySelector( '.nm-panel__body' ).scrollTo( 0, 0 ) );
+		await shot( 'panel-add-pro-top', '.nm-panel' );
+		await page.evaluate( () => document.querySelector( '.nm-panel__body' ).scrollTo( 0, 99999 ) );
+		await pause( 150 );
+		await shot( 'panel-add-pro-bottom', '.nm-panel' );
+		await page.evaluate( () => {
+			const r = document.querySelector( '.nm-panel' );
+			r.style.top = '';
+			r.style.height = '';
+		} );
 	}
-	await page.evaluate( () => document.querySelector( '.nm-panel__body' ).scrollTo( 0, 0 ) );
-	await shot( 'panel-add-pro-top', '.nm-panel' );
-	await page.evaluate( () => document.querySelector( '.nm-panel__body' ).scrollTo( 0, 99999 ) );
-	await pause( 150 );
-	await shot( 'panel-add-pro-bottom', '.nm-panel' );
-	await page.evaluate( () => {
-		const r = document.querySelector( '.nm-panel' );
-		r.style.top = '';
-		r.style.height = '';
-	} );
 	// A Container has the free Timeline under Sequence, and Keyframes beside it.
 	await openPanel( BOX );
 	await panel( 'd.go( "add" );' );
@@ -1076,12 +1105,12 @@ test( 'Add list: a Pro kind registered with the id of a teaser replaces it by th
 	await load();
 } );
 
-test( 'Pro teasers: badge, a short preview on request and a link — none when Pro is active', async () => {
+test( 'Pro teasers: crown, a short preview on request and a link — none when Pro is active', async () => {
 	await openPanel( PLAIN );
 	await panel( 'd.go( "add" );' );
 	const names = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__pick--pro .nm-panel__item-name' ) ].map( ( n ) => n.textContent.trim() ) );
 	eq( names, PRO_ADD, 'the teasers, in the Add list’s order' );
-	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__badge' ).count(), PRO_ADD.length, 'each with its badge' );
+	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__pro' ).count(), PRO_ADD.length, 'each with its crown' );
 	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'nothing open by itself' );
 	await page.locator( '.nm-panel__teaser .nm-panel__pick', { hasText: 'Create with AI' } ).click( FORCE );
 	const body = page.locator( '.nm-panel__teaser-body' );
@@ -2930,7 +2959,8 @@ wp( 'post', 'meta', 'update', String( parityId ), '_elementor_template_type', 'w
 wp( 'post', 'meta', 'update', String( parityId ), '_elementor_data', JSON.stringify( PARITY ) );
 
 const browser = await chromium.launch();
-ctx = await browser.newContext( { viewport: { width: 1600, height: 1000 } } );
+// NOVAMOTION_DSF=2 for sharp screenshots (--shots); the tests themselves run at 1.
+ctx = await browser.newContext( { viewport: { width: 1600, height: 1000 }, deviceScaleFactor: Number( process.env.NOVAMOTION_DSF || 1 ) } );
 page = await ctx.newPage();
 const errors = [];
 // Elementor's own React development warnings and blocked outside requests are not ours.

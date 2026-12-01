@@ -12,7 +12,7 @@
  * range. Switching a row writes its stored keys (`nm_sfx_{row}`) and turns the
  * master `nm_scroll_fx` on; the master stays on when the last row goes off —
  * the effect is in the list until it is removed there.
- * Below the rows, one "Scroll Keyframes" entry with a Pro badge (D-42): a
+ * Below the rows, one "Scroll Keyframes" entry marked with the Pro crown (D-42, D-59): a
  * short line and a link, shown only while the config lists it
  * (`pro.teasers`, which NovaMotion Pro empties).
  *
@@ -27,7 +27,7 @@ import { __, sprintf } from '../../lib/i18n.js';
 import { controlsOf, optionLabel, selected, write } from '../elementor.js';
 import { rows } from '../fields.js';
 import { registerEffectKind, registerView } from '../registry.js';
-import { ROWS, btn, t } from '../ui.js';
+import { PRO_MARK, ROWS, btn, t } from '../ui.js';
 import { teasers, proUrl } from '../pro-teasers.js';
 import { displaySettings } from '../../attributes/settings.js';
 import { rows as activeRows } from '../../attributes/scroll-effects.js';
@@ -163,7 +163,7 @@ function viewTemplate() {
 			<template x-if="sfxTeaser"><div class="nm-panel__group nm-panel__group--pro">
 				<div class="nm-panel__teaser" :class="{ 'is-open': teaser === sfxTeaser.id }">
 					<button type="button" class="nm-panel__pick nm-panel__pick--pro" aria-disabled="true" :aria-expanded="teaser === sfxTeaser.id" @click="teaser = teaser === sfxTeaser.id ? '' : sfxTeaser.id">
-						<span class="nm-panel__item-icon" x-html="ico( sfxTeaser.icon )"></span><span class="nm-panel__item-name" x-text="sfxTeaser.label"></span><span class="nm-panel__badge">${ t( __( 'Pro', 'novamotion' ) ) }</span>
+						<span class="nm-panel__item-icon" x-html="ico( sfxTeaser.icon )"></span><span class="nm-panel__item-name" x-text="sfxTeaser.label"></span>${ PRO_MARK() }
 					</button>
 					<template x-if="teaser === sfxTeaser.id"><div class="nm-panel__teaser-body">
 						<p x-text="sfxTeaser.summary"></p>

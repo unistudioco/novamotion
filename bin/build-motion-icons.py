@@ -35,6 +35,12 @@ motion-path (Phosphor's `path`; `path` here is the easing curve) and
 horizontal-track; scroll-effects is Phosphor's hand-withdraw. scroll-text is
 the ns-framework drawing.
 
+crown-simple is the exception: the "regular" weight, so it reads as an outline
+(1px at 16px). It is the Pro marker (D-59), shown through a CSS mask over a
+gradient (.nm-panel__pro in panel.css) rather than as an icon() in
+currentColor; the same one-path conversion applies (arc flags and rotations
+are not scaled, everything else is divided by 16).
+
 WHAT IT DOES TO EACH SVG
 
 - Keeps the shapes, in currentColor, so an icon takes the colour of the text

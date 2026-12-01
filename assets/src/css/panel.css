@@ -1532,11 +1532,11 @@ body.nm-panel-moving #elementor-panel {
 	border-radius: 7px;
 }
 
-/* ── NovaMotion Pro, in the Add list's categories (D-42, D-52) ─────────────
-   Dimmed, with a "Pro" badge on the right; pressed, one line and a link
+/* ── NovaMotion Pro, in the Add list's categories (D-42, D-52, D-59) ───────
+   Dimmed, with a small crown on the right; pressed, one line and a link
    under the row. Never a control that looks usable and is not: the row is
    aria-disabled yet focusable (it opens the line), and dimmed by its icon and
-   name so the badge stays plain. */
+   name so the crown keeps its full colour. */
 
 /* One Add entry: its button, and a Pro entry's line under it. */
 .nm-panel__entry {
@@ -1558,16 +1558,22 @@ body.nm-panel-moving #elementor-panel {
 	flex: 1;
 }
 
-.nm-panel__badge {
+/* The Pro marker (D-59): Phosphor's crown-simple, regular weight, an outline,
+   in the gradient of the settings screen's Get Pro button (admin.css,
+   #nm-pro-grad: bottom left to top right). A gradient background cut by the
+   crown as a mask, so there is no <defs> id to collide or to define once per
+   document: the panel can sit in Elementor's own document or beside it, in
+   the light or the dark UI theme, and it needs no colour from either. No
+   background, border or box of its own. Its name is the aria-label and title
+   ("Pro"), never text. */
+.nm-panel__pro {
 	flex: none;
-	padding: 1px 6px;
-	border-radius: 999px;
-	background: var(--nm-panel-tab-on);
-	color: var(--nm-panel-accent-text);
-	font-size: 9.5px;
-	font-weight: 600;
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
+	display: block;
+	width: 16px;
+	height: 16px;
+	background: linear-gradient(to top right, #f08a3c, #e0559a 40%, #8b6cf0 72%, #2065f5);
+	-webkit-mask: url("../icons/crown-simple.svg") center / contain no-repeat;
+	mask: url("../icons/crown-simple.svg") center / contain no-repeat;
 }
 
 .nm-panel__teaser-body {
