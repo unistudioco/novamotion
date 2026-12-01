@@ -17,11 +17,12 @@ export const SECTIONS = [
 ];
 
 /**
- * The mark in the header tile: a placeholder (a star with two trails) until the
- * final logo is chosen. It is the only place the mark is drawn; swap this one
- * SVG (it takes its colour from the tile's `color`).
+ * The mark in the header tile: the NovaMotion loop on its lime tile (D-48, D-49),
+ * same artwork as assets/images/novamotion-icon.svg with colours from the
+ * --nm-admin-brand tokens. It is the only place the mark is drawn in the admin
+ * app; the clipPath id is unique to this page.
  */
-const LOGO = '<svg class="nm-ic" style="--nm-is:24px" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M15.5 3.5l1.9 4.6 4.6 1.9-4.6 1.9-1.9 4.6-1.9-4.6-4.6-1.9 4.6-1.9z"/><rect x="2" y="13.5" width="8" height="2" rx="1"/><rect x="4" y="17.5" width="6" height="2" rx="1"/></svg>';
+const LOGO = '<svg class="nm-logo" width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false"><rect width="48" height="48" rx="12" fill="var(--nm-admin-brand)"/><g clip-path="url(#nm-logo-clip)"><path d="M39.6128 27C39.4465 26.8162 36.644 23.7687 32.0865 21.9137C31.8178 19.6287 30.949 17.5512 29.574 15.95C27.6403 13.69 24.849 12.5 21.5003 12.5C14.8053 12.5 10.4615 18.4738 10.2803 18.7275C10.0482 19.0512 9.95423 19.4539 10.019 19.8469C10.0839 20.2399 10.3021 20.5911 10.6259 20.8231C10.9496 21.0552 11.3523 21.1491 11.7453 21.0843C12.1383 21.0195 12.4894 20.8012 12.7215 20.4775C12.7565 20.4225 16.3315 15.5 21.5003 15.5C23.9815 15.5 25.9315 16.3063 27.2978 17.8975C28.0309 18.7699 28.5604 19.7948 28.8478 20.8975C27.6082 20.6322 26.3441 20.499 25.0765 20.5C21.7015 20.5 18.8528 21.3912 16.8453 23.0787C15.0378 24.5987 14.0003 26.7225 14.0003 28.9062C14.0003 32.1825 16.4303 35.5 21.0765 35.5C27.5678 35.5 31.369 30.465 32.0603 25.1963C34.0376 26.1578 35.8387 27.4458 37.3878 29.0063C37.516 29.1643 37.6751 29.2946 37.8553 29.3892C38.0356 29.4838 38.2332 29.5407 38.4361 29.5565C38.639 29.5723 38.8431 29.5466 39.0358 29.4811C39.2285 29.4155 39.4058 29.3114 39.557 29.1751C39.7081 29.0388 39.83 28.8731 39.9151 28.6882C40.0002 28.5033 40.0468 28.303 40.052 28.0995C40.0572 27.896 40.021 27.6936 39.9454 27.5046C39.8699 27.3156 39.7567 27.1439 39.6128 27ZM27.0465 29.7175C26.0115 30.9875 24.1365 32.5 21.0765 32.5C18.2603 32.5 17.0003 30.695 17.0003 28.9062C17.0003 26.3025 19.5278 23.5 25.0765 23.5C26.4566 23.5037 27.8296 23.698 29.1565 24.0775C29.0303 26.18 28.2765 28.2075 27.0465 29.7175Z" fill="var(--nm-admin-brand-ink)"/></g><defs><clipPath id="nm-logo-clip"><rect width="32" height="32" fill="white" transform="translate(8 8)"/></clipPath></defs></svg>';
 
 /** Small icons for the toast and its close button (stroke, drawn here, no icon font). */
 const ICONS = {
