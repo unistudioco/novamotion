@@ -1,5 +1,10 @@
 /**
- * The SVG Draw view of the Motion panel: one line with a switch that, when on,
+ * SVG Draw in the Motion panel: an effect kind of the Add list (Appear group,
+ * after Text Effects), and the view it opens. Adding it from the list writes
+ * the master key (`nm_draw`) and opens the view; it is a row of the Effects
+ * list like any other (the eye, remove), named "SVG Draw" and how it starts.
+ *
+ * The view: one line with a switch that, when on,
  * reads as a summary ("In view · Draw in · 1.5 s · stagger 0.1") and opens
  * Start, Direction, Duration, Delay, Easing, Stagger, Fill, Play Once and the
  * Target Selector. Switching it writes the stored key `nm_draw`; the rows
@@ -18,13 +23,13 @@
  * (`pro.teasers`, which NovaMotion Pro empties).
  *
  * Registered through the panel's own extension points (registry.js
- * registerView and registerSection), like an extension's views.
+ * registerEffectKind and registerView), like an extension's.
  */
 import { __, _n, sprintf } from '../../lib/i18n.js';
 import { controlsOf, selected, write } from '../elementor.js';
 import { rows } from '../fields.js';
-import { registerSection, registerView } from '../registry.js';
-import { ROWS, btn, q, t } from '../ui.js';
+import { registerEffectKind, registerView } from '../registry.js';
+import { ROWS, btn, t } from '../ui.js';
 import { teasers, proUrl } from '../pro-teasers.js';
 import { displaySettings } from '../../attributes/settings.js';
 import { values } from '../../attributes/draw.js';
@@ -59,6 +64,16 @@ export function summaryOf( v ) {
 	return parts.join( ' · ' );
 }
 
+/** The effect's name in the Effects list: "SVG Draw · In view · Draw in" (the first two parts of the summary). */
+function effectName( c ) {
+	const v = vocab();
+	// Read as if it were on, so a hidden effect (the eye) keeps its name.
+	const s = c && v ? displaySettings( c, { nm_draw: 'yes' } ) : null;
+	const own = s && values( v, s );
+	const label = __( 'SVG Draw', 'novamotion' );
+	return own ? [ label ].concat( summaryOf( own ).split( ' · ' ).slice( 0, 2 ) ).join( ' · ' ) : label;
+}
+
 /** The element as drawn in the canvas, or null. */
 const canvasEl = ( c ) => c?.view?.el || null;
 
@@ -78,10 +93,6 @@ function skippedShapes( c ) {
 /** What the view and the list entry share. */
 function data() {
 	return {
-		get drawSupported() {
-			this.rev; // eslint-disable-line no-unused-expressions
-			return !! controlsOf( selected() ).nm_draw;
-		},
 		get drawOn() {
 			this.rev; // eslint-disable-line no-unused-expressions
 			const c = selected();
@@ -100,9 +111,6 @@ function data() {
 		get drawRows() {
 			this.rev; // eslint-disable-line no-unused-expressions
 			return this.drawOn ? rows( selected(), KEYS ) : [];
-		},
-		get drawMeta() {
-			return this.drawOn ? __( 'on', 'novamotion' ) : '';
 		},
 		get drawNotes() {
 			this.rev; // eslint-disable-line no-unused-expressions
@@ -161,19 +169,19 @@ function viewTemplate() {
 			</section>
 			<template x-if="drawTeaser"><div class="nm-panel__group nm-panel__group--pro">
 				<div class="nm-panel__teaser" :class="{ 'is-open': teaser === drawTeaser.id }">
-					<button type="button" class="nm-panel__pick" :aria-expanded="teaser === drawTeaser.id" @click="teaser = teaser === drawTeaser.id ? '' : drawTeaser.id">
+					<button type="button" class="nm-panel__pick nm-panel__pick--pro" aria-disabled="true" :aria-expanded="teaser === drawTeaser.id" @click="teaser = teaser === drawTeaser.id ? '' : drawTeaser.id">
 						<span class="nm-panel__item-icon" x-html="ico( drawTeaser.icon )"></span><span class="nm-panel__item-name" x-text="drawTeaser.label"></span><span class="nm-panel__badge">${ t( __( 'Pro', 'novamotion' ) ) }</span>
 					</button>
 					<template x-if="teaser === drawTeaser.id"><div class="nm-panel__teaser-body">
-						<p x-text="drawTeaser.text"></p>
-						<a class="nm-panel__teaser-link" :href="drawProUrl" target="_blank" rel="noopener noreferrer">${ t( __( 'See NovaMotion Pro', 'novamotion' ) ) }</a>
+						<p x-text="drawTeaser.summary"></p>
+						<a class="nm-panel__teaser-link" :href="drawProUrl" target="_blank" rel="noopener noreferrer">${ t( __( 'Get Pro', 'novamotion' ) ) }</a>
 					</div></template>
 				</div>
 			</div></template>
 		</div>`;
 }
 
-/** Register the view and its entry on the panel's list. */
+/** Register the effect kind (the Add list's entry) and its view. */
 export function registerDrawView() {
 	registerView( VIEW, {
 		template: viewTemplate(),
@@ -189,11 +197,15 @@ export function registerDrawView() {
 		},
 	} );
 
-	registerSection( 'list', {
-		template: `<template x-if="drawSupported"><section class="nm-panel__section nm-panel__section--tight">
-			<button type="button" class="nm-panel__item nm-panel__draw-open" @click="go( ${ q( VIEW ) } )">
-				<span class="nm-panel__item-icon" x-html="ico( 'path' )"></span><span class="nm-panel__item-name">${ t( __( 'SVG Draw', 'novamotion' ) ) }</span><span class="nm-panel__item-meta" x-text="drawMeta"></span>
-			</button>
-		</section></template>`,
+	registerEffectKind( 'draw', {
+		label: __( 'SVG Draw', 'novamotion' ),
+		group: 'appear',
+		key: 'nm_draw',
+		icon: () => 'path',
+		name: effectName,
+		// Start, Direction, Duration, Delay, Easing, Stagger, Fill, Play Once, Target.
+		owns: ( name ) => name.startsWith( 'nm_draw' ),
+		// Its editor is the view above, not a list of rows.
+		view: VIEW,
 	} );
 }

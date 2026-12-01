@@ -136,6 +136,8 @@ async function until( fn, what, arg, timeout = 6000 ) {
 }
 
 const pause = ( ms ) => page.waitForTimeout( ms );
+/** A Pro entry is aria-disabled (it is not an effect you can add) yet opens its line: Playwright would not press it without this. */
+const FORCE = { force: true };
 /**
  * Undo the last step. Elementor closes a settings command's history step
  * after a short debounce, so an undo straight after an edit would undo the
@@ -178,6 +180,17 @@ async function effectNames( expected ) {
 	}
 	return listed();
 }
+
+/**
+ * The Add list as drawn: each group (its heading, '' for the top) with its
+ * entries by name; a dimmed Pro entry reads "pro:Name".
+ */
+const addList = () => page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__body > .nm-panel__group' ) ].map( ( g ) => ( {
+	head: g.querySelector( '.nm-panel__group-head' )?.textContent.trim() || '',
+	items: [ ...g.querySelectorAll( '.nm-panel__entry' ) ].map( ( e ) => ( e.classList.contains( 'nm-panel__teaser' ) ? 'pro:' : '' ) + e.querySelector( '.nm-panel__item-name' ).textContent.trim() ),
+} ) ) );
+/** The free entries of one Add group. */
+const addGroup = async ( head ) => ( ( await addList() ).find( ( g ) => g.head === head )?.items || [] ).filter( ( n ) => ! n.startsWith( 'pro:' ) );
 
 /** Select an element, wait for its controls, open the panel (on an effect, when named). */
 async function openPanel( id, effect ) {
@@ -348,7 +361,7 @@ test( 'Edit: Add effect › Fade in adds an entrance, its editor opens, Remove t
 	await until( () => 'add' === Alpine.$data( document.querySelector( '.nm-panel' ) ).view, 'the Add list' );
 	const groups = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__group-head' ) ].map( ( n ) => n.textContent.trim() ) );
 	ok( [ 'Appear', 'Loop', 'Interaction', 'Scroll' ].every( ( g ) => groups.includes( g ) ), 'the Add groups: ' + groups.join( ', ' ) );
-	ok( ! groups.includes( 'Sequence' ), 'a widget cannot be a Timeline: no Sequence group' );
+	eq( await addGroup( 'Sequence' ), [], 'a widget cannot be a Timeline: nothing to add under Sequence (Keyframes there is a dimmed Pro entry)' );
 	await shot( 'panel-add', '.nm-panel' );
 	await page.locator( '.nm-panel__pick', { hasText: 'Fade in' } ).click();
 	await until( ( i ) => 'reveal' === elementor.getContainer( i ).settings.get( 'nm_type' ) && 'fade' === elementor.getContainer( i ).settings.get( 'nm_effect' ), 'the entrance written', PLAIN );
@@ -626,11 +639,7 @@ test( 'Layering: Elementor’s Publish menu opens above the panel; docked, the c
 test( 'Probe: its effect kind is in the Add list, adds, edits with its own row type, and its preset is listed', async () => {
 	await openPanel( PLAIN );
 	await panel( 'd.go( "add" );' );
-	const scroll = await page.evaluate( () => {
-		const g = [ ...document.querySelectorAll( '.nm-panel__group' ) ].find( ( n ) => 'Scroll' === n.querySelector( '.nm-panel__group-head' )?.textContent.trim() );
-		return g ? [ ...g.querySelectorAll( '.nm-panel__item-name' ) ].map( ( n ) => n.textContent.trim() ) : [];
-	} );
-	eq( scroll, [ 'Sticky', 'Scroll Speed', 'Probe Wiggle' ], 'the Scroll group' );
+	eq( await addGroup( 'Scroll' ), [ 'Sticky', 'Scroll Speed', 'Scroll Effects', 'Probe Wiggle' ], 'the Scroll group' );
 	ok( await page.locator( '.nm-panel__pick', { hasText: 'Probe Wiggle' } ).locator( 'circle' ).count() === 1, 'its own icon (registerIcon)' );
 	await page.locator( '.nm-panel__pick', { hasText: 'Probe Wiggle' } ).click();
 	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_probe_on' ), 'the probe on', PLAIN );
@@ -693,10 +702,13 @@ test( 'Probe: a view registered after the panel was built rebuilds it, with a wa
 	eq( await effectNames( [ 'Fade Up' ] ), [ 'Fade Up' ], 'the list after the rebuild' );
 } );
 
-test( 'Scroll Effects view: the rows with a summary, a switch that writes the stored keys, one Pro entry', async () => {
+test( 'Scroll Effects view: opened by adding it from the Add list; the rows with a summary, a switch that writes the stored keys, one Pro entry', async () => {
 	await openPanel( BOX );
-	eq( await page.locator( '.nm-panel__scrollfx-open' ).count(), 1, 'an entry on the list' );
-	await page.locator( '.nm-panel__scrollfx-open' ).click();
+	eq( await effectNames( [] ), [], 'no effects yet' );
+	await panel( 'd.go( "add" );' );
+	await page.locator( '.nm-panel__pick', { hasText: 'Scroll Effects' } ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'the master key on', BOX );
+	eq( await view(), 'scrollfx', 'adding it opens its view' );
 	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__scrollfx' ).count(), 6, 'six fixed rows' );
 	const text = ( n ) => page.locator( '[data-nm-view="scrollfx"] .nm-panel__scrollfx .nm-panel__item-name' ).nth( n ).textContent().then( ( t ) => t.trim() );
 	eq( await text( 0 ), 'Vertical Scroll', 'a row that is off reads as its name' );
@@ -714,28 +726,36 @@ test( 'Scroll Effects view: the rows with a summary, a switch that writes the st
 	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__group--pro .nm-panel__item-name' ).allTextContents(), [ 'Scroll Keyframes' ], 'the Pro entry' );
 	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__badge' ).count(), 1, 'with its badge' );
 	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser-body' ).count(), 0, 'closed until pressed' );
-	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser .nm-panel__pick' ).click();
+	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser .nm-panel__pick' ).click( FORCE );
 	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser-body a' ).getAttribute( 'href' ), 'https://novamotion.unistudio.co/pro/', 'the link' );
 	await shot( 'panel-scroll-effects', '.nm-panel' );
-	// Off again: the last row takes the master with it.
+	// A row off again: its switch only; the effect stays in the list until it is removed there.
 	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__scrollfx .nm-panel__switch' ).nth( 0 ).click();
-	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'all off', BOX );
-	eq( [ await setting( BOX, 'nm_scroll_fx' ), await setting( BOX, 'nm_sfx_y' ) ], [ '', '' ], 'both off' );
-	await setSettings( BOX, { nm_sfx_y_speed: 4 } );
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_sfx_y' ), 'the row off', BOX );
+	eq( await setting( BOX, 'nm_scroll_fx' ), 'yes', 'the master stays on' );
+	await panel( 'd.go( "list" );' );
+	eq( await effectNames( [ 'Scroll Effects' ] ), [ 'Scroll Effects' ], 'listed, with no row on' );
+	await page.locator( '.nm-panel__remove' ).first().click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'removed', BOX );
+	eq( [ await setting( BOX, 'nm_scroll_fx' ), await setting( BOX, 'nm_sfx_y' ), await setting( BOX, 'nm_sfx_y_speed' ) ], [ '', '', 4 ], 'the master off, every row back to its defaults' );
+	eq( await effectNames( [] ), [], 'gone from the list' );
 } );
 
-test( 'SVG Draw view: a switch that writes nm_draw, a one-line summary, the rows, the notes the canvas gives, one Pro entry', async () => {
+test( 'SVG Draw view: opened by adding it from the Add list; a switch that writes nm_draw, a one-line summary, the rows, the notes the canvas gives, one Pro entry', async () => {
 	await openPanel( DRAW );
-	eq( await page.locator( '.nm-panel__draw-open' ).count(), 1, 'an entry on the list' );
-	eq( ( await page.locator( '.nm-panel__draw-open .nm-panel__item-name' ).textContent() ).trim(), 'SVG Draw', 'named SVG Draw' );
-	eq( ( await page.locator( '.nm-panel__draw-open .nm-panel__item-meta' ).textContent() ).trim(), '', 'nothing beside it while off' );
-	await page.locator( '.nm-panel__draw-open' ).click();
-	eq( await view(), 'draw', 'the view opens' );
+	eq( await effectNames( [] ), [], 'no effects yet' );
+	await panel( 'd.go( "add" );' );
+	await page.locator( '.nm-panel__pick', { hasText: 'SVG Draw' } ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'Draw on', DRAW );
+	eq( await view(), 'draw', 'adding it opens its view' );
 	const name = () => page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__item-name' ).textContent().then( ( x ) => x.trim() );
+	// The switch in the view: off keeps the values and drops it from the list; on brings it back.
+	await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__effect .nm-panel__switch' ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'Draw off', DRAW );
 	eq( await name(), 'SVG Draw', 'off: its name' );
 	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__row' ).count(), 0, 'off: no rows' );
 	await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__effect .nm-panel__switch' ).click();
-	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'Draw on', DRAW );
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'Draw on again', DRAW );
 	await until( () => /In view · Draw in · 1\.5 s/.test( document.querySelector( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__item-name' )?.textContent || '' ), 'the summary' );
 	eq( await name(), 'In view · Draw in · 1.5 s', 'on: the summary' );
 	const labels = await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__row .nm-panel__label' ).allTextContents().catch( () => [] );
@@ -749,8 +769,10 @@ test( 'SVG Draw view: a switch that writes nm_draw, a one-line summary, the rows
 	await until( () => /stagger 0\.1/.test( document.querySelector( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__item-name' )?.textContent || '' ), 'the summary follows' );
 	eq( await name(), 'In view · Draw in · 1.5 s · stagger 0.1', 'the summary after a change' );
 	await panel( 'd.go( "list" );' );
-	eq( ( await page.locator( '.nm-panel__draw-open .nm-panel__item-meta' ).textContent() ).trim(), 'on', 'the list says it is on' );
-	await panel( 'd.go( "draw" );' );
+	eq( await effectNames( [ 'SVG Draw · In view · Draw in' ] ), [ 'SVG Draw · In view · Draw in' ], 'the list names it and how it starts' );
+	// Pressing its row opens the view again.
+	await page.locator( '.nm-panel__effect .nm-panel__item' ).first().click();
+	eq( await view(), 'draw', 'its row opens the view' );
 
 	// The canvas tells the panel what it drew: a shape with no stroke is skipped, and the note says so.
 	const note = page.locator( '[data-nm-view="draw"] .nm-panel__note--warn' );
@@ -773,7 +795,7 @@ test( 'SVG Draw view: a switch that writes nm_draw, a one-line summary, the rows
 	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__group--pro .nm-panel__item-name' ).allTextContents(), [ 'Scroll-scrubbed draw / Motion Path / Morph' ], 'the Pro entry' );
 	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__badge' ).count(), 1, 'with its badge' );
 	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__teaser-body' ).count(), 0, 'closed until pressed' );
-	await page.locator( '[data-nm-view="draw"] .nm-panel__teaser .nm-panel__pick' ).click();
+	await page.locator( '[data-nm-view="draw"] .nm-panel__teaser .nm-panel__pick' ).click( FORCE );
 	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__teaser-body a' ).getAttribute( 'href' ), 'https://novamotion.unistudio.co/pro/', 'the link' );
 	await shot( 'panel-svg-draw', '.nm-panel' );
 
@@ -785,16 +807,246 @@ test( 'SVG Draw view: a switch that writes nm_draw, a one-line summary, the rows
 	await setSettings( DRAW, { nm_draw_stagger: 0 } );
 } );
 
-// ── NovaMotion Pro in the panel (D-42) ─────────────────────────────────────
+// ── Scroll Effects and SVG Draw in the Add list (D-52) ──────────────────────
+
+test( 'Add list: Scroll Effects (Scroll) and SVG Draw (Appear, after Text Effects) are entries like the others; no separate sections; they list, hide and remove like them', async () => {
+	await openPanel( PLAIN );
+	// Not sections of the Effects list any more.
+	eq( await page.locator( '.nm-panel__scrollfx-open, .nm-panel__draw-open' ).count(), 0, 'no separate Scroll Effects or SVG Draw entry on the list' );
+	eq( await page.locator( '.nm-panel__body .nm-panel__section-title' ).allTextContents().then( ( l ) => l.map( ( x ) => x.trim() ) ), [ 'Effects' ], 'one section: Effects' );
+	await panel( 'd.go( "add" );' );
+	eq( await addGroup( 'Appear' ), [ 'Fade in', 'Rise in', 'Text Effects', 'SVG Draw' ], 'SVG Draw: Appear, after Text Effects' );
+	eq( await addGroup( 'Scroll' ), [ 'Sticky', 'Scroll Speed', 'Scroll Effects', 'Probe Wiggle' ], 'Scroll Effects: Scroll, beside Sticky and Scroll Speed' );
+	ok( ! ( await addGroup( 'Loop' ) ).some( ( n ) => /Scroll|Draw/.test( n ) ), 'and in no other group' );
+
+	// Adding is like the other kinds: the master key on, the effect's own view.
+	await page.locator( '.nm-panel__pick', { hasText: 'SVG Draw' } ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'Draw on', PLAIN );
+	eq( await view(), 'draw', 'SVG Draw opens its view' );
+	await panel( 'd.go( "add" );' );
+	await page.locator( '.nm-panel__pick', { hasText: 'Scroll Effects' } ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'Scroll Effects on', PLAIN );
+	eq( await view(), 'scrollfx', 'Scroll Effects opens its view' );
+	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__scrollfx .nm-panel__switch' ).nth( 0 ).click();
+	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__scrollfx .nm-panel__switch' ).nth( 3 ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_sfx_y' ) && 'yes' === elementor.getContainer( i ).settings.get( 'nm_sfx_blur' ), 'two rows on', PLAIN );
+
+	// In the Effects list as rows with a summary.
+	await panel( 'd.go( "list" );' );
+	eq( await effectNames( [ 'Scroll Effects · Vertical, Blur', 'SVG Draw · In view · Draw in' ] ), [ 'Scroll Effects · Vertical, Blur', 'SVG Draw · In view · Draw in' ], 'both listed with a summary' );
+	await shot( 'panel-effects-scroll-draw', '.nm-panel' );
+	// Added once: the Add list says so.
+	await panel( 'd.go( "add" );' );
+	for ( const label of [ 'SVG Draw', 'Scroll Effects' ] ) {
+		const pick = page.locator( '.nm-panel__pick', { hasText: label } );
+		ok( await pick.isDisabled(), label + ' is greyed out once added' );
+		eq( await pick.getAttribute( 'title' ), 'Already added', 'and says why' );
+	}
+	await panel( 'd.go( "list" );' );
+
+	// The eye hides, with nm_off remembering, and shows again.
+	const row = ( name ) => page.locator( '.nm-panel__effect', { hasText: name } );
+	await row( 'Scroll Effects' ).locator( '.nm-panel__eye' ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'Scroll Effects hidden', PLAIN );
+	eq( await setting( PLAIN, 'nm_off' ), 'scrollfx:yes', 'nm_off remembers how to switch it back on' );
+	eq( await setting( PLAIN, 'nm_sfx_y' ), 'yes', 'its rows keep their settings' );
+	eq( await effectNames( [ 'off:Scroll Effects · Vertical, Blur', 'SVG Draw · In view · Draw in' ] ), [ 'off:Scroll Effects · Vertical, Blur', 'SVG Draw · In view · Draw in' ], 'listed as hidden, name kept' );
+	await row( 'Scroll Effects' ).locator( '.nm-panel__eye' ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'shown again', PLAIN );
+	await row( 'SVG Draw' ).locator( '.nm-panel__eye' ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_draw' ) && 'draw:yes' === elementor.getContainer( i ).settings.get( 'nm_off' ), 'SVG Draw hidden', PLAIN );
+	await row( 'SVG Draw' ).locator( '.nm-panel__eye' ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ) && '' === elementor.getContainer( i ).settings.get( 'nm_off' ), 'SVG Draw shown again', PLAIN );
+
+	// Pressing a row opens its view.
+	await row( 'Scroll Effects' ).locator( '.nm-panel__item' ).click();
+	eq( await view(), 'scrollfx', 'the row opens Scroll Effects' );
+	await panel( 'd.go( "list" );' );
+
+	// Remove: every setting it owns back to its default.
+	await row( 'Scroll Effects' ).locator( '.nm-panel__remove' ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'Scroll Effects removed', PLAIN );
+	eq( [ await setting( PLAIN, 'nm_sfx_y' ), await setting( PLAIN, 'nm_sfx_blur' ) ], [ '', '' ], 'its rows are off again' );
+	await row( 'SVG Draw' ).locator( '.nm-panel__remove' ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'SVG Draw removed', PLAIN );
+	eq( await effectNames( [] ), [], 'the list is empty again' );
+} );
+
+test( 'Add list: copy and remove effects still cover Scroll Effects and SVG Draw from the Effects list’s footer', async () => {
+	await setSettings( BOX, { nm_scroll_fx: 'yes', nm_sfx_fade: 'yes', nm_draw: 'yes', nm_draw_dir: 'out' } );
+	await openPanel( BOX );
+	ok( await page.locator( '.nm-panel__copy' ).isEnabled(), 'Copy is on' );
+	await page.locator( '.nm-panel__copy' ).click();
+	const clip = await page.evaluate( () => elementorCommon.storage.get( 'novaMotionClipboard' ) );
+	eq( [ clip.spec.scroll.effects.map( ( e ) => e.type ), clip.spec.draw.dir ], [ [ 'fade' ], 'out' ], 'the clipboard holds both' );
+	await openPanel( PLAIN );
+	await page.locator( '.nm-panel__paste' ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ) && 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'pasted', PLAIN );
+	eq( await effectNames( [ 'Scroll Effects · Transparency', 'SVG Draw · In view · Draw out' ] ), [ 'Scroll Effects · Transparency', 'SVG Draw · In view · Draw out' ], 'both are in the pasted element’s list' );
+	await page.evaluate( ( i ) => window.novaMotion.clipboard.reset( [ elementor.getContainer( i ) ] ), PLAIN );
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ) && '' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'removed', PLAIN );
+	eq( await effectNames( [] ), [], 'Remove effects takes both off' );
+} );
+
+// ── NovaMotion Pro in the panel (D-42, D-52) ───────────────────────────────
+
+const PRO_ADD = [ 'Create with AI', 'Custom', 'Leave', 'Keyframes', 'Cursor Effects', 'Scroll Animation', 'Scroll Pin', 'Horizontal Scroll', 'Text on Scroll', 'Image Distortion', 'Page Background' ];
+
+test( 'Add list: Pro effects sit dimmed in their categories with a PRO badge on the right; no separate Pro group', async () => {
+	await openPanel( PLAIN );
+	await panel( 'd.go( "add" );' );
+	const list = await addList();
+	eq( list.map( ( g ) => g.head ), [ '', 'Appear', 'Loop', 'Sequence', 'Interaction', 'Scroll' ], 'the groups: Create with AI on top, then the categories (no NovaMotion Pro group)' );
+	const pro = ( head ) => list.find( ( g ) => g.head === head ).items.filter( ( n ) => n.startsWith( 'pro:' ) ).map( ( n ) => n.slice( 4 ) );
+	eq( pro( '' ), [ 'Create with AI' ], 'top level' );
+	eq( pro( 'Appear' ), [ 'Custom', 'Leave' ], 'Appear' );
+	eq( list.find( ( g ) => g.head === 'Appear' ).items, [ 'Fade in', 'Rise in', 'Text Effects', 'SVG Draw', 'pro:Custom', 'pro:Leave' ], 'after the free ones' );
+	eq( pro( 'Loop' ), [], 'Loop has none' );
+	eq( pro( 'Sequence' ), [ 'Keyframes' ], 'Sequence: Keyframes (the free Timeline is not duplicated)' );
+	eq( pro( 'Interaction' ), [ 'Cursor Effects' ], 'Interaction' );
+	eq( pro( 'Scroll' ), [ 'Scroll Animation', 'Scroll Pin', 'Horizontal Scroll', 'Text on Scroll', 'Image Distortion', 'Page Background' ], 'Scroll' );
+	eq( await page.locator( '.nm-panel__group--pro' ).count(), 0, 'the old bottom group is gone' );
+	eq( list.flatMap( ( g ) => g.items ).filter( ( n ) => n.startsWith( 'pro:' ) ).map( ( n ) => n.slice( 4 ) ).filter( ( n ) => ! PRO_ADD.includes( n ) ), [], 'and nothing else is Pro' );
+	// Each: dimmed, aria-disabled but focusable, a badge on its right.
+	const rows = page.locator( '.nm-panel__pick--pro' );
+	eq( await rows.count(), 11, 'eleven Pro entries' );
+	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__badge' ).count(), 11, 'each with a badge' );
+	const traits = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__pick--pro' ) ].map( ( b ) => {
+		const name = b.querySelector( '.nm-panel__item-name' );
+		const badge = b.querySelector( '.nm-panel__badge' );
+		return {
+			disabled: b.disabled,
+			aria: b.getAttribute( 'aria-disabled' ),
+			expanded: b.getAttribute( 'aria-expanded' ),
+			opacity: Number( getComputedStyle( name ).opacity ),
+			badge: badge.textContent.trim().toUpperCase(),
+			badgeOpacity: Number( getComputedStyle( badge ).opacity ),
+			right: badge.getBoundingClientRect().left >= name.getBoundingClientRect().right - 1,
+			tabindex: b.tabIndex,
+		};
+	} ) );
+	ok( traits.every( ( t ) => ! t.disabled && 'true' === t.aria && 'false' === t.expanded && t.opacity < 1 && 'PRO' === t.badge && 1 === t.badgeOpacity && t.right && t.tabindex >= 0 ), 'dimmed, aria-disabled, focusable, badge on the right: ' + JSON.stringify( traits[ 0 ] ) );
+	// Free entries are not dimmed.
+	eq( await page.evaluate( () => Number( getComputedStyle( document.querySelector( '.nm-panel__pick:not(.nm-panel__pick--pro) .nm-panel__item-name' ) ).opacity ) ), 1, 'free entries are plain' );
+	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'nothing open by itself' );
+	// The Add list as a whole (scrolled to its start, then to its end), the panel as tall as the window.
+	if ( SHOTS ) {
+		await page.evaluate( () => {
+			// The screenshot shows the free plugin: leave out the test-only probe's entry.
+			[ ...document.querySelectorAll( '.nm-panel__entry' ) ].filter( ( e ) => /Probe Wiggle/.test( e.textContent ) ).forEach( ( e ) => {
+				e.style.display = 'none';
+			} );
+			const r = document.querySelector( '.nm-panel' );
+			r.style.top = '8px';
+			r.style.height = ( innerHeight - 16 ) + 'px';
+		} );
+		await pause( 200 );
+	}
+	await page.evaluate( () => document.querySelector( '.nm-panel__body' ).scrollTo( 0, 0 ) );
+	await shot( 'panel-add-pro-top', '.nm-panel' );
+	await page.evaluate( () => document.querySelector( '.nm-panel__body' ).scrollTo( 0, 99999 ) );
+	await pause( 150 );
+	await shot( 'panel-add-pro-bottom', '.nm-panel' );
+	await page.evaluate( () => {
+		const r = document.querySelector( '.nm-panel' );
+		r.style.top = '';
+		r.style.height = '';
+	} );
+	// A Container has the free Timeline under Sequence, and Keyframes beside it.
+	await openPanel( BOX );
+	await panel( 'd.go( "add" );' );
+	eq( ( await addList() ).find( ( g ) => 'Sequence' === g.head ).items, [ 'Timeline', 'pro:Keyframes' ], 'Sequence on a Container: the free Timeline, then Keyframes' );
+} );
+
+test( 'Add list: pressing a Pro entry opens one line and the Get Pro link under it, again closes it; keys work; search filters them; nothing is written', async () => {
+	await openPanel( PLAIN );
+	await panel( 'd.go( "add" );' );
+	const entry = ( name ) => page.locator( '.nm-panel__entry.nm-panel__teaser', { hasText: name } );
+	const button = ( name ) => entry( name ).locator( '.nm-panel__pick--pro' );
+	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'closed to begin with' );
+	await button( 'Scroll Pin' ).click( FORCE );
+	eq( await button( 'Scroll Pin' ).getAttribute( 'aria-expanded' ), 'true', 'expanded' );
+	const body = entry( 'Scroll Pin' ).locator( '.nm-panel__teaser-body' );
+	ok( ( await body.locator( 'p' ).textContent() ).trim().length > 20, 'a line about it' );
+	const link = body.locator( 'a' );
+	eq( [ await link.textContent().then( ( x ) => x.trim() ), await link.getAttribute( 'href' ), await link.getAttribute( 'target' ), await link.getAttribute( 'rel' ) ], [ 'Get Pro', 'https://novamotion.unistudio.co/pro/', '_blank', 'noopener noreferrer' ], 'the Get Pro link: the settings screen’s address, a new tab' );
+	// Under its row, in its own category.
+	ok( await page.evaluate( () => {
+		const b = document.querySelector( '.nm-panel__teaser-body' ).getBoundingClientRect();
+		const r = document.querySelector( '.nm-panel__pick--pro[aria-expanded="true"]' ).getBoundingClientRect();
+		return b.top >= r.bottom - 1 && b.top - r.bottom < 12;
+	} ), 'the preview sits right under the row' );
+	await shot( 'panel-add-pro-preview', '.nm-panel' );
+	// Another one: only one at a time. The same again: closed.
+	await button( 'Page Background' ).click( FORCE );
+	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 1, 'one open at a time' );
+	eq( await button( 'Scroll Pin' ).getAttribute( 'aria-expanded' ), 'false', 'the first closed' );
+	await button( 'Page Background' ).click( FORCE );
+	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'a second press closes it' );
+	eq( await button( 'Page Background' ).getAttribute( 'aria-expanded' ), 'false', 'aria-expanded follows' );
+	// Keyboard: focus, Enter opens, Enter closes; Space too.
+	await button( 'Leave' ).focus();
+	await page.keyboard.press( 'Enter' );
+	eq( await button( 'Leave' ).getAttribute( 'aria-expanded' ), 'true', 'Enter opens' );
+	ok( await page.evaluate( () => document.activeElement?.classList.contains( 'nm-panel__pick--pro' ) ), 'focus stays on the row' );
+	await page.keyboard.press( 'Enter' );
+	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'Enter closes' );
+	await page.keyboard.press( 'Space' );
+	eq( await button( 'Leave' ).getAttribute( 'aria-expanded' ), 'true', 'Space opens' );
+	await page.keyboard.press( 'Space' );
+	// Leaving the list closes it for good.
+	await button( 'Custom' ).click( FORCE );
+	await panel( 'd.go( "list" ); d.go( "add" );' );
+	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'closed again on coming back' );
+	// Pressing a Pro entry writes nothing and adds nothing.
+	eq( [ await setting( PLAIN, 'nm_type' ), await setting( PLAIN, 'nm_loop_on' ), await setting( PLAIN, 'nm_sticky' ) ], [ '', '', '' ], 'nothing written' );
+	eq( await view(), 'add', 'and the Add list stays' );
+	// The search box filters them too.
+	await page.locator( '.nm-panel__search input' ).fill( 'scroll' );
+	const found = ( await addList() ).flatMap( ( g ) => g.items );
+	ok( found.length > 0 && found.every( ( n ) => /scroll/i.test( n ) ), 'only the matches: ' + found.join( ', ' ) );
+	eq( found.filter( ( n ) => n.startsWith( 'pro:' ) ), [ 'pro:Scroll Animation', 'pro:Scroll Pin', 'pro:Horizontal Scroll', 'pro:Text on Scroll' ], 'among them the Pro ones' );
+	await page.locator( '.nm-panel__search input' ).fill( 'keyfr' );
+	eq( await addList(), [ { head: 'Sequence', items: [ 'pro:Keyframes' ] } ], 'a Pro entry alone keeps its category' );
+	await page.locator( '.nm-panel__search input' ).fill( 'zzzz' );
+	eq( ( await page.locator( '.nm-panel__empty' ).textContent() ).trim(), 'Nothing matches', 'no match says so' );
+} );
+
+test( 'Add list: a Pro kind registered with the id of a teaser replaces it by the real entry', async () => {
+	await openPanel( PLAIN );
+	await panel( 'd.go( "add" );' );
+	eq( ( await addList() ).find( ( g ) => 'Interaction' === g.head ).items.slice( -1 ), [ 'pro:Cursor Effects' ], 'the teaser first' );
+	// What NovaMotion Pro does: register the kind (the probe's switch stands in for its controls).
+	await page.evaluate( () => window.novaMotion.panel.registerEffectKind( 'cursor', {
+		label: 'Cursor Effects',
+		group: 'interaction',
+		key: 'nm_probe_on',
+		icon: () => 'probe',
+		owns: ( name ) => 'nm_probe_on' === name,
+		groups: [],
+	} ) );
+	await panel( 'd.go( "list" ); d.go( "add" );' );
+	const interaction = ( await addList() ).find( ( g ) => 'Interaction' === g.head ).items;
+	eq( interaction.filter( ( n ) => /Cursor/.test( n ) ), [ 'Cursor Effects' ], 'the real entry, not dimmed, and the teaser is gone' );
+	eq( await page.locator( '.nm-panel__pick--pro' ).count(), 10, 'the other ten stay' );
+	await page.locator( '.nm-panel__pick', { hasText: 'Cursor Effects' } ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_probe_on' ), 'the real kind adds', PLAIN );
+	await panel( 'd.go( "list" );' );
+	// The probe's own kind answers to the same switch, so both are listed.
+	eq( await effectNames( [ 'Probe Wiggle', 'Cursor Effects' ] ), [ 'Probe Wiggle', 'Cursor Effects' ], 'and is listed' );
+	// Leave the page clean for the next test: the kind cannot be unregistered.
+	await openEditor();
+	await load();
+} );
 
 test( 'Pro teasers: badge, a short preview on request and a link — none when Pro is active', async () => {
 	await openPanel( PLAIN );
 	await panel( 'd.go( "add" );' );
-	const names = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__group--pro .nm-panel__item-name' ) ].map( ( n ) => n.textContent.trim() ) );
-	eq( names, [ 'Create with AI', 'Customize an effect', 'Keyframes' ], 'the teasers' );
-	eq( await page.locator( '.nm-panel__group--pro .nm-panel__badge' ).count(), 3, 'each with its badge' );
+	const names = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__pick--pro .nm-panel__item-name' ) ].map( ( n ) => n.textContent.trim() ) );
+	eq( names, PRO_ADD, 'the teasers, in the Add list’s order' );
+	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__badge' ).count(), 11, 'each with its badge' );
 	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'nothing open by itself' );
-	await page.locator( '.nm-panel__teaser .nm-panel__pick', { hasText: 'Create with AI' } ).click();
+	await page.locator( '.nm-panel__teaser .nm-panel__pick', { hasText: 'Create with AI' } ).click( FORCE );
 	const body = page.locator( '.nm-panel__teaser-body' );
 	ok( ( await body.locator( 'p' ).textContent() ).trim().length > 20, 'a short preview' );
 	eq( await body.locator( 'a' ).getAttribute( 'href' ), 'https://novamotion.unistudio.co/pro/', 'the link' );
@@ -802,7 +1054,9 @@ test( 'Pro teasers: badge, a short preview on request and a link — none when P
 	eq( await setting( PLAIN, 'nm_type' ), '', 'pressing one writes nothing' );
 	await shot( 'panel-teaser', '.nm-panel' );
 	await page.locator( '.nm-panel__search input' ).fill( 'keyfr' );
-	eq( await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__group--pro .nm-panel__item-name' ) ].map( ( n ) => n.textContent.trim() ) ), [ 'Keyframes' ], 'search narrows them too' );
+	eq( await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__pick--pro .nm-panel__item-name' ) ].map( ( n ) => n.textContent.trim() ) ), [ 'Keyframes' ], 'search narrows them too' );
+	// The address comes from the PHP boot data (ProLink::url()): the same as the settings screen.
+	eq( await page.evaluate( () => window.novaMotion.config.pro.url ), 'https://novamotion.unistudio.co/pro/', 'the boot data carries the Pro address' );
 	// With Pro active (the probe empties the list through novamotion_editor_config).
 	wp( 'option', 'update', 'novamotion_probe_hide_teasers', '1' );
 	try {
@@ -810,7 +1064,8 @@ test( 'Pro teasers: badge, a short preview on request and a link — none when P
 		await load();
 		await openPanel( PLAIN );
 		await panel( 'd.go( "add" );' );
-		eq( await page.locator( '.nm-panel__group--pro' ).count(), 0, 'no teasers with Pro active' );
+		eq( await page.locator( '.nm-panel__pick--pro' ).count(), 0, 'no teasers with Pro active' );
+		eq( ( await addList() ).map( ( g ) => g.head ), [ 'Appear', 'Loop', 'Interaction', 'Scroll' ], 'only the free groups remain' );
 	} finally {
 		wp( 'option', 'delete', 'novamotion_probe_hide_teasers' );
 	}
@@ -2498,7 +2753,7 @@ if ( SHOTS ) {
 			await panel( 'd.go( "add" );' );
 			await pause( 300 );
 			await shot( 'panel-add', '.nm-panel' );
-			await page.locator( '.nm-panel__teaser .nm-panel__pick', { hasText: 'Create with AI' } ).click();
+			await page.locator( '.nm-panel__teaser .nm-panel__pick', { hasText: 'Create with AI' } ).click( FORCE );
 			await page.locator( '.nm-panel__teaser-body' ).scrollIntoViewIfNeeded();
 			await pause( 300 );
 			await shot( 'panel-teaser', '.nm-panel' );

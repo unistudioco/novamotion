@@ -1532,9 +1532,22 @@ body.nm-panel-moving #elementor-panel {
 	border-radius: 7px;
 }
 
-/* ── NovaMotion Pro, at the end of the Add list (D-42) ─────────────────────
-   A name and a "Pro" badge; pressed, one line about it and a link. Never a
-   control that looks usable and is not. */
+/* ── NovaMotion Pro, in the Add list's categories (D-42, D-52) ─────────────
+   Dimmed, with a "Pro" badge on the right; pressed, one line and a link
+   under the row. Never a control that looks usable and is not: the row is
+   aria-disabled yet focusable (it opens the line), and dimmed by its icon and
+   name so the badge stays plain. */
+
+/* One Add entry: its button, and a Pro entry's line under it. */
+.nm-panel__entry {
+	display: flex;
+	flex-direction: column;
+}
+
+.nm-panel__pick--pro .nm-panel__item-icon,
+.nm-panel__pick--pro .nm-panel__item-name {
+	opacity: 0.55;
+}
 
 .nm-panel__teaser {
 	display: flex;

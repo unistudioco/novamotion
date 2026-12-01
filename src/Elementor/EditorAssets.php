@@ -10,6 +10,7 @@ declare( strict_types = 1 );
 
 namespace NovaMotion\Elementor;
 
+use NovaMotion\Admin\ProLink;
 use NovaMotion\Spec;
 use NovaMotion\Support\Assets;
 use NovaMotion\Support\Easing;
@@ -53,12 +54,6 @@ final class EditorAssets {
 	 * The canvas script's handle.
 	 */
 	public const CANVAS = 'novamotion-canvas';
-
-	/**
-	 * Where NovaMotion Pro is described (D-30). The panel's few Pro teasers
-	 * link here (D-42).
-	 */
-	private const PRO_URL = 'https://novamotion.unistudio.co/pro/';
 
 	/**
 	 * Whether the handle is registered.
@@ -168,12 +163,12 @@ final class EditorAssets {
 			'easings' => Easing::CURVES,
 			// The Motion Spec's table and vocabulary: novaMotion.spec (assets/src/js/spec/).
 			'spec'    => Spec::describe(),
-			// NovaMotion Pro, shown sparingly at the end of the Add list
-			// (assets/src/js/editor/pro-teasers.js holds their words). `scrollkeyframes`
-			// shows in the Scroll Effects view instead, `drawscrub` in the SVG Draw view.
+			// NovaMotion Pro, shown sparingly inside the panel (D-42, D-52): the
+			// address is the one the settings screen uses (ProLink::url(), empty
+			// when it is hidden), the teasers are listed below.
 			'pro'     => array(
-				'url'     => self::PRO_URL,
-				'teasers' => array( 'ai', 'customize', 'keyframes', 'scrollkeyframes', 'drawscrub' ),
+				'url'     => ProLink::url(),
+				'teasers' => self::pro_teasers(),
 			),
 		);
 
@@ -181,11 +176,130 @@ final class EditorAssets {
 		 * Data for the Motion panel: `window.novaMotion.config` in the editor.
 		 *
 		 * NovaMotion Pro adds what its panel parts need here, and empties
-		 * `pro.teasers` (the Add list's "Pro" entries) while it is active.
+		 * `pro.teasers` (the dimmed "Pro" entries of the Add list) while it is
+		 * active.
 		 *
 		 * @param array<string, mixed> $config The config.
 		 */
 		return self::array_or( apply_filters( 'novamotion_editor_config', $config ), $config );
+	}
+
+	/**
+	 * The Pro features the panel shows, dimmed with a "Pro" badge (D-42, D-52),
+	 * and the single place that lists them.
+	 *
+	 * Each is { id, label, icon, group, summary }: `group` is the Add list
+	 * category it sits in (`appear`, `sequence`, `interaction`, `scroll`, or ''
+	 * for the top of the list); `icon` names one of the panel's own icons;
+	 * `summary` is the one line shown when the entry is pressed. An entry with a
+	 * `where` (`scrollfx`, `draw`) is shown at the end of that view instead of in
+	 * the Add list. Nothing here is a control: pressed, an entry shows its line
+	 * and a link, never a popup, never on its own.
+	 *
+	 * When NovaMotion Pro registers an effect kind with the same id as an entry
+	 * (`novaMotion.panel.registerEffectKind`), the real one replaces the entry;
+	 * with Pro active the whole list is empty (`novamotion_editor_config`).
+	 *
+	 * @return array<int, array<string, string>>
+	 */
+	private static function pro_teasers(): array {
+		return array(
+			array(
+				'id'      => 'ai',
+				'label'   => __( 'Create with AI', 'novamotion' ),
+				'icon'    => 'presets',
+				'group'   => '',
+				'summary' => __( 'Describe the motion you want; the assistant builds it on the page, ready to adjust.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'custom',
+				'label'   => __( 'Custom', 'novamotion' ),
+				'icon'    => 'customize',
+				'group'   => 'appear',
+				'summary' => __( 'Customize an effect: tune where it comes from — distance, scale, rotation, blur and clip — beyond the presets.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'leave',
+				'label'   => __( 'Leave', 'novamotion' ),
+				'icon'    => 'fade',
+				'group'   => 'appear',
+				'summary' => __( 'Animation Out: play an effect as the element leaves, with its own duration, delay and easing.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'keyframes',
+				'label'   => __( 'Keyframes', 'novamotion' ),
+				'icon'    => 'path',
+				'group'   => 'sequence',
+				'summary' => __( 'Move an element through keyframes on the Timeline, with a track per property and curves you draw.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'cursor',
+				'label'   => __( 'Cursor Effects', 'novamotion' ),
+				'icon'    => 'mouse-follow',
+				'group'   => 'interaction',
+				'summary' => __( 'Change the cursor over this element, or show a label or media preview that follows it.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'scrollanim',
+				'label'   => __( 'Scroll Animation', 'novamotion' ),
+				'icon'    => 'scroll',
+				'group'   => 'scroll',
+				'summary' => __( 'Animate any property across the scroll with keyframes and curves, scrubbed by the scrollbar.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'scrollpin',
+				'label'   => __( 'Scroll Pin', 'novamotion' ),
+				'icon'    => 'sticky',
+				'group'   => 'scroll',
+				'summary' => __( 'Pin an element while the page scrolls and play scenes over the pinned stretch.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'hscroll',
+				'label'   => __( 'Horizontal Scroll', 'novamotion' ),
+				'icon'    => 'alternate',
+				'group'   => 'scroll',
+				'summary' => __( 'Pin a container and slide its row sideways while the page scrolls down.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'textscroll',
+				'label'   => __( 'Text on Scroll', 'novamotion' ),
+				'icon'    => 'text-effects',
+				'group'   => 'scroll',
+				'summary' => __( 'Each word of a heading or paragraph reaches its colour as you scroll past it.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'distort',
+				'label'   => __( 'Image Distortion', 'novamotion' ),
+				'icon'    => 'blur',
+				'group'   => 'scroll',
+				'summary' => __( 'Distort an image with the speed of the scroll, and let it settle when the page stops.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'pagebg',
+				'label'   => __( 'Page Background', 'novamotion' ),
+				'icon'    => 'panel',
+				'group'   => 'scroll',
+				'summary' => __( 'Fade the page background to a colour while this container fills the screen, and back as it leaves.', 'novamotion' ),
+			),
+			// Shown inside the Scroll Effects view.
+			array(
+				'id'      => 'scrollkeyframes',
+				'where'   => 'scrollfx',
+				'label'   => __( 'Scroll Keyframes', 'novamotion' ),
+				'icon'    => 'scroll',
+				'group'   => 'scroll',
+				'summary' => __( 'Animate any property across the scroll with keyframes, curves and scenes that pin the element.', 'novamotion' ),
+			),
+			// Shown inside the SVG Draw view.
+			array(
+				'id'      => 'drawscrub',
+				'where'   => 'draw',
+				'label'   => __( 'Scroll-scrubbed draw / Motion Path / Morph', 'novamotion' ),
+				'icon'    => 'morph',
+				'group'   => 'appear',
+				'summary' => __( 'Draw an outline as the page scrolls, send an element along a path, or morph one shape into another.', 'novamotion' ),
+			),
+		);
 	}
 
 	/**

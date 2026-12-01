@@ -12,6 +12,9 @@
  * The kinds are registered with the panel's registry (registry.js), NovaMotion
  * Pro's beside these: what a kind is is documented there.
  *
+ * Scroll Effects and SVG Draw are kinds too, registered with their views
+ * (views/scroll-effects.js, views/draw.js).
+ *
  * Ported from ns-framework assets/src/js/motion-editor/effects.js
  * (@62ac893), free kinds only: Leave (Animation Out), Cursor, Scroll
  * Animation, Scroll Pin, Horizontal Scroll, Text on Scroll, Image Distortion
@@ -19,9 +22,6 @@
  */
 import { __, sprintf } from '../lib/i18n.js';
 import { controlsOf, get, optionLabel, visible, write } from './elementor.js';
-import { displaySettings } from '../attributes/settings.js';
-import { rows as scrollEffectRows } from '../attributes/scroll-effects.js';
-import { values as drawValues } from '../attributes/draw.js';
 import { allKinds, defineAddGroup, addEntry, addList, extraConflict, kindOf, registerEffectKind } from './registry.js';
 
 const prefix = ( ...list ) => ( name ) => list.some( ( p ) => name === p || name.startsWith( p + '_' ) );
@@ -218,16 +218,11 @@ export function effectsOf( c ) {
 }
 
 /**
- * Whether the element has motion to copy or remove: an effect in the list, or
- * a Scroll Effect or SVG Draw (each has a view of its own, views/scroll-effects.js
- * and views/draw.js, not a place in the list).
+ * Whether the element has motion to copy or remove: an effect in the list
+ * (Scroll Effects and SVG Draw are effects of it like the others).
  */
 export function hasMotionSet( c ) {
-	if ( ! c ) return false;
-	if ( effectsOf( c ).length ) return true;
-	const vocab = window.novaMotion?.config?.vocab;
-	const s = vocab ? displaySettings( c ) : null;
-	return !! s && ( Object.keys( scrollEffectRows( vocab, s ) ).length > 0 || null !== drawValues( vocab, s ) );
+	return !! c && effectsOf( c ).length > 0;
 }
 
 /** Whether something on the element pins it (Sticky, or a kind that says so). */

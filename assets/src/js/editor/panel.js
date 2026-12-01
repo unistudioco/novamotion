@@ -136,31 +136,30 @@ function template() {
 		</div>
 		<label class="nm-panel__search">${ icon( 'presets', 14 ) }<input type="search" x-model="query" placeholder="${ t( __( 'Search', 'novamotion' ) ) }" aria-label="${ t( __( 'Search', 'novamotion' ) ) }" @keydown.escape.stop="query ? query = '' : go( 'list' )"></label>
 		<div class="nm-panel__body">
-			<template x-for="g in ( view === 'add' ? addGroups : presetGroups )" :key="g.head">
+			<template x-for="g in ( view === 'add' ? addGroups : presetGroups )" :key="g.id">
 				<div class="nm-panel__group">
-					<div class="nm-panel__group-head" x-text="g.head"></div>
+					<template x-if="g.head"><div class="nm-panel__group-head" x-text="g.head"></div></template>
 					<template x-for="it in g.items" :key="it.key">
-						<button type="button" class="nm-panel__pick" :disabled="it.disabled" :title="it.disabled ? it.why : it.label" @click="pick( it )">
-							<span class="nm-panel__item-icon" x-html="ico( it.icon )"></span><span class="nm-panel__item-name" x-text="it.label"></span>
-						</button>
+						<div class="nm-panel__entry" :class="{ 'nm-panel__teaser': it.pro, 'is-open': it.pro && teaser === it.id }">
+							<template x-if="! it.pro">
+								<button type="button" class="nm-panel__pick" :disabled="it.disabled" :title="it.disabled ? it.why : it.label" @click="pick( it )">
+									<span class="nm-panel__item-icon" x-html="ico( it.icon )"></span><span class="nm-panel__item-name" x-text="it.label"></span>
+								</button>
+							</template>
+							<template x-if="it.pro">
+								<button type="button" class="nm-panel__pick nm-panel__pick--pro" aria-disabled="true" :aria-expanded="teaser === it.id" @click="teaser = teaser === it.id ? '' : it.id">
+									<span class="nm-panel__item-icon" x-html="ico( it.icon )"></span><span class="nm-panel__item-name" x-text="it.label"></span><span class="nm-panel__badge">${ t( __( 'Pro', 'novamotion' ) ) }</span>
+								</button>
+							</template>
+							<template x-if="it.pro && teaser === it.id"><div class="nm-panel__teaser-body">
+								<p x-text="it.summary"></p>
+								<a class="nm-panel__teaser-link" :href="proUrl" target="_blank" rel="noopener noreferrer">${ t( __( 'Get Pro', 'novamotion' ) ) }</a>
+							</div></template>
+						</div>
 					</template>
 				</div>
 			</template>
-			<template x-if="view === 'add' && teasers.length"><div class="nm-panel__group nm-panel__group--pro">
-				<div class="nm-panel__group-head">${ t( __( 'NovaMotion Pro', 'novamotion' ) ) }</div>
-				<template x-for="p in teasers" :key="p.id">
-					<div class="nm-panel__teaser" :class="{ 'is-open': teaser === p.id }">
-						<button type="button" class="nm-panel__pick" :aria-expanded="teaser === p.id" @click="teaser = teaser === p.id ? '' : p.id">
-							<span class="nm-panel__item-icon" x-html="ico( p.icon )"></span><span class="nm-panel__item-name" x-text="p.label"></span><span class="nm-panel__badge">${ t( __( 'Pro', 'novamotion' ) ) }</span>
-						</button>
-						<template x-if="teaser === p.id"><div class="nm-panel__teaser-body">
-							<p x-text="p.text"></p>
-							<a class="nm-panel__teaser-link" :href="proUrl" target="_blank" rel="noopener noreferrer">${ t( __( 'See NovaMotion Pro', 'novamotion' ) ) }</a>
-						</div></template>
-					</div>
-				</template>
-			</div></template>
-			<template x-if="! ( view === 'add' ? addGroups.length || teasers.length : presetGroups.length )"><div class="nm-panel__section"><div class="nm-panel__empty">${ t( __( 'Nothing matches', 'novamotion' ) ) }</div></div></template>
+			<template x-if="! ( view === 'add' ? addGroups : presetGroups ).length"><div class="nm-panel__section"><div class="nm-panel__empty">${ t( __( 'Nothing matches', 'novamotion' ) ) }</div></div></template>
 		</div>
 	</div></template>
 
@@ -352,7 +351,9 @@ function component() {
 		},
 		edit( id ) {
 			this.editing = id;
-			this.go( 'edit' );
+			// A kind with a view of its own (Scroll Effects, SVG Draw) opens that.
+			const own = kindOf( id )?.view;
+			this.go( own && viewOf( own ) ? own : 'edit' );
 		},
 		toggleEffect( id ) {
 			toggle( selected(), id );
@@ -367,7 +368,8 @@ function component() {
 			this.rev; // eslint-disable-line no-unused-expressions
 			const c = selected();
 			const query = this.query.trim().toLowerCase();
-			return addList().map( ( g ) => ( {
+			const groups = addList().map( ( g ) => ( {
+				id: g.id,
 				head: g.head,
 				items: g.items.filter( ( e ) => supports( c, e.kind ) ).map( ( e, i ) => {
 					const kind = kindOf( e.kind );
@@ -384,17 +386,24 @@ function component() {
 						why: clash || ( has ? __( 'Already added', 'novamotion' ) : ( kind.needsText || '' ) ),
 					};
 				} ).filter( ( it ) => ! query || it.label.toLowerCase().includes( query ) ),
-			} ) ).filter( ( g ) => g.items.length );
+			} ) );
+			// NovaMotion Pro's features, dimmed, in their own category (the end of it);
+			// the ones with no category of their own are at the top.
+			const known = groups.map( ( g ) => g.id );
+			const top = { id: '_top', head: '', items: [] };
+			teasers( this.query ).forEach( ( p ) => {
+				const into = known.includes( p.group ) ? groups[ known.indexOf( p.group ) ] : top;
+				into.items.push( Object.assign( { key: 'pro:' + p.id, pro: true, disabled: false }, p ) );
+			} );
+			return [ top ].concat( groups ).filter( ( g ) => g.items.length );
 		},
 		get presetGroups() {
 			const query = this.query.trim().toLowerCase();
 			return presetList().map( ( g ) => ( {
+				id: g.id,
 				head: g.head,
 				items: g.items.filter( ( p ) => ! query || p.label.toLowerCase().includes( query ) ).map( ( p, i ) => Object.assign( { key: g.id + i, disabled: false }, p ) ),
 			} ) ).filter( ( g ) => g.items.length );
-		},
-		get teasers() {
-			return teasers( this.query );
 		},
 		get proUrl() {
 			return proUrl();

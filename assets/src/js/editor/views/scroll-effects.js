@@ -1,11 +1,17 @@
 /**
- * The Scroll Effects view: the six rows (Vertical, Horizontal, Transparency,
- * Blur, Rotate, Scale) of the Scroll tab, in the Motion panel.
+ * Scroll Effects in the Motion panel: an effect kind of the Add list (Scroll
+ * group, beside Sticky and Scroll Speed), and the view it opens: the six rows
+ * (Vertical, Horizontal, Transparency, Blur, Rotate, Scale) of the Scroll tab.
+ *
+ * Adding it from the list switches the master key on (`nm_scroll_fx`) and opens
+ * the view; it is a row of the Effects list like any other (the eye, remove),
+ * named for the rows that are on.
  *
  * Each row is a line with a switch; one that is on reads as a summary
  * ("Vertical · Up · speed 4 · 0–100%") and opens its direction, speed and
- * range. Switching a row writes the stored keys (`nm_sfx_{row}`, and the
- * master `nm_scroll_fx`, which is on while any row is, off when the last goes).
+ * range. Switching a row writes its stored keys (`nm_sfx_{row}`) and turns the
+ * master `nm_scroll_fx` on; the master stays on when the last row goes off —
+ * the effect is in the list until it is removed there.
  * Below the rows, one "Scroll Keyframes" entry with a Pro badge (D-42): a
  * short line and a link, shown only while the config lists it
  * (`pro.teasers`, which NovaMotion Pro empties).
@@ -15,13 +21,13 @@
  * controls themselves, so the panel cannot offer what the controls do not.
  *
  * Registered through the panel's own extension points (registry.js
- * registerView and registerSection), like an extension's views.
+ * registerEffectKind and registerView), like an extension's.
  */
 import { __, sprintf } from '../../lib/i18n.js';
 import { controlsOf, optionLabel, selected, write } from '../elementor.js';
 import { rows } from '../fields.js';
-import { registerSection, registerView } from '../registry.js';
-import { ROWS, btn, q, t } from '../ui.js';
+import { registerEffectKind, registerView } from '../registry.js';
+import { ROWS, btn, t } from '../ui.js';
 import { teasers, proUrl } from '../pro-teasers.js';
 import { displaySettings } from '../../attributes/settings.js';
 import { rows as activeRows } from '../../attributes/scroll-effects.js';
@@ -57,6 +63,21 @@ export function summaryOf( c, id, r ) {
 	return [ shortName( id ), optionLabel( c, 'nm_sfx_' + id + '_dir', r.dir ) || r.dir, speed, r.from + '–' + r.to + '%' ].join( ' · ' );
 }
 
+/**
+ * The effect's name in the Effects list: "Scroll Effects", then the rows that
+ * are on ("Scroll Effects · Vertical, Blur"), read as if the master were on
+ * so that a hidden effect (the eye) keeps its name.
+ */
+function effectName( c ) {
+	const v = vocab();
+	// Read as if the master were on: the rows' conditions need it, and a hidden effect keeps its name.
+	const s = c && v ? displaySettings( c, { nm_scroll_fx: 'yes' } ) : null;
+	const label = __( 'Scroll Effects', 'novamotion' );
+	if ( ! s ) return label;
+	const on = Object.keys( activeRows( v, s ) );
+	return on.length ? label + ' · ' + on.map( shortName ).join( ', ' ) : label;
+}
+
 /** The six rows for an element: id, label, on, summary, and the rows of its editor. */
 function rowsOf( c ) {
 	const v = vocab();
@@ -83,25 +104,13 @@ function data() {
 	return {
 		sfxOpen: '',
 
-		get sfxSupported() {
-			this.rev; // eslint-disable-line no-unused-expressions
-			return !! controlsOf( selected() ).nm_scroll_fx;
-		},
 		get sfxRows() {
 			this.rev; // eslint-disable-line no-unused-expressions
 			return rowsOf( selected() );
 		},
-		get sfxCount() {
-			return this.sfxRows.filter( ( r ) => r.on ).length;
-		},
-		get sfxCountText() {
-			const n = this.sfxCount;
-			/* translators: %d: how many Scroll Effects are on. */
-			return n ? sprintf( __( '%d on', 'novamotion' ), n ) : '';
-		},
 		get sfxShared() {
 			this.rev; // eslint-disable-line no-unused-expressions
-			return this.sfxCount ? rows( selected(), [ 'nm_sfx_relative' ] ) : [];
+			return this.sfxRows.some( ( r ) => r.on ) ? rows( selected(), [ 'nm_sfx_relative' ] ) : [];
 		},
 		get sfxTeaser() {
 			return teasers( '', VIEW ).find( ( p ) => 'scrollkeyframes' === p.id ) || null;
@@ -110,15 +119,13 @@ function data() {
 			return proUrl();
 		},
 
-		/** Switch a row on or off: the row's key, and the master with it. */
+		/** Switch a row on or off: its key; on also turns the master on. */
 		sfxToggle( row ) {
 			const c = selected();
 			if ( ! c ) return;
 			if ( row.on ) {
-				const values = { [ row.key ]: '' };
-				if ( this.sfxRows.every( ( r ) => r.id === row.id || ! r.on ) ) values.nm_scroll_fx = '';
 				if ( this.sfxOpen === row.id ) this.sfxOpen = '';
-				write( c, values );
+				write( c, { [ row.key ]: '' } );
 			} else {
 				this.sfxOpen = row.id;
 				write( c, { nm_scroll_fx: 'yes', [ row.key ]: 'yes' } );
@@ -155,19 +162,19 @@ function viewTemplate() {
 			<template x-if="sfxShared.length"><section class="nm-panel__group nm-panel__group--fields">${ ROWS( 'sfxShared' ) }</section></template>
 			<template x-if="sfxTeaser"><div class="nm-panel__group nm-panel__group--pro">
 				<div class="nm-panel__teaser" :class="{ 'is-open': teaser === sfxTeaser.id }">
-					<button type="button" class="nm-panel__pick" :aria-expanded="teaser === sfxTeaser.id" @click="teaser = teaser === sfxTeaser.id ? '' : sfxTeaser.id">
+					<button type="button" class="nm-panel__pick nm-panel__pick--pro" aria-disabled="true" :aria-expanded="teaser === sfxTeaser.id" @click="teaser = teaser === sfxTeaser.id ? '' : sfxTeaser.id">
 						<span class="nm-panel__item-icon" x-html="ico( sfxTeaser.icon )"></span><span class="nm-panel__item-name" x-text="sfxTeaser.label"></span><span class="nm-panel__badge">${ t( __( 'Pro', 'novamotion' ) ) }</span>
 					</button>
 					<template x-if="teaser === sfxTeaser.id"><div class="nm-panel__teaser-body">
-						<p x-text="sfxTeaser.text"></p>
-						<a class="nm-panel__teaser-link" :href="sfxProUrl" target="_blank" rel="noopener noreferrer">${ t( __( 'See NovaMotion Pro', 'novamotion' ) ) }</a>
+						<p x-text="sfxTeaser.summary"></p>
+						<a class="nm-panel__teaser-link" :href="sfxProUrl" target="_blank" rel="noopener noreferrer">${ t( __( 'Get Pro', 'novamotion' ) ) }</a>
 					</div></template>
 				</div>
 			</div></template>
 		</div>`;
 }
 
-/** Register the view and its entry on the panel's list. */
+/** Register the effect kind (the Add list's entry) and its view. */
 export function registerScrollEffectsView() {
 	registerView( VIEW, {
 		template: viewTemplate(),
@@ -176,12 +183,15 @@ export function registerScrollEffectsView() {
 		onSelect: ( c, changed ) => ( changed ? '' : VIEW ),
 	} );
 
-	registerSection( 'list', {
-		template: `<template x-if="sfxSupported"><section class="nm-panel__section nm-panel__section--tight">
-			<button type="button" class="nm-panel__item nm-panel__scrollfx-open" @click="go( ${ q( VIEW ) } )">
-				<span class="nm-panel__item-icon" x-html="ico( 'scroll' )"></span><span class="nm-panel__item-name">${ t( __( 'Scroll Effects', 'novamotion' ) ) }</span><span class="nm-panel__item-meta" x-text="sfxCountText"></span>
-			</button>
-		</section></template>`,
+	registerEffectKind( 'scrollfx', {
+		label: __( 'Scroll Effects', 'novamotion' ),
+		group: 'scroll',
+		key: 'nm_scroll_fx',
+		icon: () => 'scroll',
+		name: effectName,
+		// The six rows and Relative to: removing it puts them back to their defaults.
+		owns: ( name ) => 'nm_scroll_fx' === name || name.startsWith( 'nm_sfx_' ),
+		// Its editor is the view above, not a list of rows.
+		view: VIEW,
 	} );
 }
-

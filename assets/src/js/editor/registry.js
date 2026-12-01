@@ -9,13 +9,15 @@
  *
  *   registerEffectKind( id, def )      an effect the panel lists, adds, edits and removes
  *       def: { label, group, key, on, active( c ), icon( c ), name( c ), owns( name ),
- *              groups, needs( c ), needsText, playable, add, blockedBy( c ), pins( c ),
+ *              groups, view, needs( c ), needsText, playable, add, blockedBy( c ), pins( c ),
  *              after, listed }
  *         key       the setting that turns it on (or ( c ) => key)
  *         on        the value written to add it ('yes' when not given; or ( c ) => value)
  *         active    whether it is on (else: key is 'yes' and its control shows)
  *         owns      the settings that belong to it (reset when it is removed)
  *         groups    its editor: [ [ heading, [ control names ] ], … ]
+ *         view      a registered view that is its editor instead (Scroll Effects, SVG Draw):
+ *                   adding it, or pressing its row in the Effects list, opens that view
  *         add       more values written when it is added (or ( c ) => values)
  *         blockedBy why it cannot be added next to what is on ('' when it can)
  *         pins      true when it pins the element (Sticky and the Mouse effects clash with it)
@@ -24,6 +26,9 @@
  *       Registering an id that exists extends that kind: `owns` is added to its
  *       own, `groups` may be a function of the kind's groups, the rest replaces.
  *   addEntry( group, { kind, label, icon, values } )   an Add-list entry (values may be ( c ) => values)
+ *       A kind registered with a `group` gets its own entry. NovaMotion Pro's features the free
+ *       plugin only describes (config `pro.teasers`, pro-teasers.js) are shown dimmed in the same
+ *       groups, until a kind with the same id is registered: the real entry replaces the teaser.
  *   registerConflict( kind, ( c, entry ) => reason )   one more reason a kind cannot be added
  *   registerPreset( group, { label, icon, values } )   a Motion preset
  *   registerField( match( name, control ), def )       how a row is drawn
