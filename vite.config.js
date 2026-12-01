@@ -64,6 +64,7 @@ export default defineConfig( {
 				frontend: 'assets/src/js/frontend.js',
 				editor: 'assets/src/js/editor.js',
 				canvas: 'assets/src/js/canvas.js',
+				admin: 'assets/src/js/admin.js',
 			},
 		},
 	},

@@ -9,6 +9,9 @@ declare( strict_types = 1 );
 
 namespace NovaMotion\Admin;
 
+use NovaMotion\Support\Assets;
+use NovaMotion\Support\Translations;
+
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -18,7 +21,7 @@ defined( 'ABSPATH' ) || exit;
  *
  * This class owns the shell: the menu entry, the container, the body class
  * and the boot data. The interface itself (script and styles) is registered
- * in register_script().
+ * in register_script() (the `admin` build entry).
  */
 final class SettingsPage {
 
@@ -99,7 +102,7 @@ final class SettingsPage {
 
 	/**
 	 * Scripts and styles for this screen only. The boot data goes ahead of the
-	 * script as `window.novaMotion.settingsScreen`.
+	 * script as `window.novaMotionSettings`.
 	 *
 	 * @param string $hook_suffix Hook suffix.
 	 */
@@ -110,10 +113,6 @@ final class SettingsPage {
 
 		$handle = self::register_script();
 
-		if ( '' === $handle ) {
-			return;
-		}
-
 		wp_add_inline_script(
 			$handle,
 			'window.novaMotionSettings = ' . wp_json_encode( self::boot_data() ) . ';',
@@ -123,16 +122,23 @@ final class SettingsPage {
 	}
 
 	/**
-	 * Register the screen's script (and styles) and return its handle.
+	 * Register the screen's script and stylesheet (the `admin` build entry,
+	 * Support\Assets) and return the script's handle.
 	 *
-	 * The settings interface (Q-024b) fills this in: register its Vite entry
-	 * (Support\Assets::register) and return the handle. Until then it returns
-	 * '' and the screen is the empty container.
+	 * The script needs WordPress's i18n for its words; its translations are
+	 * found by Support\Translations, as for the editor's.
 	 *
-	 * @return string The script handle, or '' when there is none.
+	 * @return string The script handle.
 	 */
 	private static function register_script(): string {
-		return '';
+		Translations::register();
+
+		$handle = Assets::register( 'admin', array( 'wp-i18n' ) );
+
+		wp_set_script_translations( $handle, 'novamotion', NOVAMOTION_PATH . 'languages' );
+		wp_enqueue_style( $handle );
+
+		return $handle;
 	}
 
 	/**
