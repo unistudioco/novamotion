@@ -67,6 +67,7 @@ final class Plugin {
 		if ( is_admin() ) {
 			Admin\Menu::register();
 			Admin\SettingsPage::register();
+			Admin\ProLink::register();
 		}
 
 		/**

@@ -151,6 +151,7 @@ final class SettingsPage {
 		return array(
 			'restUrl'  => esc_url_raw( rest_url( 'novamotion/v1/' ) ),
 			'nonce'    => wp_create_nonce( 'wp_rest' ),
+			'proUrl'   => ProLink::url(),
 			'locale'   => str_replace( '_', '-', determine_locale() ),
 			'settings' => \NovaMotion\Settings::all(),
 			'defaults' => \NovaMotion\Settings::defaults(),

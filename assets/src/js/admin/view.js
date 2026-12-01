@@ -16,6 +16,18 @@ export const SECTIONS = [
 	{ id: 'data', keys: [ 'delete_data' ] },
 ];
 
+/**
+ * The "Learn more" link of the Pro hint. The address comes from PHP (boot data
+ * `proUrl`, already cleaned, filter `novamotion_pro_url`); without one there is no link.
+ */
+const proLink = () => {
+	const url = ( window.novaMotionSettings || {} ).proUrl;
+	if ( ! url ) {
+		return '';
+	}
+	return ` <a href="${ esc( url ) }" target="_blank" rel="noopener noreferrer">${ esc( __( 'Learn more', 'novamotion' ) ) }<span class="screen-reader-text"> ${ esc( __( '(opens in a new tab)', 'novamotion' ) ) }</span></a>`;
+};
+
 /** A switch row: a real checkbox (role switch), so keyboard and screen readers work. */
 const switchRow = ( key, label, help ) => `
 	<tr>
@@ -100,6 +112,6 @@ export function view() {
 			</button>
 		</p>
 
-		<p class="description nm-pro-hint">${ esc( __( 'Per-device control, page transitions, preloader and site cursor are in NovaMotion Pro.', 'novamotion' ) ) } <a href="#">${ esc( __( 'Learn more', 'novamotion' ) ) }</a></p>
+		<p class="description nm-pro-hint">${ esc( __( 'Per-device control, page transitions, preloader and site cursor are in NovaMotion Pro.', 'novamotion' ) ) }${ proLink() }</p>
 	</form>`;
 }
