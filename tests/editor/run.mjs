@@ -890,7 +890,7 @@ test( 'Add list: copy and remove effects still cover Scroll Effects and SVG Draw
 
 // ── NovaMotion Pro in the panel (D-42, D-52) ───────────────────────────────
 
-const PRO_ADD = [ 'Create with AI', 'Custom', 'Leave', 'Keyframes', 'Cursor Effects', 'Scroll Animation', 'Scroll Pin', 'Horizontal Scroll', 'Text on Scroll', 'Image Distortion', 'Page Background' ];
+const PRO_ADD = [ 'Create with AI', 'Custom', 'Leave', 'Motion Path', 'Morph', 'Keyframes', 'Cursor Effects', 'Scroll Keyframes', 'Scroll Draw', 'Scroll Pin', 'Horizontal Track', 'Text on Scroll', 'Image Distortion', 'Page Background' ];
 
 test( 'Add list: Pro effects sit dimmed in their categories with a PRO badge on the right; no separate Pro group', async () => {
 	await openPanel( PLAIN );
@@ -899,18 +899,18 @@ test( 'Add list: Pro effects sit dimmed in their categories with a PRO badge on 
 	eq( list.map( ( g ) => g.head ), [ '', 'Appear', 'Loop', 'Sequence', 'Interaction', 'Scroll' ], 'the groups: Create with AI on top, then the categories (no NovaMotion Pro group)' );
 	const pro = ( head ) => list.find( ( g ) => g.head === head ).items.filter( ( n ) => n.startsWith( 'pro:' ) ).map( ( n ) => n.slice( 4 ) );
 	eq( pro( '' ), [ 'Create with AI' ], 'top level' );
-	eq( pro( 'Appear' ), [ 'Custom', 'Leave' ], 'Appear' );
-	eq( list.find( ( g ) => g.head === 'Appear' ).items, [ 'Fade in', 'Rise in', 'Text Effects', 'SVG Draw', 'pro:Custom', 'pro:Leave' ], 'after the free ones' );
+	eq( pro( 'Appear' ), [ 'Custom', 'Leave', 'Motion Path', 'Morph' ], 'Appear' );
+	eq( list.find( ( g ) => g.head === 'Appear' ).items, [ 'Fade in', 'Rise in', 'Text Effects', 'SVG Draw', 'pro:Custom', 'pro:Leave', 'pro:Motion Path', 'pro:Morph' ], 'after the free ones' );
 	eq( pro( 'Loop' ), [], 'Loop has none' );
 	eq( pro( 'Sequence' ), [ 'Keyframes' ], 'Sequence: Keyframes (the free Timeline is not duplicated)' );
 	eq( pro( 'Interaction' ), [ 'Cursor Effects' ], 'Interaction' );
-	eq( pro( 'Scroll' ), [ 'Scroll Animation', 'Scroll Pin', 'Horizontal Scroll', 'Text on Scroll', 'Image Distortion', 'Page Background' ], 'Scroll' );
+	eq( pro( 'Scroll' ), [ 'Scroll Keyframes', 'Scroll Draw', 'Scroll Pin', 'Horizontal Track', 'Text on Scroll', 'Image Distortion', 'Page Background' ], 'Scroll' );
 	eq( await page.locator( '.nm-panel__group--pro' ).count(), 0, 'the old bottom group is gone' );
 	eq( list.flatMap( ( g ) => g.items ).filter( ( n ) => n.startsWith( 'pro:' ) ).map( ( n ) => n.slice( 4 ) ).filter( ( n ) => ! PRO_ADD.includes( n ) ), [], 'and nothing else is Pro' );
 	// Each: dimmed, aria-disabled but focusable, a badge on its right.
 	const rows = page.locator( '.nm-panel__pick--pro' );
-	eq( await rows.count(), 11, 'eleven Pro entries' );
-	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__badge' ).count(), 11, 'each with a badge' );
+	eq( await rows.count(), PRO_ADD.length, 'fourteen Pro entries' );
+	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__badge' ).count(), PRO_ADD.length, 'each with a badge' );
 	const traits = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__pick--pro' ) ].map( ( b ) => {
 		const name = b.querySelector( '.nm-panel__item-name' );
 		const badge = b.querySelector( '.nm-panel__badge' );
@@ -956,6 +956,43 @@ test( 'Add list: Pro effects sit dimmed in their categories with a PRO badge on 
 	await openPanel( BOX );
 	await panel( 'd.go( "add" );' );
 	eq( ( await addList() ).find( ( g ) => 'Sequence' === g.head ).items, [ 'Timeline', 'pro:Keyframes' ], 'Sequence on a Container: the free Timeline, then Keyframes' );
+} );
+
+test( 'Icons: no two effects share an icon (Add list, Pro entries, the views’ teasers, the Easing curve button), and each one is drawn', async () => {
+	// Every entry of the Add list on a plain element and on a Container (which also has the
+	// Timeline), then the Pro entries shown inside a view (Scroll Effects, SVG Draw).
+	const seen = [];
+	for ( const id of [ PLAIN, BOX ] ) {
+		await openPanel( id );
+		await panel( 'd.go( "add" );' );
+		seen.push( ...await panel( 'return d.addGroups.flatMap( ( g ) => g.items.map( ( i ) => ( { name: i.label, icon: i.icon, svg: d.ico( i.icon ) } ) ) );' ) );
+	}
+	seen.push( ...await panel( 'return ( window.novaMotion.config.pro.teasers || [] ).filter( ( p ) => p.where ).map( ( p ) => ( { name: p.label, icon: p.icon, svg: d.ico( p.icon ) } ) );' ) );
+	// The Easing row's curve button keeps an icon of its own.
+	await openPanel( HEAD );
+	await panel( 'd.edit( "appear" );' );
+	seen.push( { name: 'Easing: See the curve', icon: 'curve button', svg: await page.locator( '.nm-panel__ctl .nm-panel__btn--box' ).first().evaluate( ( b ) => b.querySelector( 'svg' ).innerHTML ) } );
+	await panel( 'd.go( "list" );' );
+	// The same effect shown twice (Scroll Keyframes in the Add list and inside the Scroll Effects view) has one icon.
+	const byName = new Map();
+	seen.forEach( ( s ) => {
+		const first = byName.get( s.name );
+		if ( first ) eq( [ s.icon, s.svg ], [ first.icon, first.svg ], s.name + ' has the same icon wherever it is shown' );
+		else byName.set( s.name, s );
+	} );
+	// The test-only probe's Wiggle has no drawing and is not an effect that ships.
+	const effects = [ ...byName.values() ].filter( ( s ) => 'Probe Wiggle' !== s.name );
+	ok( effects.length >= 24, 'the whole Add list was read: ' + effects.length + ' effects' );
+	ok( effects.every( ( s ) => /<path[ >]/.test( s.svg ) ), 'every icon is drawn: ' + effects.filter( ( s ) => ! /<path[ >]/.test( s.svg ) ).map( ( s ) => s.name + ' (' + s.icon + ')' ).join( ', ' ) );
+	const dupes = ( key ) => {
+		const by = {};
+		effects.forEach( ( s ) => ( by[ s[ key ] ] = by[ s[ key ] ] || [] ).push( s.name ) );
+		return Object.values( by ).filter( ( names ) => names.length > 1 );
+	};
+	// No exceptions: every effect has an id and a drawing of its own.
+	eq( dupes( 'icon' ), [], 'no two effects share an icon id' );
+	eq( dupes( 'svg' ), [], 'nor a drawing' );
+	eq( byName.get( 'Scroll Effects' ).icon, 'scroll-effects', 'Scroll Effects has its own icon' );
 } );
 
 test( 'Add list: pressing a Pro entry opens one line and the Get Pro link under it, again closes it; keys work; search filters them; nothing is written', async () => {
@@ -1005,9 +1042,9 @@ test( 'Add list: pressing a Pro entry opens one line and the Get Pro link under 
 	await page.locator( '.nm-panel__search input' ).fill( 'scroll' );
 	const found = ( await addList() ).flatMap( ( g ) => g.items );
 	ok( found.length > 0 && found.every( ( n ) => /scroll/i.test( n ) ), 'only the matches: ' + found.join( ', ' ) );
-	eq( found.filter( ( n ) => n.startsWith( 'pro:' ) ), [ 'pro:Scroll Animation', 'pro:Scroll Pin', 'pro:Horizontal Scroll', 'pro:Text on Scroll' ], 'among them the Pro ones' );
+	eq( found.filter( ( n ) => n.startsWith( 'pro:' ) ), [ 'pro:Scroll Keyframes', 'pro:Scroll Draw', 'pro:Scroll Pin', 'pro:Text on Scroll' ], 'among them the Pro ones' );
 	await page.locator( '.nm-panel__search input' ).fill( 'keyfr' );
-	eq( await addList(), [ { head: 'Sequence', items: [ 'pro:Keyframes' ] } ], 'a Pro entry alone keeps its category' );
+	eq( await addList(), [ { head: 'Sequence', items: [ 'pro:Keyframes' ] }, { head: 'Scroll', items: [ 'pro:Scroll Keyframes' ] } ], 'Pro entries alone keep their categories' );
 	await page.locator( '.nm-panel__search input' ).fill( 'zzzz' );
 	eq( ( await page.locator( '.nm-panel__empty' ).textContent() ).trim(), 'Nothing matches', 'no match says so' );
 } );
@@ -1028,7 +1065,7 @@ test( 'Add list: a Pro kind registered with the id of a teaser replaces it by th
 	await panel( 'd.go( "list" ); d.go( "add" );' );
 	const interaction = ( await addList() ).find( ( g ) => 'Interaction' === g.head ).items;
 	eq( interaction.filter( ( n ) => /Cursor/.test( n ) ), [ 'Cursor Effects' ], 'the real entry, not dimmed, and the teaser is gone' );
-	eq( await page.locator( '.nm-panel__pick--pro' ).count(), 10, 'the other ten stay' );
+	eq( await page.locator( '.nm-panel__pick--pro' ).count(), PRO_ADD.length - 1, 'the other thirteen stay' );
 	await page.locator( '.nm-panel__pick', { hasText: 'Cursor Effects' } ).click();
 	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_probe_on' ), 'the real kind adds', PLAIN );
 	await panel( 'd.go( "list" );' );
@@ -1044,7 +1081,7 @@ test( 'Pro teasers: badge, a short preview on request and a link — none when P
 	await panel( 'd.go( "add" );' );
 	const names = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__pick--pro .nm-panel__item-name' ) ].map( ( n ) => n.textContent.trim() ) );
 	eq( names, PRO_ADD, 'the teasers, in the Add list’s order' );
-	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__badge' ).count(), 11, 'each with its badge' );
+	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__badge' ).count(), PRO_ADD.length, 'each with its badge' );
 	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'nothing open by itself' );
 	await page.locator( '.nm-panel__teaser .nm-panel__pick', { hasText: 'Create with AI' } ).click( FORCE );
 	const body = page.locator( '.nm-panel__teaser-body' );
@@ -1054,7 +1091,7 @@ test( 'Pro teasers: badge, a short preview on request and a link — none when P
 	eq( await setting( PLAIN, 'nm_type' ), '', 'pressing one writes nothing' );
 	await shot( 'panel-teaser', '.nm-panel' );
 	await page.locator( '.nm-panel__search input' ).fill( 'keyfr' );
-	eq( await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__pick--pro .nm-panel__item-name' ) ].map( ( n ) => n.textContent.trim() ) ), [ 'Keyframes' ], 'search narrows them too' );
+	eq( await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__pick--pro .nm-panel__item-name' ) ].map( ( n ) => n.textContent.trim() ) ), [ 'Keyframes', 'Scroll Keyframes' ], 'search narrows them too' );
 	// The address comes from the PHP boot data (ProLink::url()): the same as the settings screen.
 	eq( await page.evaluate( () => window.novaMotion.config.pro.url ), 'https://novamotion.unistudio.co/pro/', 'the boot data carries the Pro address' );
 	// With Pro active (the probe empties the list through novamotion_editor_config).

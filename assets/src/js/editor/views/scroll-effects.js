@@ -187,7 +187,7 @@ export function registerScrollEffectsView() {
 		label: __( 'Scroll Effects', 'novamotion' ),
 		group: 'scroll',
 		key: 'nm_scroll_fx',
-		icon: () => 'scroll',
+		icon: () => 'scroll-effects',
 		name: effectName,
 		// The six rows and Relative to: removing it puts them back to their defaults.
 		owns: ( name ) => 'nm_scroll_fx' === name || name.startsWith( 'nm_sfx_' ),

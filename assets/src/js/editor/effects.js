@@ -17,7 +17,7 @@
  *
  * Ported from ns-framework assets/src/js/motion-editor/effects.js
  * (@62ac893), free kinds only: Leave (Animation Out), Cursor, Scroll
- * Animation, Scroll Pin, Horizontal Scroll, Text on Scroll, Image Distortion
+ * Keyframes, Scroll Pin, Horizontal Track, Text on Scroll, Image Distortion
  * and the Custom (Keyframes) entrance are NovaMotion Pro's, registered by it.
  */
 import { __, sprintf } from '../lib/i18n.js';
@@ -133,7 +133,7 @@ export function registerFreeKinds() {
 		label: __( '3D Tilt', 'novamotion' ),
 		group: 'interaction',
 		key: 'nm_mouse_tilt',
-		icon: () => 'morph',
+		icon: () => 'perspective',
 		owns: prefix( 'nm_mouse_tilt' ),
 		groups: [ [ '', [ 'nm_mouse_tilt_max', 'nm_mouse_tilt_scale', 'nm_mouse_tilt_speed', 'nm_mouse_tilt_glare', 'nm_mouse_tilt_depth' ] ] ],
 	} );
@@ -141,7 +141,7 @@ export function registerFreeKinds() {
 		label: __( 'Magnetic', 'novamotion' ),
 		group: 'interaction',
 		key: 'nm_mouse_magnet',
-		icon: () => 'mouse-follow',
+		icon: () => 'magnet',
 		owns: prefix( 'nm_mouse_magnet' ),
 		groups: [ [ '', [ 'nm_mouse_magnet_strength', 'nm_mouse_magnet_reach' ] ] ],
 	} );
@@ -162,7 +162,7 @@ export function registerFreeKinds() {
 		label: __( 'Scroll Speed', 'novamotion' ),
 		group: 'scroll',
 		key: 'nm_velocity_skew',
-		icon: () => 'scroll',
+		icon: () => 'caret-circle-double-down',
 		owns: prefix( 'nm_velocity_skew' ),
 		groups: [ [ '', [ 'nm_velocity_skew_max' ] ] ],
 	} );

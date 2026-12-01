@@ -201,7 +201,7 @@ export function registerDrawView() {
 		label: __( 'SVG Draw', 'novamotion' ),
 		group: 'appear',
 		key: 'nm_draw',
-		icon: () => 'path',
+		icon: () => 'scribble',
 		name: effectName,
 		// Start, Direction, Duration, Delay, Easing, Stagger, Fill, Play Once, Target.
 		owns: ( name ) => name.startsWith( 'nm_draw' ),

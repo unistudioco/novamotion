@@ -23,6 +23,18 @@ ADDING AN ICON
 NovaMotion Pro brings its own icons through novaMotion.panel.registerIcon(),
 never by adding files here.
 
+PHOSPHOR ICONS
+
+Most effect icons are Phosphor Icons (MIT, (c) Phosphor Icons; the licence is
+assets/src/icons/PHOSPHOR-LICENSE.txt and readme.txt credits it). Each is the
+"bold" weight, redrawn from Phosphor's 256 grid to this 16x16 artboard (every
+coordinate divided by 16, so a 24-unit stroke is the 1.5px the other icons
+have) and kept as one filled path. horizontal-track is mouse-scroll turned 90
+degrees, the turn baked into the path. The id is Phosphor's name, except
+motion-path (Phosphor's `path`; `path` here is the easing curve) and
+horizontal-track; scroll-effects is Phosphor's hand-withdraw. scroll-text is
+the ns-framework drawing.
+
 WHAT IT DOES TO EACH SVG
 
 - Keeps the shapes, in currentColor, so an icon takes the colour of the text

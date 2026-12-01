@@ -22,6 +22,7 @@ This is an early development version. The full description arrives with the firs
 * [Anime.js](https://animejs.com/) — MIT licence
 * [Lenis](https://github.com/darkroomengineering/lenis) — MIT licence
 * [Alpine.js](https://alpinejs.dev/) — MIT licence
+* [Phosphor Icons](https://phosphoricons.com/) — MIT licence, © Phosphor Icons (the Motion panel's icons; licence text in `assets/src/icons/PHOSPHOR-LICENSE.txt`)
 
 The readable source of every script ships with the plugin in `assets/src/`.
 
