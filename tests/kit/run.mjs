@@ -878,7 +878,7 @@ test( 'Engine registry: a registered type runs, a broken one does not stop the o
         console.error = original;
         return { types: window.novaMotion.engine.types(), ran: window.ran, errors, hold: document.documentElement.classList.contains( 'nm-motion-hold' ) };
     } );
-    ok( r.types.join() === 'timelines,sticky,probe-broken,entrances,interactions,scroll-effects,loops,mouse,probe,velocity', 'run order: ' + r.types.join() );
+    ok( r.types.join() === 'timelines,sticky,probe-broken,entrances,draw,interactions,scroll-effects,loops,mouse,probe,velocity', 'run order: ' + r.types.join() );
     ok( r.ran[ 0 ] === true, 'the probe type ran on the document' );
     ok( 1 === r.errors.length && /probe-broken/.test( r.errors[ 0 ] ), 'the broken type is reported: ' + r.errors.join( ' | ' ) );
     ok( ! r.hold, 'the first-paint hold is lifted' );
@@ -1388,6 +1388,422 @@ test( 'Scroll Effects: destroy removes every inline style it set and its scene',
     return page;
 } );
 
+// ── SVG Draw (kit/svg.js, engine/draw.js) ──────────────────────────────────
+// New code, not a port. Anime's drawable gives every shape a pathLength of 1000
+// and writes the drawn part of the outline as `stroke-dasharray` ("drawn gap")
+// and `stroke-dashoffset` (-start x 1000), so a shape standing at "start end"
+// reads back as dasharray[0] = (end - start) x 1000, offset = -start x 1000.
+// Expected fractions are worked out from the definitions, on linear eases.
+
+const DRAW_SHAPES = '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000" stroke-width="4"/>'
+    + '<path id="b" d="M0 50 L100 50" fill="none" stroke="#000" stroke-width="4"/>'
+    + '<circle id="c" cx="50" cy="80" r="10" fill="#f00" stroke="#000"/>';
+const DRAW_PAGE = ( attr, inner = DRAW_SHAPES, spacer = 0 ) => `<div style="height:${ spacer }px"></div>`
+    + `<div id="e" data-nm-draw="${ attr }" style="width:200px"><svg viewBox="0 0 100 100" width="200" height="200">${ inner }</svg></div><div class="tall"></div>`;
+
+/** The draw chunk, watched from here. */
+function drawFetches( page ) {
+    if ( ! page.drawFetches ) {
+        page.drawFetches = [];
+        page.on( 'requestfinished', ( r ) => {
+            if ( /engine\/draw\.js/.test( r.url() ) ) page.drawFetches.push( r.url() );
+        } );
+    }
+    return page.drawFetches;
+}
+
+/** Start the engine and wait for the Draw chunk (the page's own timers wait on the paused clock). */
+async function startDraw( page ) {
+    const loaded = drawFetches( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    for ( let i = 0; i < 100 && ! loaded.length; i++ ) await page.waitForTimeout( 50 );
+    await page.waitForTimeout( 100 );
+    await frames( page, 1 );
+}
+
+/** [ start, end ] of the drawn part of a shape, 0..1, read from the attributes Anime writes. */
+const drawn = ( page, sel ) => page.evaluate( ( s ) => {
+    const el = document.querySelector( s );
+    const offset = Number( el.getAttribute( 'stroke-dashoffset' ) );
+    const dash = Number( String( el.getAttribute( 'stroke-dasharray' ) ).split( /[\s,]+/ )[ 0 ] );
+    return [ -offset / 1000, ( dash - offset ) / 1000 ];
+}, sel );
+const sameDrawn = async ( page, sel, want, tol, what ) => {
+    const got = await drawn( page, sel );
+    near( got[ 0 ], want[ 0 ], tol, `${ what } (start)` );
+    near( got[ 1 ], want[ 1 ], tol, `${ what } (end)` );
+};
+const drawScenes = ( page ) => page.evaluate( () => window.kit.allScenes().length );
+const untouched = ( page, sel ) => page.evaluate( ( s ) => {
+    const el = document.querySelector( s );
+    return [ 'pathLength', 'stroke-dasharray', 'stroke-dashoffset', 'draw', 'style' ].every( ( a ) => ! el.hasAttribute( a ) );
+}, sel );
+
+test( 'SVG Draw parseDraw: defaults, ranges, once, target as a string, unknown keys ignored', async () => {
+    const page = await fresh();
+    await page.evaluate( () => window.loadDraw() );
+    const r = await page.evaluate( () => {
+        const { parseDraw } = window.drawModule;
+        return {
+            none: parseDraw( {} ),
+            set: parseDraw( { start: 'load', dir: 'in-out', dur: 3, delay: 0.5, ease: 'bounce', stagger: 0.2, fill: 'fade', once: 0, target: '.logo path', scrub: 1, media: '(min-width: 1px)' } ),
+            clamped: parseDraw( { dur: 99, delay: -4, stagger: 50, dir: 'sideways', start: 'later', fill: 'x' } ),
+            low: parseDraw( { dur: 0 } ),
+            numeric: parseDraw( { target: 5 } ),
+            off: parseDraw( { once: false } ),
+        };
+    } );
+    ok( JSON.stringify( r.none ) === JSON.stringify( { start: 'view', dir: 'in', dur: 1.5, delay: 0, ease: 'smooth', stagger: 0, fill: 'none', once: true, target: '' } ), 'defaults: ' + JSON.stringify( r.none ) );
+    ok( JSON.stringify( r.set ) === JSON.stringify( { start: 'load', dir: 'in-out', dur: 3, delay: 0.5, ease: 'bounce', stagger: 0.2, fill: 'fade', once: false, target: '.logo path' } ), 'every key read, scrub and media left out: ' + JSON.stringify( r.set ) );
+    ok( 10 === r.clamped.dur && 0 === r.clamped.delay && 2 === r.clamped.stagger, 'dur 99 -> 10, delay -4 -> 0, stagger 50 -> 2' );
+    ok( 'in' === r.clamped.dir && 'view' === r.clamped.start && 'none' === r.clamped.fill, 'unknown words fall back to the defaults' );
+    near( r.low.dur, 0.1, 1e-9, 'dur 0 -> the lowest, 0.1' );
+    ok( '5' === r.numeric.target, 'a numeric target is made a string' );
+    ok( false === r.off.once, 'once: false is off' );
+    return page;
+} );
+
+test( 'SVG Draw kit: drawEase never leaves 0..1, however far the curve overshoots', async () => {
+    const page = await fresh();
+    const r = await page.evaluate( () => {
+        const out = {};
+        [ 'overshoot', 'elastic', 'bounce', 'anticipate', 'spring-wobbly', 'smooth', 'linear' ].forEach( ( name ) => {
+            const f = window.kit.drawEase( name );
+            let min = 1, max = 0;
+            for ( let i = 0; i <= 200; i++ ) {
+                const v = f( i / 200 );
+                min = Math.min( min, v );
+                max = Math.max( max, v );
+            }
+            out[ name ] = [ min, max, f( 0 ), f( 1 ) ];
+        } );
+        return out;
+    } );
+    Object.entries( r ).forEach( ( [ name, [ min, max, a, b ] ] ) => {
+        ok( min >= 0 && max <= 1, `${ name } stays in 0..1 (${ min }..${ max })` );
+        near( a, 0, 1e-9, `${ name } starts at 0` );
+        near( b, 1, 1e-9, `${ name } ends at 1` );
+    } );
+    // The unclamped curve does leave the range, so the clamp is doing something.
+    ok( await page.evaluate( () => window.kit.easeFunction( 'overshoot' )( 0.7 ) > 1 ), 'the plain overshoot goes past 1' );
+    return page;
+} );
+
+test( 'SVG Draw: draw in, out and in-out on load, dash offsets at 0, half and the end', async () => {
+    const page = await fresh();
+    // dur 2 on a linear ease: progress = seconds / 2.
+    await setup( page, DRAW_PAGE( 'start: load; dir: in; dur: 2; ease: linear;', '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>' ) );
+    await startDraw( page );
+    near( await page.evaluate( () => Number( $( '#a' ).getAttribute( 'pathLength' ) ) ), 1000, 0, 'pathLength 1000' );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.02, 'in: nothing at 0' );
+    ok( /^-?0$/.test( await page.evaluate( () => $( '#a' ).getAttribute( 'stroke-dashoffset' ) ) ), 'offset 0' );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0, 0.5 ], 0.03, 'in: half at 1 s' );
+    await step( page, 1.2 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'in: all at 2 s' );
+
+    await page.evaluate( () => { window.novaMotion.engine.destroyScoped( $( '#stage' ) ); $( '#e' ).setAttribute( 'data-nm-draw', 'start: load; dir: out; dur: 2; ease: linear;' ); } );
+    await startDraw( page );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.02, 'out: all at 0' );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0.5, 1 ], 0.03, 'out: rubbed out from the start, half at 1 s' );
+    await step( page, 1.2 );
+    await sameDrawn( page, '#a', [ 1, 1 ], 0.001, 'out: nothing at 2 s' );
+
+    await page.evaluate( () => { window.novaMotion.engine.destroyScoped( $( '#stage' ) ); $( '#e' ).setAttribute( 'data-nm-draw', 'start: load; dir: in-out; dur: 2; ease: linear;' ); } );
+    await startDraw( page );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.02, 'in-out: nothing at 0' );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0, 0.5 ], 0.03, 'in-out: half drawn at 1 s' );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.03, 'in-out: all drawn at 2 s' );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0.5, 1 ], 0.03, 'in-out: half rubbed out at 3 s' );
+    await step( page, 1.2 );
+    await sameDrawn( page, '#a', [ 1, 1 ], 0.001, 'in-out: nothing at 4 s' );
+    return page;
+} );
+
+test( 'SVG Draw: delay holds the start pose, stagger offsets each shape', async () => {
+    const page = await fresh();
+    // delay 1, dur 1, stagger 0.5, three shapes: a runs 1..2 s, b 1.5..2.5 s, c 2..3 s.
+    await setup( page, DRAW_PAGE( 'start: load; dur: 1; delay: 1; stagger: 0.5; ease: linear;' ) );
+    await startDraw( page );
+    await step( page, 0.8 );
+    for ( const id of [ 'a', 'b', 'c' ] ) await sameDrawn( page, '#' + id, [ 0, 0 ], 0.001, `${ id } waits out the delay` );
+    await step( page, 0.7 ); // 1.5 s
+    await sameDrawn( page, '#a', [ 0, 0.5 ], 0.04, 'a half drawn at 1.5 s' );
+    await sameDrawn( page, '#b', [ 0, 0 ], 0.04, 'b just starting' );
+    await sameDrawn( page, '#c', [ 0, 0 ], 0.001, 'c not yet' );
+    await step( page, 0.5 ); // 2.0 s
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.04, 'a done at 2 s' );
+    await sameDrawn( page, '#b', [ 0, 0.5 ], 0.04, 'b half at 2 s' );
+    await sameDrawn( page, '#c', [ 0, 0 ], 0.04, 'c starting at 2 s' );
+    await step( page, 1.2 );
+    for ( const id of [ 'a', 'b', 'c' ] ) await sameDrawn( page, '#' + id, [ 0, 1 ], 0.001, `${ id } done` );
+    return page;
+} );
+
+test( 'SVG Draw: an overshooting ease never draws past the path', async () => {
+    const page = await fresh();
+    await setup( page, DRAW_PAGE( 'start: load; dur: 2; ease: elastic;', '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>' ) );
+    await startDraw( page );
+    for ( let i = 0; i < 24; i++ ) {
+        await step( page, 0.1 );
+        const [ s, e ] = await drawn( page, '#a' );
+        ok( s >= -1e-9 && e <= 1 + 1e-9 && e >= s, `fraction ${ s }..${ e } at ${ ( i + 1 ) / 10 } s` );
+    }
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'ends complete' );
+    return page;
+} );
+
+test( 'SVG Draw: fill fade fades fill-opacity in after the draw, never touches fill', async () => {
+    const page = await fresh();
+    // dur 1, then the fill's own 0.5 s: 1..1.5 s.
+    await setup( page, DRAW_PAGE( 'start: load; dur: 1; ease: linear; fill: fade;', '<circle id="c" cx="50" cy="50" r="30" fill="#f00" stroke="#000"/>' ) );
+    const fill = await page.evaluate( () => getComputedStyle( $( '#c' ) ).fill );
+    await startDraw( page );
+    const op = () => page.evaluate( () => Number( getComputedStyle( $( '#c' ) ).fillOpacity ) );
+    near( await op(), 0, 0.001, 'fill invisible at the start' );
+    await step( page, 0.8 );
+    near( await op(), 0, 0.001, 'still invisible while the stroke draws' );
+    await step( page, 0.45 ); // 1.25 s
+    near( await op(), 0.5, 0.06, 'half faded in at 1.25 s' );
+    await step( page, 0.6 );
+    near( await op(), 1, 0.001, 'fully in' );
+    ok( fill === await page.evaluate( () => getComputedStyle( $( '#c' ) ).fill ), 'the fill colour is the designer\'s' );
+    ok( ! await page.evaluate( () => /(^|;)\s*fill:/.test( $( '#c' ).getAttribute( 'style' ) || '' ) ), 'no inline fill' );
+    // A fill at 0.4 rests at 0.4, not 1.
+    await page.evaluate( () => { window.novaMotion.engine.destroyScoped( $( '#stage' ) ); $( '#c' ).setAttribute( 'fill-opacity', '0.4' ); } );
+    await startDraw( page );
+    await step( page, 2 );
+    near( await op(), 0.4, 0.001, 'rests at the designer\'s own fill-opacity' );
+    return page;
+} );
+
+test( 'SVG Draw: fill fade with out fades the fill away before rubbing the stroke out', async () => {
+    const page = await fresh();
+    await setup( page, DRAW_PAGE( 'start: load; dir: out; dur: 1; ease: linear; fill: fade;', '<circle id="c" cx="50" cy="50" r="30" fill="#f00" stroke="#000"/>' ) );
+    await startDraw( page );
+    const op = () => page.evaluate( () => Number( getComputedStyle( $( '#c' ) ).fillOpacity ) );
+    near( await op(), 1, 0.08, 'out starts filled (a frame of the fade has run)' );
+    await sameDrawn( page, '#c', [ 0, 1 ], 0.001, 'and fully drawn' );
+    await step( page, 0.25 );
+    near( await op(), 0.5, 0.06, 'the fill fades first' );
+    await sameDrawn( page, '#c', [ 0, 1 ], 0.001, 'the stroke waits' );
+    await step( page, 0.75 ); // 1.0 s: stroke half-way
+    near( await op(), 0, 0.001, 'fill gone' );
+    await sameDrawn( page, '#c', [ 0.5, 1 ], 0.06, 'then the stroke goes' );
+    return page;
+} );
+
+test( 'SVG Draw: in view starts on entering; once plays once, every time plays again', async () => {
+    const page = await fresh();
+    const one = ( attr ) => DRAW_PAGE( attr, '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>', 2000 );
+    await setup( page, one( 'start: view; dur: 1; ease: linear; once: 1;' ) );
+    await startDraw( page );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.001, 'waiting below the fold' );
+    await step( page, 1.5 );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.001, 'time alone does not start it' );
+    await scrollTo( page, 1500 );
+    await step( page, 0.5 );
+    await sameDrawn( page, '#a', [ 0, 0.5 ], 0.1, 'half drawn 0.5 s after entering' );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'drawn' );
+    await scrollTo( page, 0 );
+    await step( page, 0.3 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'once: leaving leaves it drawn' );
+    await scrollTo( page, 1500 );
+    await step( page, 0.3 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'once: entering again does not replay' );
+
+    // Every time it enters.
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( $( '#stage' ) ) );
+    await page.evaluate( ( h ) => { window.scrollTo( 0, 0 ); window.stage( h ); }, one( 'start: view; dur: 1; ease: linear; once: 0;' ) );
+    await frames( page, 2 );
+    await startDraw( page );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.001, 'every: waiting' );
+    await scrollTo( page, 1500 );
+    await step( page, 1.5 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'every: drawn' );
+    await scrollTo( page, 0 );
+    await step( page, 0.3 );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.001, 'every: leaving back below rewinds it' );
+    await scrollTo( page, 1500 );
+    await step( page, 0.5 );
+    const [ , end ] = await drawn( page, '#a' );
+    ok( end > 0.2 && end < 0.9, `every: draws again on the next entry (at ${ end })` );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'every: drawn again' );
+    return page;
+} );
+
+test( 'SVG Draw: an element already in view draws as soon as the engine has run', async () => {
+    const page = await fresh();
+    await setup( page, DRAW_PAGE( 'start: view; dur: 1; ease: linear;', '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>' ) );
+    await startDraw( page );
+    await step( page, 0.5 );
+    const [ , end ] = await drawn( page, '#a' );
+    ok( end > 0.2 && end < 0.9, `drawing at 0.5 s (${ end })` );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'drawn' );
+    return page;
+} );
+
+test( 'SVG Draw: a target selector draws those shapes only, no target draws every shape', async () => {
+    const page = await fresh();
+    const inner = '<g id="grp"><path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/></g><path id="b" class="pick" d="M0 50 L100 50" fill="none" stroke="#000"/><circle id="c" class="pick" cx="50" cy="80" r="10" fill="none" stroke="#000"/>'
+        + '<defs><path id="d" d="M0 0 L9 9" stroke="#000"/></defs><clipPath id="cp"><rect id="r" width="5" height="5" stroke="#000"/></clipPath>';
+    await setup( page, DRAW_PAGE( 'start: load; dur: 1; ease: linear; target: .pick;', inner ) );
+    await startDraw( page );
+    const state = () => page.evaluate( () => [ 'a', 'b', 'c', 'd', 'r' ].map( ( id ) => $( '#' + id ).hasAttribute( 'pathLength' ) ) );
+    ok( [ false, true, true, false, false ].join() === ( await state() ).join(), 'only .pick: ' + ( await state() ).join() );
+
+    await page.evaluate( () => { window.novaMotion.engine.destroyScoped( $( '#stage' ) ); $( '#e' ).setAttribute( 'data-nm-draw', 'start: load; dur: 1; target: #grp;' ); } );
+    await startDraw( page );
+    ok( [ true, false, false, false, false ].join() === ( await state() ).join(), 'a group means its shapes: ' + ( await state() ).join() );
+
+    await page.evaluate( () => { window.novaMotion.engine.destroyScoped( $( '#stage' ) ); $( '#e' ).setAttribute( 'data-nm-draw', 'start: load; dur: 1;' ); } );
+    await startDraw( page );
+    ok( [ true, true, true, false, false ].join() === ( await state() ).join(), 'no target: every shape, never definitions or clip paths: ' + ( await state() ).join() );
+    return page;
+} );
+
+test( 'SVG Draw: a shape with no stroke is skipped and counted', async () => {
+    const page = await fresh();
+    const inner = '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/><path id="f" d="M0 50 L100 50" fill="#f00"/>'
+        + '<path id="n" d="M0 60 L100 60" fill="#f00" stroke="none"/><path id="t" d="M0 70 L100 70" stroke="transparent"/><path id="z" d="M0 80 L100 80" stroke="rgba(0,0,0,0)"/>';
+    await setup( page, DRAW_PAGE( 'start: load; dur: 1;', inner ) );
+    await startDraw( page );
+    ok( await page.evaluate( () => $( '#a' ).hasAttribute( 'pathLength' ) ), 'the stroked shape is drawn' );
+    for ( const id of [ 'f', 'n', 't', 'z' ] ) ok( await untouched( page, '#' + id ), `${ id } has no stroke and is left alone` );
+    ok( '4' === await page.evaluate( () => $( '#e' ).getAttribute( 'data-nm-draw-skipped' ) ), 'four skipped, reported on the element' );
+    // Only fill-only artwork: nothing to do, still reported.
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( $( '#stage' ) ) );
+    ok( null === await page.evaluate( () => $( '#e' ).getAttribute( 'data-nm-draw-skipped' ) ), 'the report is removed with the draw' );
+    return page;
+} );
+
+test( 'SVG Draw: a bad selector, an <img> and an empty element throw nothing and write nothing', async () => {
+    const page = await fresh();
+    await setup( page, DRAW_PAGE( 'start: load; dur: 1; target: [[[;' )
+        + '<div id="img" data-nm-draw="start: load;"><img alt="" src="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27/%3E"></div><div id="empty" data-nm-draw="start: view;"></div>' );
+    const errors = [];
+    page.on( 'console', ( m ) => 'error' === m.type() && errors.push( m.text() ) );
+    await startDraw( page );
+    await step( page, 1 );
+    for ( const id of [ 'a', 'b', 'c' ] ) ok( await untouched( page, '#' + id ), `${ id } untouched` );
+    ok( 0 === await drawScenes( page ), 'no scene for any of them' );
+    ok( ! errors.length, 'no console error: ' + errors.join( ' | ' ) );
+    // The helper itself, with a selector that is not one.
+    await page.evaluate( () => window.loadDraw() );
+    ok( 0 === await page.evaluate( () => window.drawModule.selectShapes( $( '#e' ), '[[[' ).length ), 'selectShapes: a bad selector matches nothing' );
+    return page;
+} );
+
+test( 'SVG Draw: reduced motion creates nothing and writes nothing, the shapes stay drawn', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, DRAW_PAGE( 'start: load; dur: 1; fill: fade;' ) );
+    await startDraw( page );
+    await page.waitForTimeout( 300 );
+    await frames( page, 2 );
+    for ( const id of [ 'a', 'b', 'c' ] ) ok( await untouched( page, '#' + id ), `${ id } untouched` );
+    ok( 0 === await drawScenes( page ), 'no scene' );
+    ok( null === await page.evaluate( () => $( '#e' ).getAttribute( 'data-nm-draw-skipped' ) ), 'nothing on the element' );
+    await page.evaluate( async () => { await window.loadDraw(); } );
+    ok( ! page.errors.length, 'no errors' );
+    return page;
+} );
+
+test( 'SVG Draw: the media gate builds while the query matches and puts everything back when it stops', async () => {
+    const page = await fresh( { width: 1200 } );
+    await setup( page, DRAW_PAGE( 'start: load; dur: 10; ease: linear; media: (min-width: 1000px);' ) );
+    await startDraw( page );
+    ok( await page.evaluate( () => $( '#a' ).hasAttribute( 'pathLength' ) ), 'built on a wide viewport' );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.02, 'at its start pose' );
+    await page.setViewportSize( { width: 800, height: 800 } );
+    await realFrames( page );
+    ok( await untouched( page, '#a' ) && await untouched( page, '#c' ), 'a narrow viewport leaves it alone, fully drawn' );
+    await page.setViewportSize( { width: 1200, height: 800 } );
+    await realFrames( page );
+    ok( await page.evaluate( () => $( '#a' ).hasAttribute( 'pathLength' ) ), 'built again when wide again' );
+
+    const narrow = await fresh( { width: 800 } );
+    await setup( narrow, DRAW_PAGE( 'start: load; dur: 10; ease: linear; media: (min-width: 1000px);' ) );
+    await startDraw( narrow );
+    ok( await untouched( narrow, '#a' ), 'never built on a viewport that does not match' );
+    await narrow.ctx.close();
+    return page;
+} );
+
+test( 'SVG Draw: destroy removes every attribute and style it set and gives back the designer\'s', async () => {
+    const page = await fresh();
+    const inner = '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000" stroke-dasharray="4 2" stroke-linecap="round" style="color:red"/>'
+        + '<circle id="c" cx="50" cy="50" r="30" fill="#f00" stroke="#000" fill-opacity="0.8" style="fill-opacity:0.9"/>';
+    await setup( page, DRAW_PAGE( 'start: view; dur: 1; fill: fade;', inner ) );
+    const snap = () => page.evaluate( () => [ 'a', 'c' ].map( ( id ) => $( '#' + id ).outerHTML.replace( /style="([^"]*)"/, ( m, css ) => `style="${ css.replace( /[\s;]/g, '' ) }"` ) ) );
+    const before = await snap();
+    const scenes = await drawScenes( page );
+    await startDraw( page );
+    ok( ( await snap() ).join() !== before.join(), 'written to' );
+    ok( scenes + 1 === await drawScenes( page ), 'one scene' );
+    await step( page, 0.3 );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( $( '#stage' ) ) );
+    const after = await snap();
+    ok( after.join() === before.join(), `the shapes are as they were found:\n${ before.join( '\n' ) }\n--\n${ after.join( '\n' ) }` );
+    ok( scenes === await drawScenes( page ), 'scene count back to what it was' );
+    await step( page, 2 );
+    ok( ( await snap() ).join() === before.join(), 'and nothing is written afterwards' );
+    return page;
+} );
+
+test( 'Engine: SVG Draw loads only on a page that uses it, and a second init does not stack', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="box" id="m" data-nm-motion="from: {x: 100}; duration: 0.5; ease: 'linear'"></div>` );
+    const loaded = drawFetches( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await page.waitForTimeout( 300 );
+    ok( 0 === loaded.length, 'not fetched without data-nm-draw: ' + loaded.join( ', ' ) );
+    await page.evaluate( ( h ) => window.stage( h ), DRAW_PAGE( 'start: view; dur: 1;' ) );
+    await startDraw( page );
+    ok( 1 === loaded.length, 'fetched once it is used: ' + loaded.join( ', ' ) );
+    ok( 1 === await drawScenes( page ), 'one scene for the element' );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await frames( page, 2 );
+    ok( 1 === await drawScenes( page ), 'a second init does not stack' );
+    ok( await page.evaluate( () => window.novaMotion.engine.types().includes( 'draw' ) ), 'registered as "draw"' );
+    return page;
+} );
+
+test( 'Hold: SVG Draw keeps the strokes off the path until the chunk has posed them, then lifts', async () => {
+    const page = await freshHold( DRAW_PAGE( 'start: load; dur: 1; ease: linear;', '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>' ) );
+    const dash = () => page.evaluate( () => [ getComputedStyle( $( '#a' ) ).strokeDasharray, getComputedStyle( $( '#a' ) ).strokeDashoffset ] );
+    ok( '100000px' === ( await dash() )[ 0 ] || '100000' === ( await dash() )[ 0 ], 'held off the path at first paint: ' + ( await dash() ).join( ' / ' ) );
+    // Same task as the init call: the chunk has not arrived, so the hold must still be on.
+    const heldAtOnce = await page.evaluate( () => {
+        window.novaMotion.engine.init();
+        return document.documentElement.classList.contains( 'nm-motion-hold' );
+    } );
+    ok( heldAtOnce, 'the hold waits for the draw chunk' );
+    for ( let i = 0; i < 60 && await holding( page ); i++ ) await page.waitForTimeout( 50 );
+    ok( ! await holding( page ), 'then it is lifted' );
+    const [ array, offset ] = await dash();
+    ok( ! /100000/.test( array + offset ), `the real start pose is on the stroke by then: ${ array } / ${ offset }` );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.02, 'nothing drawn yet, no flash of the outline' );
+    await step( page, 1.3 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'and it draws' );
+    return page;
+} );
+
+test( 'Hold: SVG Draw failsafe leaves the shapes drawn when the engine never runs', async () => {
+    const page = await freshHold( DRAW_PAGE( 'start: load; dur: 1;', '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>' ) );
+    await step( page, 1.6 );
+    ok( ! await holding( page ), 'the failsafe lifted the hold' );
+    const [ array ] = await page.evaluate( () => [ getComputedStyle( $( '#a' ) ).strokeDasharray ] );
+    ok( 'none' === array, 'fully drawn (no dash): ' + array );
+    return page;
+} );
+
 // ── Site: the first-paint hold, smooth scrolling, smooth anchor links ───────
 // New with the port: the source had no tests for these. The hold's rules and
 // script come from Site\SiteMotion itself (tests/kit/hold.php), not a copy.
@@ -1618,7 +2034,7 @@ for ( const t of tests.filter( ( x ) => ! filters.length || filters.some( ( f ) 
         console.log( `  ok    ${ t.name }` );
     } catch ( e ) {
         failed++;
-        console.log( `  FAIL  ${ t.name }\n        ${ String( e.message ).split( '\n' )[ 0 ] }` );
+        console.log( `  FAIL  ${ t.name }\n        ${ String( e.message ).split( '\n' )[ 0 ] }` ); if ( process.env.FULL ) console.log( e.message );
     } finally {
         await page?.ctx?.close();
     }

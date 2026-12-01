@@ -16,8 +16,9 @@
  *   data-nm-mouse             Mouse Track, 3D Tilt, Magnetic   engine/mouse.js
  *   data-nm-velocity-skew     Velocity Skew        engine/velocity.js
  *   data-nm-scroll            Scroll Effects       engine/scroll-effects.js
+ *   data-nm-draw              SVG Draw             engine/draw.js
  *
- * Mouse, Velocity Skew and Scroll Effects are imported only when a page has their attribute
+ * Mouse, Velocity Skew, Scroll Effects and SVG Draw are imported only when a page has their attribute
  * (lazyType()): a separate chunk, so a page without them never downloads it.
  *
  * Extensions (NovaMotion Pro, other plugins) add their own types with
@@ -47,7 +48,7 @@ import { initInteractions, destroyInteractions } from './interactions.js';
  * The registered types, run in `order` (low first), then in the order they
  * were registered.
  *
- * @type {Array<{ name: string, order: number, init: Function, destroy: Function, scoped: boolean, copies: string[] }>}
+ * @type {Array<{ name: string, order: number, init: Function, destroy: Function, scoped: boolean, copies: string[], hold: boolean }>}
  */
 const types = [];
 
@@ -60,7 +61,10 @@ const types = [];
  * @param {Function} type.destroy     ( root ) → tear down every instance in root.
  * @param {number}   [type.order]     When it starts relative to the others (default 50).
  *                                    Timelines claim their children first (10);
- *                                    entrances follow (40); Scroll Effects (55),
+ *                                    entrances follow (40); SVG Draw (45, it only
+ *                                    touches the shapes' strokes, no transform
+ *                                    layer: Pro's scrubbed draw registers beside
+ *                                    it); Scroll Effects (55),
  *                                    below Pro's scroll types (60, 70); loops (80),
  *                                    then Mouse (90) and Velocity Skew (95).
  * @param {boolean}  [type.scoped]    Also started inside a re-rendered subtree
@@ -68,11 +72,16 @@ const types = [];
  *                                    says false: a pin has no place in the canvas.
  * @param {string[]} [type.copies]    Instance properties a carousel copy keeps
  *                                    in time with its original (`_nmEntrance`…).
+ * @param {boolean}  [type.hold]      Its init() may return a promise (a lazy
+ *                                    type's import): the first-paint hold is kept
+ *                                    until it settles, so what it hides is posed
+ *                                    before it shows (SVG Draw). The page's 1.5 s
+ *                                    failsafe still lifts the hold.
  */
-export function registerType( name, { init, destroy, order = 50, scoped = true, copies = [] } = {} ) {
+export function registerType( name, { init, destroy, order = 50, scoped = true, copies = [], hold = false } = {} ) {
     if ( ! name || 'function' !== typeof init || 'function' !== typeof destroy ) return;
     const existing = types.findIndex( ( t ) => t.name === name );
-    const type = { name, order, init, destroy, scoped, copies };
+    const type = { name, order, init, destroy, scoped, copies, hold };
     if ( existing >= 0 ) types.splice( existing, 1, type );
     else types.push( type );
     types.sort( ( a, b ) => a.order - b.order );
@@ -96,7 +105,7 @@ registerType( 'loops', { init: initLoops, destroy: destroyLoops, order: 80, copi
  *
  * @param {string}   selector What the module acts on.
  * @param {Function} load     () → import( … ), a module with init( root ) / destroy( root ).
- * @return {{ init: Function, destroy: Function }}
+ * @return {{ init: Function, destroy: Function }} init() returns a promise while the module loads.
  */
 function lazyType( selector, load ) {
     let module = null;
@@ -105,16 +114,17 @@ function lazyType( selector, load ) {
 
     return {
         init( root ) {
-            if ( ! queryScoped( root, selector ).length ) return;
+            if ( ! queryScoped( root, selector ).length ) return undefined;
             if ( module ) {
                 module.init( root );
-                return;
+                return undefined;
             }
 
             const wait = { root };
             waiting.add( wait );
             loading ??= load().then( ( m ) => ( module = m ) );
-            loading.then( ( m ) => {
+            // The promise settles once the module has started (or failed), for `hold` types.
+            return loading.then( ( m ) => {
                 if ( ! waiting.delete( wait ) ) return;
                 try {
                     m.init( root );
@@ -143,12 +153,14 @@ function lazyType( selector, load ) {
 registerType( 'mouse', { ...lazyType( '[data-nm-mouse]', () => import( './mouse.js' ) ), order: 90 } );
 registerType( 'velocity', { ...lazyType( '[data-nm-velocity-skew]', () => import( './velocity.js' ) ), order: 95, scoped: false } );
 // Scroll Effects: scoped by default for now; the canvas gate (Live Preview, D-45) is added with the panel work.
+// SVG Draw: strokes are held off the path until the first pass, so the hold waits for this chunk.
+registerType( 'draw', { ...lazyType( '[data-nm-draw]', () => import( './draw.js' ) ), order: 45, hold: true } );
 registerType( 'scroll-effects', { ...lazyType( '[data-nm-scroll]', () => import( './scroll-effects.js' ) ), order: 55 } );
 
 /** Run one type, so one broken type never stops the others. */
 function run( type, fn, root ) {
     try {
-        fn( root );
+        return fn( root );
     } catch ( error ) {
         // eslint-disable-next-line no-console
         console.error( `NovaMotion: the "${ type.name }" motion failed`, error );
@@ -160,14 +172,22 @@ function run( type, fn, root ) {
  *
  * Entrances have been hidden since the first paint (`nm-motion-hold`, printed
  * by Site\SiteMotion); each now stands in its starting pose, so the hold is
- * lifted — whatever else failed.
+ * lifted — whatever else failed. Only a `hold` type that is still loading its
+ * module (SVG Draw) makes it wait until that has started.
  */
 export function initMotionEngine() {
+    const lift = () => document.documentElement.classList.remove( 'nm-motion-hold' );
+    const pending = [];
     try {
         hydrateMap();
-        types.forEach( ( type ) => run( type, type.init, document ) );
+        types.forEach( ( type ) => {
+            const result = run( type, type.init, document );
+            if ( type.hold && result && 'function' === typeof result.then ) pending.push( result );
+        } );
     } finally {
-        document.documentElement.classList.remove( 'nm-motion-hold' );
+        // A `hold` type still loading keeps the hold a moment longer (see registerType).
+        if ( pending.length ) Promise.allSettled( pending ).then( lift );
+        else lift();
     }
 }
 

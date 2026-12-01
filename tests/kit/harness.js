@@ -17,12 +17,16 @@ window.motionInteractions = interactions;
 // Smooth scrolling and anchor links: started by frontend.js, by hand here.
 // Lenis itself is fetched only when initSmoothScroll() turns it on.
 window.motionSite = { initSmoothScroll, initAnchors };
-// engine/mouse.js, velocity.js and scroll-effects.js are not imported here: the engine
+// engine/mouse.js, velocity.js, scroll-effects.js and draw.js are not imported here: the engine
 // loads them on demand (the tests check that it does).
 // Only the pure helpers of engine/scroll-effects.js, and only when a test asks
 // (a dynamic import): a page that never asks never fetches the module, so the
 // test that the engine loads it lazily stays honest.
 window.loadScrollEffects = () => import( '../../assets/src/js/engine/scroll-effects.js' ).then( ( { parseRows, valueAt } ) => {
     window.scrollEffects = { parseRows, valueAt };
+} );
+// The same for engine/draw.js: its pure helpers, fetched only when a test asks.
+window.loadDraw = () => import( '../../assets/src/js/engine/draw.js' ).then( ( { parseDraw, selectShapes } ) => {
+	window.drawModule = { parseDraw, selectShapes };
 } );
 window.kitReady = true;
