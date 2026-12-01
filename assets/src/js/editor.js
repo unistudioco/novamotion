@@ -36,6 +36,7 @@ import { ui } from './editor/ui.js';
 import { registerFreeKinds } from './editor/effects.js';
 import { registerFreePresets } from './editor/presets.js';
 import { registerScrollEffectsView } from './editor/views/scroll-effects.js';
+import { registerDrawView } from './editor/views/draw.js';
 import { build, handle } from './editor/panel.js';
 import { startMenu } from './editor/menu.js';
 import { watchSummary } from './editor/summary.js';
@@ -48,6 +49,7 @@ import { preview, specApi } from './spec/index.js';
 registerFreeKinds();
 registerFreePresets();
 registerScrollEffectsView();
+registerDrawView();
 sharedRows( [ 'nm_mobile_off', 'nm_editor_preview' ] );
 
 const existing = window.novaMotion || {};

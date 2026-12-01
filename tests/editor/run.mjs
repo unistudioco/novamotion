@@ -86,8 +86,11 @@ const DOCK = 'a100007'; // a Timeline of three children, for the dock
 const DA = 'a100008'; // starts at 0, 1s
 const DB = 'a100009'; // starts at 0.8, 0.5s
 const DC = 'a100010'; // starts at 1.5, 1s, then loops
+const DRAW = 'a100011'; // HTML widget holding an inline SVG: a stroked path and a fill-only circle
+const DIMG = 'a100012'; // HTML widget holding an <img src="….svg"> and no inline SVG
 
 const heading = ( id, title, settings = {} ) => ( { id, elType: 'widget', widgetType: 'heading', isInner: false, settings: Object.assign( { title }, settings ), elements: [] } );
+const svgBox = ( id, title, html ) => ( { id, elType: 'widget', widgetType: 'html', isInner: false, settings: { _title: title, html }, elements: [] } );
 const FIXTURE = [
 	{ id: BOX, elType: 'container', isInner: false, settings: { _title: 'Box' }, elements: [
 		heading( HEAD, 'Motion heading', { nm_type: 'reveal', nm_effect: 'fade-up' } ),
@@ -102,6 +105,8 @@ const FIXTURE = [
 		heading( DB, 'Dock B', { nm_type: 'reveal', nm_effect: 'fade', nm_duration: 0.5, nm_position: '0.8' } ),
 		heading( DC, 'Dock C', { nm_type: 'reveal', nm_effect: 'fade', nm_duration: 1, nm_position: '1.5', nm_loop_on: 'yes', nm_loop: 'float' } ),
 	] },
+	svgBox( DRAW, 'Draw box', '<svg viewBox="0 0 100 100" width="120" height="120"><path d="M10 10 L90 10 L90 90" fill="none" stroke="#fff" stroke-width="4"/><circle cx="50" cy="50" r="20" fill="#f00" stroke="none"/></svg>' ),
+	svgBox( DIMG, 'Image box', '<img src="/wp-admin/images/wordpress-logo.svg" width="40" height="40" alt="">' ),
 ];
 
 // ── plumbing ─────────────────────────────────────────────────────────────────
@@ -215,7 +220,7 @@ async function load() {
 		els.forEach( ( model, at ) => $e.run( 'document/elements/create', { container: elementor.getPreviewContainer(), model: JSON.parse( JSON.stringify( model ) ), options: { at } } ) );
 		doc.history.setActive( true );
 	}, [ FIXTURE, FIXTURE.map( ( e ) => e.id ) ] );
-	await until( ( ids ) => ids.every( ( i ) => elementor.getContainer( i ) ), 'the fixture', [ BOX, HEAD, PLAIN, BTN, TL, CHILD, DOCK, DA, DB, DC ], 20000 );
+	await until( ( ids ) => ids.every( ( i ) => elementor.getContainer( i ) ), 'the fixture', [ BOX, HEAD, PLAIN, BTN, TL, CHILD, DOCK, DA, DB, DC, DRAW, DIMG ], 20000 );
 }
 
 /** Back to the fixture as loaded, nothing open. */
@@ -252,7 +257,7 @@ async function openEditor() {
 	await page.waitForFunction( () => window.elementor && elementor.getPreviewContainer && elementor.getPreviewContainer() && document.querySelector( '.nm-panel' ) && window.novaMotionProbe?.ready, null, { timeout: 180000 } );
 	// Elementor loads its widgets' controls after the editor opens; a widget
 	// made before then has none at all (an empty panel), so wait for them.
-	await until( ( list ) => list.every( ( t ) => Object.keys( ( elementor.widgetsCache[ t ] || {} ).controls || {} ).length ), 'the widgets’ controls', [ 'heading', 'button' ], 60000 );
+	await until( ( list ) => list.every( ( t ) => Object.keys( ( elementor.widgetsCache[ t ] || {} ).controls || {} ).length ), 'the widgets’ controls', [ 'heading', 'button', 'html' ], 60000 );
 }
 
 /** Save the document as a draft and wait for it. */
@@ -719,6 +724,67 @@ test( 'Scroll Effects view: the rows with a summary, a switch that writes the st
 	await setSettings( BOX, { nm_sfx_y_speed: 4 } );
 } );
 
+test( 'SVG Draw view: a switch that writes nm_draw, a one-line summary, the rows, the notes the canvas gives, one Pro entry', async () => {
+	await openPanel( DRAW );
+	eq( await page.locator( '.nm-panel__draw-open' ).count(), 1, 'an entry on the list' );
+	eq( ( await page.locator( '.nm-panel__draw-open .nm-panel__item-name' ).textContent() ).trim(), 'SVG Draw', 'named SVG Draw' );
+	eq( ( await page.locator( '.nm-panel__draw-open .nm-panel__item-meta' ).textContent() ).trim(), '', 'nothing beside it while off' );
+	await page.locator( '.nm-panel__draw-open' ).click();
+	eq( await view(), 'draw', 'the view opens' );
+	const name = () => page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__item-name' ).textContent().then( ( x ) => x.trim() );
+	eq( await name(), 'SVG Draw', 'off: its name' );
+	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__row' ).count(), 0, 'off: no rows' );
+	await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__effect .nm-panel__switch' ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'Draw on', DRAW );
+	await until( () => /In view · Draw in · 1\.5 s/.test( document.querySelector( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__item-name' )?.textContent || '' ), 'the summary' );
+	eq( await name(), 'In view · Draw in · 1.5 s', 'on: the summary' );
+	const labels = await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__row .nm-panel__label' ).allTextContents().catch( () => [] );
+	const rowText = await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__row' ).allTextContents();
+	eq( rowText.length, 9, 'on: nine rows (' + labels.join( ',' ) + ')' );
+	// A number writes its key, and the summary follows.
+	const stagger = page.locator( '[data-nm-view="draw"] .nm-panel__row', { hasText: 'Stagger' } ).locator( 'input[type="text"]' );
+	await stagger.fill( '0.1' );
+	await stagger.press( 'Enter' );
+	await until( ( i ) => 0.1 === Number( elementor.getContainer( i ).settings.get( 'nm_draw_stagger' ) ), 'stagger 0.1', DRAW );
+	await until( () => /stagger 0\.1/.test( document.querySelector( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__item-name' )?.textContent || '' ), 'the summary follows' );
+	eq( await name(), 'In view · Draw in · 1.5 s · stagger 0.1', 'the summary after a change' );
+	await panel( 'd.go( "list" );' );
+	eq( ( await page.locator( '.nm-panel__draw-open .nm-panel__item-meta' ).textContent() ).trim(), 'on', 'the list says it is on' );
+	await panel( 'd.go( "draw" );' );
+
+	// The canvas tells the panel what it drew: a shape with no stroke is skipped, and the note says so.
+	const note = page.locator( '[data-nm-view="draw"] .nm-panel__note--warn' );
+	await until( () => /Needs a stroke/.test( document.querySelector( '[data-nm-view="draw"] .nm-panel__note--warn' )?.textContent || '' ), 'the needs-a-stroke note', null, 12000 );
+	ok( /1 shape has no stroke/.test( await note.first().textContent() ), 'the count: ' + await note.first().textContent() );
+	eq( await note.count(), 1, 'and only that note: the SVG is inline' );
+
+	// An SVG loaded as an image cannot be drawn.
+	await openPanel( DIMG );
+	await setSettings( DIMG, { nm_draw: 'yes' } );
+	await panel( 'd.go( "draw" );' );
+	await until( () => /This SVG is an image and cannot be drawn — use the Icon widget with an uploaded SVG, or paste the SVG into an HTML widget/.test( document.querySelector( '[data-nm-view="draw"] .nm-panel__note--warn' )?.textContent || '' ), 'the image note', null, 12000 );
+	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__note--warn' ).count(), 1, 'one note for an image' );
+	await setSettings( DIMG, { nm_draw: '' } );
+	await until( () => ! document.querySelector( '[data-nm-view="draw"] .nm-panel__note--warn' ), 'no note once Draw is off', null, 12000 );
+
+	// One Pro entry: a badge, a short line on request, a link; nothing written.
+	await openPanel( DRAW );
+	await panel( 'd.go( "draw" );' );
+	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__group--pro .nm-panel__item-name' ).allTextContents(), [ 'Scroll-scrubbed draw / Motion Path / Morph' ], 'the Pro entry' );
+	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__badge' ).count(), 1, 'with its badge' );
+	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__teaser-body' ).count(), 0, 'closed until pressed' );
+	await page.locator( '[data-nm-view="draw"] .nm-panel__teaser .nm-panel__pick' ).click();
+	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__teaser-body a' ).getAttribute( 'href' ), 'https://novamotion.unistudio.co/pro/', 'the link' );
+	await shot( 'panel-svg-draw', '.nm-panel' );
+
+	// Off again: the switch only; the values stay for next time.
+	await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__effect .nm-panel__switch' ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'Draw off', DRAW );
+	eq( Number( await setting( DRAW, 'nm_draw_stagger' ) ), 0.1, 'the values are kept' );
+	eq( await page.locator( '[data-nm-view="draw"] .nm-panel__draw .nm-panel__row' ).count(), 0, 'off: no rows' );
+	await setSettings( DRAW, { nm_draw_stagger: 0 } );
+} );
+
 // ── NovaMotion Pro in the panel (D-42) ─────────────────────────────────────
 
 test( 'Pro teasers: badge, a short preview on request and a link — none when Pro is active', async () => {
@@ -878,6 +944,72 @@ test( 'Canvas: Live Preview off stops the motion; the eye stops it; each comes b
 	await until( ( i ) => document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?._nmEntrance, 'the eye again: the entrance is back', HEAD );
 } );
 
+/** [ start, end ] of the drawn part of the first path in an element of the canvas, 0..1 (what Anime writes: spec of tests/kit/run.mjs). */
+const drawnIn = ( id ) => inCanvas( `
+	const p = w.document.querySelector( ".elementor-element-" + a + " path" );
+	if ( ! p || ! p.hasAttribute( "stroke-dasharray" ) ) return null;
+	const offset = Number( p.getAttribute( "stroke-dashoffset" ) );
+	const dash = Number( String( p.getAttribute( "stroke-dasharray" ) ).split( /[\\s,]+/ )[ 0 ] );
+	return [ -offset / 1000, ( dash - offset ) / 1000 ];`, id );
+
+test( 'Canvas: SVG Draw is written and plays while Live Preview is on, plays again when a control changes, and stops with Live Preview off', async () => {
+	await setSettings( DRAW, { nm_draw: 'yes', nm_draw_start: 'load', nm_draw_duration: 0.3, nm_draw_ease: 'linear' } );
+	await until( ( i ) => /start: load; dir: in; dur: 0\.3;/.test( document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?.getAttribute( 'data-nm-draw' ) || '' ), 'data-nm-draw in the canvas', DRAW );
+	await until( async ( i ) => {
+		const p = document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i + ' path' );
+		if ( ! p || ! p.hasAttribute( 'stroke-dasharray' ) ) return false;
+		const offset = Number( p.getAttribute( 'stroke-dashoffset' ) );
+		return ( Number( String( p.getAttribute( 'stroke-dasharray' ) ).split( /[\s,]+/ )[ 0 ] ) - offset ) / 1000 > 0.99;
+	}, 'the outline drawn in', DRAW, 10000 );
+
+	// A control changes: the draw starts over (the outline is back near nothing, and runs again).
+	await setSettings( DRAW, { nm_draw_duration: 8, nm_draw_dir: 'in' } );
+	await until( ( i ) => /dur: 8;/.test( document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?.getAttribute( 'data-nm-draw' ) || '' ), 'the new value in the canvas', DRAW );
+	await pause( 700 );
+	const [ , end ] = await drawnIn( DRAW );
+	ok( end < 0.6, 'the draw started over: drawn ' + end );
+	await pause( 600 );
+	const [ , later ] = await drawnIn( DRAW );
+	ok( later > end, 'and is running: ' + end + ' → ' + later );
+
+	// Live Preview off: nothing written, the shapes as the SVG has them.
+	await setSettings( DRAW, { nm_editor_preview: '' } );
+	await until( ( i ) => {
+		const el = document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i );
+		const p = el?.querySelector( 'path' );
+		return el && ! el.hasAttribute( 'data-nm-draw' ) && p && ! p.hasAttribute( 'stroke-dasharray' );
+	}, 'Live Preview off: no Draw, the SVG as it is', DRAW );
+	await setSettings( DRAW, { nm_editor_preview: 'yes' } );
+	await until( ( i ) => document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?.hasAttribute( 'data-nm-draw' ), 'Live Preview on: Draw again', DRAW );
+	await setSettings( DRAW, { nm_draw: '' } );
+	await until( ( i ) => ! document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?.hasAttribute( 'data-nm-draw' ), 'Draw off: the attribute is gone', DRAW );
+} );
+
+test( 'Conflicts: SVG Draw takes no part in them — it adds no line, and only marks the Entrance tab as in use', async () => {
+	await setSettings( HEAD, { nm_loop_on: 'yes', nm_loop: 'float', nm_interaction: 'hover', nm_interaction_effect: 'lift', nm_scroll_fx: 'yes', nm_sfx_y: 'yes', nm_sticky: 'yes' } );
+	await until( ( i ) => document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?.hasAttribute( 'data-nm-sticky' ), 'the layers written in the canvas', HEAD );
+	await pause( 500 );
+	const before = await page.evaluate( ( i ) => window.novaMotion.conflicts.explain( elementor.getContainer( i ) ), HEAD );
+	const attrsBefore = await canvasAttrs( HEAD );
+	await setSettings( HEAD, { nm_draw: 'yes', nm_draw_dir: 'in-out', nm_draw_fill: 'fade' } );
+	await until( ( i ) => document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?.hasAttribute( 'data-nm-draw' ), 'Draw written in the canvas', HEAD );
+	await pause( 400 );
+	const after = await page.evaluate( ( i ) => window.novaMotion.conflicts.explain( elementor.getContainer( i ) ), HEAD );
+	eq( after.warnings, before.warnings, 'the same lines with Draw on' );
+	eq( Object.values( after.warnings ).flat().length, Object.values( before.warnings ).flat().length, 'no line more' );
+	// What the page does is the same: Draw's attribute is added, no other layer loses anything.
+	const attrsAfter = await canvasAttrs( HEAD );
+	ok( /dir: in-out;/.test( attrsAfter[ 'data-nm-draw' ] || '' ), 'Draw written: ' + JSON.stringify( attrsAfter ) );
+	delete attrsAfter[ 'data-nm-draw' ];
+	eq( sorted( attrsAfter ), sorted( attrsBefore ), 'every other layer written as before' );
+	// On a bare element: nothing to explain, the Entrance tab marked.
+	await setSettings( PLAIN, { nm_draw: 'yes' } );
+	const bare = await page.evaluate( ( i ) => window.novaMotion.conflicts.explain( elementor.getContainer( i ) ), PLAIN );
+	eq( Object.values( bare.warnings ).flat(), [], 'a bare element with Draw: no line' );
+	eq( bare.inUse.entrance, true, 'the Entrance tab is in use' );
+	eq( [ bare.inUse.interaction, bare.inUse.scroll ], [ false, false ], 'the others are not' );
+} );
+
 /** Open the NovaMotion section of an element in Elementor's panel, unfolded, on a tab. */
 async function openSection( id, tab ) {
 	await page.evaluate( () => localStorage.setItem( 'novaMotionFolded', '0' ) );
@@ -1004,6 +1136,14 @@ const PARITY = [
 		PW( 36, { nm_probe_on: 'yes', nm_probe_amount: '7', nm_velocity_skew: 'yes' } ),
 		PW( 37, { nm_type: 'reveal', nm_effect: 'fade', nm_editor_preview: '', nm_interaction: 'hover', nm_sticky: 'yes' } ),
 		PW( 38, { nm_type: 'reveal', nm_effect: 'clip', nm_stagger: 'yes', nm_stagger_duration: 0, nm_delay: '-1', nm_position: '' } ),
+		PW( 41, { nm_draw: 'yes' } ),
+		PW( 42, { nm_draw: 'yes', nm_draw_start: 'load', nm_draw_dir: 'in-out', nm_draw_duration: '2.25', nm_draw_delay: 0.5, nm_draw_ease: 'elastic', nm_draw_stagger: '0.1', nm_draw_fill: 'fade', nm_draw_once: '', nm_draw_target: ".logo path; <b>x</b> 'y'", nm_mobile_off: 'yes' } ),
+		PW( 43, { nm_draw: 'yes', nm_draw_dir: 'bogus', nm_draw_duration: 99, nm_draw_delay: '-3', nm_draw_stagger: 'abc', nm_draw_ease: 'no-such-ease', nm_draw_target: 'g > '.repeat( 60 ) } ),
+		PW( 44, { nm_draw: 'yes', nm_draw_dir: 'out', nm_editor_preview: '' } ),
+		PW( 45, { nm_draw: 'yes', nm_type: 'reveal', nm_effect: 'blur-up', nm_loop_on: 'yes', nm_loop: 'float', nm_sticky: 'yes' } ),
+		PW( 46, { nm_scroll_fx: 'yes', nm_sfx_y: 'yes', nm_sfx_y_dir: 'down', nm_sfx_y_speed: '6.5', nm_sfx_y_from: 10, nm_sfx_y_to: '90', nm_sfx_fade: 'yes', nm_sfx_fade_dir: 'out-in', nm_sfx_blur: 'yes', nm_sfx_blur_speed: 99, nm_sfx_relative: 'page' } ),
+		PW( 47, { nm_scroll_fx: 'yes', nm_sfx_scale: 'yes', nm_sfx_scale_dir: 'bogus', nm_sfx_scale_from: '70', nm_sfx_scale_to: 5, nm_sfx_rot: 'yes', nm_mobile_off: 'yes', nm_type: 'reveal', nm_effect: 'fade-up' } ),
+		PW( 48, { nm_scroll_fx: 'yes', nm_sfx_x: 'yes', nm_sfx_fade: 'yes', nm_editor_preview: '' } ),
 	] ),
 	PC( 4, { nm_type: 'reveal', nm_effect: 'clip-bottom', nm_stagger: 'yes', nm_stagger_duration: 0.2, nm_delay: '0', nm_ease: 'unknown-ease' } ),
 	PC( 13, { nm_type: 'timeline', nm_timeline_trigger: 'visible', nm_timeline_replay: 'first', nm_timeline_repeat: 2, nm_timeline_hold: 1, nm_timeline_fade: '0.5', nm_timeline_gap: 0.4, nm_timeline_delay: 0.2, nm_timeline_reduced: 'fade' }, [
@@ -1041,6 +1181,9 @@ const sorted = ( o ) => o && Object.fromEntries( Object.entries( o ).sort( ( a, 
 
 let parityId = 0;
 
+/** Cases with Live Preview off: the page plays them, the canvas only the Scroll tab's Sticky and Scroll Speed. */
+const PREVIEW_OFF = () => [ P( 37 ), P( 44 ), P( 48 ) ];
+
 test( 'Parity: for every case, the attributes PHP renders on the page are the ones the canvas writes in the editor', async () => {
 	const ids = parityIds();
 	const html = await ( await ctx.request.get( `${ SITE }/?page_id=${ parityId }&preview=true` ) ).text();
@@ -1059,7 +1202,7 @@ test( 'Parity: for every case, the attributes PHP renders on the page are the on
 		const doc = document.getElementById( 'elementor-preview-iframe' ).contentDocument;
 		const read = new Function( 'doc', 'id', reader + 'return read( doc, id );' );
 		return list.every( ( [ id, want ] ) => ! want || Object.keys( read( doc, id ) || {} ).length );
-	}, 'the canvas written', [ ids.map( ( id ) => [ id, Object.keys( php[ id ] ).filter( ( k ) => 'data-nm-sticky' !== k && 'data-nm-velocity-skew' !== k ).length > 0 && P( 37 ) !== id ] ), READ_ATTRS ], 30000 );
+	}, 'the canvas written', [ ids.map( ( id ) => [ id, Object.keys( php[ id ] ).filter( ( k ) => 'data-nm-sticky' !== k && 'data-nm-velocity-skew' !== k ).length > 0 && ! PREVIEW_OFF().includes( id ) ] ), READ_ATTRS ], 30000 );
 	await pause( 800 );
 
 	const editor = await page.evaluate( ( [ list, reader ] ) => {
@@ -1084,7 +1227,7 @@ test( 'Parity: for every case, the attributes PHP renders on the page are the on
 		}
 		// The canvas: the page's, minus the scroll / intro gates; with Live Preview off, only the Scroll tab.
 		let want = sorted( canvasVersion( onPage ) );
-		if ( P( 37 ) === id ) want = sorted( Object.fromEntries( Object.entries( want ).filter( ( [ k ] ) => 'data-nm-sticky' === k ) ) );
+		if ( PREVIEW_OFF().includes( id ) ) want = sorted( Object.fromEntries( Object.entries( want ).filter( ( [ k ] ) => [ 'data-nm-sticky', 'data-nm-velocity-skew' ].includes( k ) ) ) );
 		if ( JSON.stringify( sorted( editor[ id ].dom ) ) !== JSON.stringify( want ) ) {
 			fails.push( `${ id } canvas:\n          want   ${ JSON.stringify( want ) }\n          canvas ${ JSON.stringify( sorted( editor[ id ].dom ) ) }` );
 		}
@@ -1096,6 +1239,9 @@ test( 'Parity: for every case, the attributes PHP renders on the page are the on
 	// Live Preview off: the page still plays it (above); the canvas does not.
 	eq( editor[ P( 37 ) ].dom[ 'data-nm-motion' ], undefined, 'Live Preview off: no entrance in the canvas' );
 	ok( /scroll: true/.test( php[ P( 37 ) ][ 'data-nm-motion' ] || '' ), 'Live Preview off: the page still has it' );
+	eq( [ editor[ P( 44 ) ].dom[ 'data-nm-draw' ], editor[ P( 48 ) ].dom[ 'data-nm-scroll' ] ], [ undefined, undefined ], 'Live Preview off: no Draw and no Scroll Effects in the canvas' );
+	ok( !! php[ P( 44 ) ][ 'data-nm-draw' ] && !! php[ P( 48 ) ][ 'data-nm-scroll' ], 'Live Preview off: the page still has both' );
+	ok( /^start: view; dir: in; dur: 1\.5; delay: 0; ease: smooth; stagger: 0; fill: none; once: 1;$/.test( php[ P( 41 ) ][ 'data-nm-draw' ] || '' ), 'Draw’s default attribute: ' + php[ P( 41 ) ][ 'data-nm-draw' ] );
 
 	await openEditor();
 	await load();
@@ -2188,6 +2334,7 @@ test( 'Spec: PHP and JS validate alike — the same Spec, cleaned the same, the 
 		interaction: { type: 'hover', effect: 'lift', selector: 'a[href^=http]' },
 		mouse: { tilt: { on: true, speed: 75.5, depth: '.layer' } },
 		scroll: { sticky: { on: true, offset: -10, z_index: '12' }, effects: [ { type: 'scale', dir: 'sideways', speed: 99, range: [ 80, 20 ] }, { type: 'y' }, { type: 'y', dir: 'down' }, { type: 'spin' }, { type: 'fade', dir: 'in-out', speed: '2.5', range: [ 10.4, 140 ] }, 'x' ], relative: 'moon' },
+		draw: { on: true, start: 'scrub', dir: 'in-out', duration: 99, delay: '0.5', ease: 'smooth', stagger: -1, fill: 'fade', once: false, target: '<b>x</b>.logo   path; "a" ' + 'z'.repeat( 150 ) },
 		off: { loop: 'yes', 'bad kind': 'x' },
 		preview: false,
 		nope: { deep: 1 },
@@ -2201,7 +2348,7 @@ test( 'Spec: PHP and JS validate alike — the same Spec, cleaned the same, the 
 	ok( js.issues.length > 15, 'and there are many: ' + js.issues.length );
 
 	// Read the same: an element's settings as PHP and JavaScript see them.
-	await setSettings( HEAD, { nm_position: '+=0.2', nm_loop_on: 'yes', nm_loop_amount: { unit: 'px', size: 3, sizes: [] }, nm_off: 'sticky:yes', nm_timeline_markers: '[{"t":1,"name":"M"}]', nm_mouse_tilt_glare: '', nm_scroll_fx: 'yes', nm_sfx_y: 'yes', nm_sfx_y_speed: 7, nm_sfx_fade: 'yes', nm_sfx_fade_dir: 'out-in', nm_sfx_fade_from: 15, nm_sfx_relative: 'page' } );
+	await setSettings( HEAD, { nm_position: '+=0.2', nm_loop_on: 'yes', nm_loop_amount: { unit: 'px', size: 3, sizes: [] }, nm_off: 'sticky:yes', nm_timeline_markers: '[{"t":1,"name":"M"}]', nm_mouse_tilt_glare: '', nm_scroll_fx: 'yes', nm_sfx_y: 'yes', nm_sfx_y_speed: 7, nm_sfx_fade: 'yes', nm_sfx_fade_dir: 'out-in', nm_sfx_fade_from: 15, nm_sfx_relative: 'page', nm_draw: 'yes', nm_draw_dir: 'out', nm_draw_duration: 2.5, nm_draw_stagger: 0.1, nm_draw_once: '', nm_draw_target: '.a path' } );
 	const settings = await page.evaluate( ( i ) => elementor.getContainer( i ).settings.toJSON( { remove: [ 'default' ] } ), HEAD );
 	const jsRead = await spec( 'return s.read( a );', HEAD );
 	delete jsRead.element;
@@ -2235,6 +2382,52 @@ test( 'Spec: Scroll Effects write the stored settings, read back as written, cop
 
 	await spec( 'return s.write( a, { spec: 1 } );', BOX );
 	eq( [ await setting( BOX, 'nm_sfx_relative' ), await setting( BOX, 'nm_sfx_y_speed' ), await setting( BOX, 'nm_scroll_fx' ) ], [ 'viewport', 4, '' ], 'a whole write puts everything back to its defaults' );
+} );
+
+test( 'Spec: SVG Draw writes the stored settings, read back as written, copies and pastes as a Spec, and clears again', async () => {
+	const draw = { on: true, start: 'load', dir: 'in-out', duration: 2.5, delay: 0.5, ease: 'expo', stagger: 0.1, fill: 'fade', once: false, target: '.logo path' };
+	const written = await page.evaluate( ( [ id, d ] ) => window.novaMotion.spec.write( id, { spec: 1, draw: d }, { mode: 'merge' } ), [ DRAW, draw ] );
+	eq( [ written.ok, written.issues ], [ true, [] ], 'written with no issues' );
+	eq(
+		await page.evaluate( ( id ) => [ 'nm_draw', 'nm_draw_start', 'nm_draw_dir', 'nm_draw_duration', 'nm_draw_delay', 'nm_draw_ease', 'nm_draw_stagger', 'nm_draw_fill', 'nm_draw_once', 'nm_draw_target' ].map( ( k ) => elementor.getContainer( id ).settings.get( k ) ), DRAW ),
+		[ 'yes', 'load', 'in-out', 2.5, 0.5, 'expo', 0.1, 'fade', '', '.logo path' ],
+		'every stored key'
+	);
+	eq( await spec( 'return s.read( a ).draw;', DRAW ), draw, 'read back as written' );
+	// The same Spec as PHP reads from the same settings.
+	const settings = await page.evaluate( ( i ) => elementor.getContainer( i ).settings.toJSON( { remove: [ 'default' ] } ), DRAW );
+	eq( ordered( ( await spec( 'return s.read( a );', DRAW ) ).draw ), ordered( phpSpec( 'from_settings', settings ).draw ), 'JavaScript and PHP read the same draw' );
+	// A bad value is cleaned the way PHP cleans it: numbers clamped, the selector capped at 120.
+	const bad = await spec( 'return s.validate( a );', { spec: 1, draw: { on: true, duration: 50, target: 'a;b ' + 'z'.repeat( 200 ) } } );
+	eq( [ bad.spec.draw.duration, bad.spec.draw.target.length, bad.spec.draw.target.startsWith( 'ab ' ) ], [ 10, 120, true ], 'clamped and capped' );
+	eq( ordered( bad ), ordered( phpSpec( 'validate', { spec: 1, draw: { on: true, duration: 50, target: 'a;b ' + 'z'.repeat( 200 ) } } ) ), 'the same as PHP, issues included' );
+
+	// Copy is on for an element whose only motion is Draw, and the clipboard holds it.
+	await openPanel( DRAW );
+	ok( await page.locator( '.nm-panel__copy' ).isEnabled(), 'Copy is on with only SVG Draw' );
+	await page.locator( '.nm-panel__copy' ).click();
+	const clip = await page.evaluate( () => elementorCommon.storage.get( 'novaMotionClipboard' ) );
+	eq( clip.spec.draw, draw, 'the clipboard carries draw' );
+	ok( await page.evaluate( ( i ) => window.novaMotion.clipboard.has() && true, DRAW ), 'and Paste has something' );
+
+	// Paste on another element writes the same draw.
+	await openPanel( PLAIN );
+	await page.locator( '.nm-panel__paste' ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'pasted', PLAIN );
+	eq( await spec( 'return s.read( a ).draw;', PLAIN ), draw, 'paste writes the same draw' );
+
+	// Remove effects (the panel's, through the menu's clipboard API) takes it off an element that has nothing else.
+	eq( await page.evaluate( () => typeof window.novaMotion.clipboard.reset ), 'function', 'the clipboard can reset' );
+	await page.evaluate( ( i ) => window.novaMotion.clipboard.reset( [ elementor.getContainer( i ) ] ), PLAIN );
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'removed', PLAIN );
+	eq( await spec( 'return s.read( a );', PLAIN ), { spec: 1, element: PLAIN }, 'an empty Spec again' );
+
+	// Clearing: null switches it off and keeps nothing else changed; a whole write puts every key back.
+	await spec( 'return s.write( a, { spec: 1, draw: { on: false } }, { mode: "merge" } );', DRAW );
+	eq( await setting( DRAW, 'nm_draw' ), '', 'on: false switches it off' );
+	eq( await setting( DRAW, 'nm_draw_dir' ), 'in-out', 'and keeps the rest' );
+	await spec( 'return s.write( a, { spec: 1 } );', DRAW );
+	eq( [ await setting( DRAW, 'nm_draw_dir' ), await setting( DRAW, 'nm_draw_duration' ), await setting( DRAW, 'nm_draw_once' ), await setting( DRAW, 'nm_draw_target' ) ], [ 'in', 1.5, 'yes', '' ], 'a whole write puts everything back to its defaults' );
 } );
 
 test( 'Spec: the save guard strips an invalid value written behind the API’s back, and keeps every valid one', async () => {

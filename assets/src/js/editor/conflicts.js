@@ -251,7 +251,7 @@ function warningsFor( v, s, container ) {
 /** Which tabs have something set — the free effects', then the extensions'. */
 function inUseFor( v, s, container ) {
 	const used = {
-		entrance: !! ( s.nm_type || loopType( v, s ) ),
+		entrance: !! ( s.nm_type || loopType( v, s ) || 'yes' === s.nm_draw ),
 		interaction: !! ( s.nm_interaction || 'yes' === s.nm_mouse_track || 'yes' === s.nm_mouse_tilt || 'yes' === s.nm_mouse_magnet ),
 		scroll: 'yes' === s.nm_sticky || 'yes' === s.nm_velocity_skew || scrollFxProps( v, s ).length > 0,
 	};

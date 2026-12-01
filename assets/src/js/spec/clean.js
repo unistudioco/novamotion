@@ -68,12 +68,16 @@ export function text( value, max ) {
 	return cut( s, max );
 }
 
-/** A CSS selector: text without the characters that end a value or open markup, spaces collapsed. */
-export function selector( value ) {
+/**
+ * A CSS selector: text without the characters that end a value or open markup,
+ * spaces collapsed, at most `max` characters (a field's own `max_length`, e.g.
+ * SVG Draw's 120, never above the global limit) — Clean::selector().
+ */
+export function selector( value, max = LIMITS.selector ) {
 	let s = text( value, LIMITS.text );
 	s = s.replace( /['";<{}\\`]/g, '' );
 	s = s.replace( / {2,}/g, ' ' ).replace( /^ +| +$/g, '' );
-	return cut( s, LIMITS.selector );
+	return cut( s, Math.max( 0, Math.min( max, LIMITS.selector ) ) );
 }
 
 /** Dsl::safe(): the characters that end a value in the engine's attribute language. */
@@ -272,7 +276,7 @@ export function clean( field, value, lenient = false ) {
 		case 'slider': out = numberValue( field, value, false ); break;
 		case 'int': out = numberValue( field, value, true ); break;
 		case 'bool': out = 'boolean' === typeof value ? ok( value ) : refused(); break;
-		case 'selector': out = 'string' === typeof value ? changed( value, selector( value ) ) : refused(); break;
+		case 'selector': out = 'string' === typeof value ? changed( value, selector( value, field.max_length || LIMITS.selector ) ) : refused(); break;
 		case 'text': out = 'string' === typeof value ? changed( value, text( value, field.max_length || LIMITS.text ) ) : refused(); break;
 		case 'color': out = colorValue( value ); break;
 		case 'markers': out = markersValue( value ); break;

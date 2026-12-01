@@ -170,10 +170,10 @@ final class EditorAssets {
 			'spec'    => Spec::describe(),
 			// NovaMotion Pro, shown sparingly at the end of the Add list
 			// (assets/src/js/editor/pro-teasers.js holds their words). `scrollkeyframes`
-			// shows in the Scroll Effects view instead.
+			// shows in the Scroll Effects view instead, `drawscrub` in the SVG Draw view.
 			'pro'     => array(
 				'url'     => self::PRO_URL,
-				'teasers' => array( 'ai', 'customize', 'keyframes', 'scrollkeyframes' ),
+				'teasers' => array( 'ai', 'customize', 'keyframes', 'scrollkeyframes', 'drawscrub' ),
 			),
 		);
 

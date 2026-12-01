@@ -31,6 +31,13 @@ function all() {
 			label: __( 'Scroll Keyframes', 'novamotion' ),
 			text: __( 'Animate any property across the scroll with keyframes, curves and scenes that pin the element.', 'novamotion' ),
 		},
+		// Shown inside the SVG Draw view, not in the Add list.
+		drawscrub: {
+			icon: 'morph',
+			where: 'draw',
+			label: __( 'Scroll-scrubbed draw / Motion Path / Morph', 'novamotion' ),
+			text: __( 'Draw an outline as the page scrolls, send an element along a path, or morph one shape into another.', 'novamotion' ),
+		},
 		keyframes: {
 			icon: 'path',
 			label: __( 'Keyframes', 'novamotion' ),
@@ -46,7 +53,7 @@ export const proUrl = () => String( window.novaMotion?.config?.pro?.url || '' );
  * The teasers the config lists, matching a search.
  *
  * @param {string} query What the Add list's search holds.
- * @param {string} [where] Where they are shown: the Add list ('add') or a view of its own ('scrollfx').
+ * @param {string} [where] Where they are shown: the Add list ('add') or a view of its own ('scrollfx', 'draw').
  * @return {{ id: string, icon: string, label: string, text: string }[]}
  */
 export function teasers( query = '', where = 'add' ) {

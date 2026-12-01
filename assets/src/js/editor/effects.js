@@ -21,6 +21,7 @@ import { __, sprintf } from '../lib/i18n.js';
 import { controlsOf, get, optionLabel, visible, write } from './elementor.js';
 import { displaySettings } from '../attributes/settings.js';
 import { rows as scrollEffectRows } from '../attributes/scroll-effects.js';
+import { values as drawValues } from '../attributes/draw.js';
 import { allKinds, defineAddGroup, addEntry, addList, extraConflict, kindOf, registerEffectKind } from './registry.js';
 
 const prefix = ( ...list ) => ( name ) => list.some( ( p ) => name === p || name.startsWith( p + '_' ) );
@@ -218,15 +219,15 @@ export function effectsOf( c ) {
 
 /**
  * Whether the element has motion to copy or remove: an effect in the list, or
- * a Scroll Effect (they have a view of their own, views/scroll-effects.js,
- * not a place in the list).
+ * a Scroll Effect or SVG Draw (each has a view of its own, views/scroll-effects.js
+ * and views/draw.js, not a place in the list).
  */
 export function hasMotionSet( c ) {
 	if ( ! c ) return false;
 	if ( effectsOf( c ).length ) return true;
 	const vocab = window.novaMotion?.config?.vocab;
 	const s = vocab ? displaySettings( c ) : null;
-	return !! s && Object.keys( scrollEffectRows( vocab, s ) ).length > 0;
+	return !! s && ( Object.keys( scrollEffectRows( vocab, s ) ).length > 0 || null !== drawValues( vocab, s ) );
 }
 
 /** Whether something on the element pins it (Sticky, or a kind that says so). */

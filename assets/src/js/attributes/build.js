@@ -10,6 +10,7 @@
  * PHP (Vocabulary::export(), the mobile query); the composing below mirrors
  *
  *   EntranceTab::apply()     data-nm-motion / -split, -timeline, -loop
+ *   Draw::apply()            data-nm-draw (SVG Draw; Live Preview gates it like the Entrance)
  *   InteractionTab::apply()  data-nm-trigger, -trigger-anim, the
  *                            nm-reveal-hidden class, data-nm-mouse
  *   ScrollTab::apply()       data-nm-scroll (Scroll Effects), data-nm-sticky,
@@ -25,6 +26,7 @@ import { has, isNumeric, join, number, safe, toFloat, toInt, toText, trim, withM
 import { ease, literal, loopUndirected, motionVars, presetEase } from './vocabulary.js';
 import { entranceValues, interactionValues, loopProps, loopType, loopWave, resolve } from './conflicts.js';
 import { value as scrollEffectsValue } from './scroll-effects.js';
+import { value as drawValue } from './draw.js';
 
 /** Remove what a layer lost from a set of vars (skew is both skews). */
 function without( vars, lost ) {
@@ -230,6 +232,17 @@ function entranceTab( vocab, s, resolved, media, canvas ) {
 	return attrs;
 }
 
+// ── SVG Draw ────────────────────────────────────────────────────────────────
+
+/**
+ * Draw::apply(). Same value in the canvas as on the page: an element in view
+ * draws at once, and one scrolled to draws as it enters, as it will on the page.
+ */
+function drawTab( vocab, s, media ) {
+	const value = drawValue( vocab, s );
+	return '' === value ? {} : { 'data-nm-draw': withMedia( value, media ) };
+}
+
 // ── Interaction tab ─────────────────────────────────────────────────────────
 
 /** InteractionTab::interaction_value(). */
@@ -394,6 +407,7 @@ export function attributes( s, { vocab, container = false, canvas = false, mobil
 
 	return {
 		...( preview ? entranceTab( vocab, s, resolved, media, canvas ) : {} ),
+		...( preview ? drawTab( vocab, s, media ) : {} ),
 		...( preview ? interactionTab( vocab, s, resolved, media ) : {} ),
 		...scrollTab( vocab, s, resolved, media, preview ),
 	};

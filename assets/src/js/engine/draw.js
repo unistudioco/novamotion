@@ -86,6 +86,14 @@ export function parseDraw( cfg = {} ) {
 }
 
 /**
+ * Whether a node is a shape that can be outlined (an SVGGeometryElement). Not
+ * `instanceof`: the Elementor editor builds an element's markup in its own
+ * window and moves it into the canvas, so the nodes there belong to another
+ * window's classes and `instanceof` is false for every one of them.
+ */
+const isShape = ( node ) => 1 === node?.nodeType && 'function' === typeof node.getTotalLength && 'function' === typeof node.getPointAtLength;
+
+/**
  * The shapes a draw acts on, in document order.
  *
  * @param {Element} el
@@ -102,10 +110,10 @@ export function selectShapes( el, target ) {
     // A target may name a group: its shapes are meant.
     const shapes = new Set();
     found.forEach( ( node ) => {
-        if ( node instanceof SVGGeometryElement ) shapes.add( node );
+        if ( isShape( node ) ) shapes.add( node );
         else if ( node.querySelectorAll ) node.querySelectorAll( SHAPES ).forEach( ( s ) => shapes.add( s ) );
     } );
-    return [ ...shapes ].filter( ( s ) => s instanceof SVGGeometryElement && ! s.closest( NOT_ARTWORK ) );
+    return [ ...shapes ].filter( ( s ) => isShape( s ) && ! s.closest( NOT_ARTWORK ) );
 }
 
 /** One element's draw. @return {() => void} teardown */

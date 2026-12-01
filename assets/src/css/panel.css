@@ -1636,3 +1636,17 @@ body.nm-panel-moving #elementor-panel {
 .nm-panel__scrollfx .nm-panel__group--fields {
 	padding-bottom: 6px;
 }
+
+/* SVG Draw view: the switch sits at the end of the line; a note that needs attention reads as one. */
+.nm-panel__draw .nm-panel__switch {
+	margin: 0 6px 0 4px;
+}
+
+.nm-panel__draw .nm-panel__group--fields {
+	padding-bottom: 6px;
+}
+
+.nm-panel__note--warn {
+	margin-top: 8px;
+	color: var(--nm-panel-label);
+}

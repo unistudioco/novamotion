@@ -38,6 +38,11 @@ const LABELS = () => ( {
 	nm_stagger_duration: __( 'Gap', 'novamotion' ),
 	nm_selector: __( 'Target', 'novamotion' ),
 	nm_interaction_selector: __( 'Target', 'novamotion' ),
+	// SVG Draw: the group's name says what is drawn.
+	nm_draw_duration: __( 'Duration', 'novamotion' ),
+	nm_draw_delay: __( 'Delay', 'novamotion' ),
+	nm_draw_ease: __( 'Easing', 'novamotion' ),
+	nm_draw_target: __( 'Target', 'novamotion' ),
 	nm_editor_preview: __( 'Live Preview', 'novamotion' ),
 	nm_mobile_off: __( 'Off on mobile', 'novamotion' ),
 	nm_loop_gap: __( 'Rest', 'novamotion' ),
