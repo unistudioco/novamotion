@@ -35,7 +35,10 @@ export function settingsOf( container ) {
 	const controls = model.controls || {};
 	const out = {};
 	fields().forEach( ( f ) => {
-		if ( controls[ f.key ] || undefined !== model.get( f.key ) ) out[ f.key ] = model.get( f.key );
+		// A field that is several settings (Scroll Effects) lists them all.
+		( Array.isArray( f.keys ) ? f.keys : [ f.key ] ).forEach( ( key ) => {
+			if ( controls[ key ] || undefined !== model.get( key ) ) out[ key ] = model.get( key );
+		} );
 	} );
 	const globals = model.get( '__globals__' );
 	if ( globals && 'object' === typeof globals ) out.__globals__ = globals;

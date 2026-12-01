@@ -24,6 +24,13 @@ function all() {
 			label: __( 'Customize an effect', 'novamotion' ),
 			text: __( 'Tune where an effect comes from — distance, scale, rotation, blur and clip — beyond the presets.', 'novamotion' ),
 		},
+		// Shown inside the Scroll Effects view, not in the Add list.
+		scrollkeyframes: {
+			icon: 'scroll',
+			where: 'scrollfx',
+			label: __( 'Scroll Keyframes', 'novamotion' ),
+			text: __( 'Animate any property across the scroll with keyframes, curves and scenes that pin the element.', 'novamotion' ),
+		},
 		keyframes: {
 			icon: 'path',
 			label: __( 'Keyframes', 'novamotion' ),
@@ -39,12 +46,13 @@ export const proUrl = () => String( window.novaMotion?.config?.pro?.url || '' );
  * The teasers the config lists, matching a search.
  *
  * @param {string} query What the Add list's search holds.
+ * @param {string} [where] Where they are shown: the Add list ('add') or a view of its own ('scrollfx').
  * @return {{ id: string, icon: string, label: string, text: string }[]}
  */
-export function teasers( query = '' ) {
+export function teasers( query = '', where = 'add' ) {
 	const ids = window.novaMotion?.config?.pro?.teasers;
 	if ( ! Array.isArray( ids ) || ! ids.length || ! proUrl() ) return [];
 	const defs = all();
 	const q = String( query ).trim().toLowerCase();
-	return ids.filter( ( id ) => defs[ id ] ).map( ( id ) => Object.assign( { id }, defs[ id ] ) ).filter( ( p ) => ! q || p.label.toLowerCase().includes( q ) );
+	return ids.filter( ( id ) => defs[ id ] && ( defs[ id ].where || 'add' ) === where ).map( ( id ) => Object.assign( { id }, defs[ id ] ) ).filter( ( p ) => ! q || p.label.toLowerCase().includes( q ) );
 }

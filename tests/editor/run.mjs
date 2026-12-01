@@ -688,6 +688,37 @@ test( 'Probe: a view registered after the panel was built rebuilds it, with a wa
 	eq( await effectNames( [ 'Fade Up' ] ), [ 'Fade Up' ], 'the list after the rebuild' );
 } );
 
+test( 'Scroll Effects view: the rows with a summary, a switch that writes the stored keys, one Pro entry', async () => {
+	await openPanel( BOX );
+	eq( await page.locator( '.nm-panel__scrollfx-open' ).count(), 1, 'an entry on the list' );
+	await page.locator( '.nm-panel__scrollfx-open' ).click();
+	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__scrollfx' ).count(), 6, 'six fixed rows' );
+	const text = ( n ) => page.locator( '[data-nm-view="scrollfx"] .nm-panel__scrollfx .nm-panel__item-name' ).nth( n ).textContent().then( ( t ) => t.trim() );
+	eq( await text( 0 ), 'Vertical Scroll', 'a row that is off reads as its name' );
+	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__scrollfx .nm-panel__switch' ).nth( 0 ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_sfx_y' ), 'Vertical on', BOX );
+	eq( [ await setting( BOX, 'nm_scroll_fx' ), await setting( BOX, 'nm_sfx_y' ) ], [ 'yes', 'yes' ], 'the row and the master are on' );
+	await until( () => /Vertical · Up · speed 4 · 0–100%/.test( document.querySelector( '[data-nm-view="scrollfx"] .nm-panel__item-name' )?.textContent || '' ), 'the summary' );
+	eq( await text( 0 ), 'Vertical · Up · speed 4 · 0–100%', 'a row that is on reads as its summary' );
+	// Switching a row on opens its editor, which writes the row's own settings.
+	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__row', { hasText: 'Speed' } ).locator( 'input[type="text"]' ).fill( '7' );
+	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__row', { hasText: 'Speed' } ).locator( 'input[type="text"]' ).press( 'Enter' );
+	await until( ( i ) => 7 === Number( elementor.getContainer( i ).settings.get( 'nm_sfx_y_speed' ) ), 'speed 7', BOX );
+	eq( await text( 0 ), 'Vertical · Up · speed 7 · 0–100%', 'the summary follows' );
+	// One Pro entry: a badge, a short line on request, a link; nothing written.
+	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__group--pro .nm-panel__item-name' ).allTextContents(), [ 'Scroll Keyframes' ], 'the Pro entry' );
+	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__badge' ).count(), 1, 'with its badge' );
+	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser-body' ).count(), 0, 'closed until pressed' );
+	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser .nm-panel__pick' ).click();
+	eq( await page.locator( '[data-nm-view="scrollfx"] .nm-panel__teaser-body a' ).getAttribute( 'href' ), 'https://novamotion.unistudio.co/pro/', 'the link' );
+	await shot( 'panel-scroll-effects', '.nm-panel' );
+	// Off again: the last row takes the master with it.
+	await page.locator( '[data-nm-view="scrollfx"] .nm-panel__scrollfx .nm-panel__switch' ).nth( 0 ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'all off', BOX );
+	eq( [ await setting( BOX, 'nm_scroll_fx' ), await setting( BOX, 'nm_sfx_y' ) ], [ '', '' ], 'both off' );
+	await setSettings( BOX, { nm_sfx_y_speed: 4 } );
+} );
+
 // ── NovaMotion Pro in the panel (D-42) ─────────────────────────────────────
 
 test( 'Pro teasers: badge, a short preview on request and a link — none when Pro is active', async () => {
@@ -2156,7 +2187,7 @@ test( 'Spec: PHP and JS validate alike — the same Spec, cleaned the same, the 
 		loop: { on: true, motion: 'spin', shine: { global: 'globals/colors?id=accent' }, strength: 0, count: 3.9, origin_x: 'middle' },
 		interaction: { type: 'hover', effect: 'lift', selector: 'a[href^=http]' },
 		mouse: { tilt: { on: true, speed: 75.5, depth: '.layer' } },
-		scroll: { sticky: { on: true, offset: -10, z_index: '12' } },
+		scroll: { sticky: { on: true, offset: -10, z_index: '12' }, effects: [ { type: 'scale', dir: 'sideways', speed: 99, range: [ 80, 20 ] }, { type: 'y' }, { type: 'y', dir: 'down' }, { type: 'spin' }, { type: 'fade', dir: 'in-out', speed: '2.5', range: [ 10.4, 140 ] }, 'x' ], relative: 'moon' },
 		off: { loop: 'yes', 'bad kind': 'x' },
 		preview: false,
 		nope: { deep: 1 },
@@ -2170,11 +2201,40 @@ test( 'Spec: PHP and JS validate alike — the same Spec, cleaned the same, the 
 	ok( js.issues.length > 15, 'and there are many: ' + js.issues.length );
 
 	// Read the same: an element's settings as PHP and JavaScript see them.
-	await setSettings( HEAD, { nm_position: '+=0.2', nm_loop_on: 'yes', nm_loop_amount: { unit: 'px', size: 3, sizes: [] }, nm_off: 'sticky:yes', nm_timeline_markers: '[{"t":1,"name":"M"}]', nm_mouse_tilt_glare: '' } );
+	await setSettings( HEAD, { nm_position: '+=0.2', nm_loop_on: 'yes', nm_loop_amount: { unit: 'px', size: 3, sizes: [] }, nm_off: 'sticky:yes', nm_timeline_markers: '[{"t":1,"name":"M"}]', nm_mouse_tilt_glare: '', nm_scroll_fx: 'yes', nm_sfx_y: 'yes', nm_sfx_y_speed: 7, nm_sfx_fade: 'yes', nm_sfx_fade_dir: 'out-in', nm_sfx_fade_from: 15, nm_sfx_relative: 'page' } );
 	const settings = await page.evaluate( ( i ) => elementor.getContainer( i ).settings.toJSON( { remove: [ 'default' ] } ), HEAD );
 	const jsRead = await spec( 'return s.read( a );', HEAD );
 	delete jsRead.element;
 	eq( ordered( jsRead ), ordered( phpSpec( 'from_settings', settings ) ), 'the same Spec from the same settings' );
+} );
+
+test( 'Spec: Scroll Effects write the stored settings, read back as written, copy and paste as a Spec, and clear again', async () => {
+	const effects = [ { type: 'y', dir: 'down', speed: 6, range: [ 10, 90 ] }, { type: 'blur', dir: 'in-out', speed: 2.5, range: [ 0, 100 ] } ];
+	const written = await page.evaluate( ( [ id, list ] ) => window.novaMotion.spec.write( id, { spec: 1, scroll: { effects: list, relative: 'page' } }, { mode: 'merge' } ), [ BOX, effects ] );
+	eq( [ written.ok, written.issues ], [ true, [] ], 'written with no issues' );
+	eq(
+		await page.evaluate( ( id ) => [ 'nm_scroll_fx', 'nm_sfx_y', 'nm_sfx_y_dir', 'nm_sfx_y_speed', 'nm_sfx_y_from', 'nm_sfx_y_to', 'nm_sfx_blur', 'nm_sfx_blur_dir', 'nm_sfx_x', 'nm_sfx_relative' ].map( ( k ) => elementor.getContainer( id ).settings.get( k ) ), BOX ),
+		[ 'yes', 'yes', 'down', 6, 10, 90, 'yes', 'in-out', '', 'page' ],
+		'the master switch, the rows that are on with their values, the others off'
+	);
+	eq( await spec( 'return s.read( a ).scroll;', BOX ), { effects, relative: 'page' }, 'read back as written' );
+
+	// The panel's Copy is on for an element whose only motion is a Scroll Effect, and the clipboard holds the list.
+	await openPanel( BOX );
+	ok( await page.locator( '.nm-panel__copy' ).isEnabled(), 'Copy is on with only Scroll Effects' );
+	await page.locator( '.nm-panel__copy' ).click();
+	const clip = await page.evaluate( () => elementorCommon.storage.get( 'novaMotionClipboard' ) );
+	eq( clip.spec.scroll, { effects, relative: 'page' }, 'the clipboard carries scroll.effects' );
+
+	await spec( 'return s.write( a, { spec: 1, scroll: { effects: null } }, { mode: "merge" } );', BOX );
+	eq( [ await setting( BOX, 'nm_scroll_fx' ), await setting( BOX, 'nm_sfx_y' ), await setting( BOX, 'nm_sfx_relative' ) ], [ '', '', 'page' ], 'null switches every row off and leaves Relative to' );
+
+	await page.locator( '.nm-panel__paste' ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'pasted back', BOX );
+	eq( await spec( 'return s.read( a ).scroll;', BOX ), { effects, relative: 'page' }, 'paste writes the same effects' );
+
+	await spec( 'return s.write( a, { spec: 1 } );', BOX );
+	eq( [ await setting( BOX, 'nm_sfx_relative' ), await setting( BOX, 'nm_sfx_y_speed' ), await setting( BOX, 'nm_scroll_fx' ) ], [ 'viewport', 4, '' ], 'a whole write puts everything back to its defaults' );
 } );
 
 test( 'Spec: the save guard strips an invalid value written behind the API’s back, and keeps every valid one', async () => {

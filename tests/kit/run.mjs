@@ -1170,6 +1170,25 @@ test( 'Scroll Effects valueAt: every row and direction at p = 0, 0.5, 1', async 
     return page;
 } );
 
+test( 'Engine: a Scroll Effect leaves the entrance alone, an extension\'s scroll scene does not (D-44)', async () => {
+    const page = await fresh();
+    const both = ( id, scroll ) => `<div class="box" id="${ id }" data-nm-scroll="${ scroll }" data-nm-motion="from: {x: 100}; duration: 0.5; ease: 'linear'"></div>`;
+    await setup( page, [
+        both( 'fx', 'y: up 4 0 100;' ),
+        both( 'rel', 'relative: page; fade: in 4 0 100;' ),
+        both( 'scene', "keyframes: 'a'; scrub: true;" ),
+        `<div data-nm-scroll="y: up 4 0 100;"><div class="box" id="kid" data-nm-motion="from: {x: 100}; duration: 0.5; ease: 'linear'"></div></div>`,
+        `<div data-nm-scroll="pin: true; keyframes: 'a'"><div class="box" id="sceneKid" data-nm-motion="from: {x: 100}; duration: 0.5; ease: 'linear'"></div></div>`,
+    ].join( '' ) );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await frames( page, 2 );
+    const has = await page.evaluate( () => [ 'fx', 'rel', 'scene', 'kid', 'sceneKid' ].map( ( id ) => !! document.getElementById( id )._nmEntrance ) );
+    ok( has[ 0 ] && has[ 1 ], 'an element with a Scroll Effect still gets its entrance' );
+    ok( has[ 3 ], 'and so does a child of one' );
+    ok( ! has[ 2 ] && ! has[ 4 ], 'a keyframes scene still builds its own, no entrance of ours' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+} );
+
 test( 'Engine: Scroll Effects load only on a page that uses them', async () => {
     const page = await fresh();
     await setup( page, `<div class="box" id="m" data-nm-motion="from: {x: 100}; duration: 0.5; ease: 'linear'"></div>` );

@@ -10,6 +10,7 @@ declare( strict_types = 1 );
 namespace NovaMotion;
 
 use NovaMotion\Elementor\EntranceTab;
+use NovaMotion\Elementor\ScrollEffects;
 use NovaMotion\Elementor\Vocabulary;
 use NovaMotion\Spec\Clean;
 use NovaMotion\Spec\Fields;
@@ -191,6 +192,12 @@ final class Spec {
 				if ( isset( $field[ $name ] ) ) {
 					$out[ $name ] = $field[ $name ];
 				}
+			}
+
+			if ( 'effects' === $field['base'] ) {
+				// The rows, each with the directions it offers, and every setting they are stored in.
+				$out['rows'] = ScrollEffects::ROWS;
+				$out['keys'] = array_keys( Mapper::write_effects( array() ) );
 			}
 
 			if ( isset( $field['when'] ) && is_array( $field['when'] ) ) {

@@ -1627,3 +1627,12 @@ body.nm-panel-moving #elementor-panel {
 #elementor-panel .elementor-control-type-tab.nm-tab--clash .elementor-panel-tab-heading::before {
 	background: var(--e-a-color-warning, #f59e0b);
 }
+
+/* Scroll Effects view: a row's switch sits at the end of its line. */
+.nm-panel__scrollfx .nm-panel__switch {
+	margin: 0 6px 0 4px;
+}
+
+.nm-panel__scrollfx .nm-panel__group--fields {
+	padding-bottom: 6px;
+}

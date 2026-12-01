@@ -38,6 +38,8 @@ defined( 'ABSPATH' ) || exit;
  *   position  Sequence Position: `at` (seconds) plus its stored text
  *   markers   the dock's markers: [ { "t": 1.2, "name": "Click" } ] ⇄ JSON text
  *   off       the eye: { "loop": "yes" } ⇄ "loop:yes"
+ *   effects   Scroll Effects: [ { "type": "y", "dir": "up", "speed": 4, "range": [ 0, 100 ] } ]
+ *             ⇄ the master switch and each row's switch, direction, speed and range
  *   json      any JSON value ⇄ JSON text (for an extension's parts)
  * An extension's own type names one of these as its `base` and brings a
  * `clean` callable (PHP) and `novaMotion.spec.registerType()` (JS).
@@ -47,7 +49,7 @@ final class Fields {
 	/**
 	 * The types NovaMotion knows.
 	 */
-	public const TYPES = array( 'enum', 'number', 'int', 'bool', 'selector', 'text', 'color', 'slider', 'position', 'markers', 'off', 'json' );
+	public const TYPES = array( 'enum', 'number', 'int', 'bool', 'selector', 'text', 'color', 'slider', 'position', 'markers', 'off', 'json', 'effects' );
 
 	/**
 	 * Node keys that are not fields.
@@ -335,7 +337,16 @@ final class Fields {
 				'type' => 'number',
 			),
 
-			// Scroll: Sticky, Scroll Speed (ScrollTab).
+			// Scroll: Scroll Effects (one list, the master switch is its key; Relative to
+			// is a field of its own), Sticky, Scroll Speed (ScrollTab).
+			'scroll.effects'            => array(
+				'key'  => 'nm_scroll_fx',
+				'type' => 'effects',
+			),
+			'scroll.relative'           => array(
+				'key'  => 'nm_sfx_relative',
+				'type' => 'enum',
+			),
 			'scroll.sticky.on'          => array(
 				'key'  => 'nm_sticky',
 				'type' => 'bool',
@@ -505,7 +516,7 @@ final class Fields {
 
 		if ( ! in_array( $type, self::TYPES, true ) ) {
 			$base = $field['base'] ?? '';
-			if ( ! is_string( $base ) || ! in_array( $base, self::TYPES, true ) || 'position' === $base ) {
+			if ( ! is_string( $base ) || ! in_array( $base, self::TYPES, true ) || in_array( $base, array( 'position', 'effects' ), true ) ) {
 				return null;
 			}
 		}
@@ -570,6 +581,10 @@ final class Fields {
 		}
 
 		$when = self::when( $control['condition'] ?? null, $paths );
+
+		// Scroll Effects is a list: "when it is on" cannot be said in a Spec path.
+		unset( $when['scroll.effects'], $when['scroll.effects!'] );
+
 		if ( array() !== $when ) {
 			$field['when'] = $when;
 		}

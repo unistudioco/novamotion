@@ -279,7 +279,7 @@ final class Module {
 				'default'      => 'yes',
 				'description'  => esc_html__(
 					// phpcs:ignore Generic.Files.LineLength.MaxExceeded -- a translatable string cannot be split.
-					'Play the Entrance, Hover/Click and Mouse effects in the editor canvas. Turn off if the editor feels slow — the frontend and Preview always play them.',
+					'Play the Entrance, Hover/Click, Mouse and Scroll Effects in the editor canvas. Turn off if the editor feels slow — the frontend and Preview always play them.',
 					'novamotion'
 				),
 			)
@@ -307,10 +307,18 @@ final class Module {
 		$media     = self::media_query( $settings );
 		$preview   = self::previews( $settings );
 
+		$scroll = self::$scroll->apply( $element, $settings, $resolved, $media, $container );
+
+		// Scroll Effects follow Live Preview in the editor canvas (D-45); Sticky
+		// and Velocity Skew do not.
+		if ( ! $preview ) {
+			unset( $scroll['data-nm-scroll'] );
+		}
+
 		$attrs = array_merge(
 			$preview ? self::$entrance->apply( $element, $settings, $resolved, $media ) : array(),
 			$preview ? self::$interaction->apply( $element, $settings, $resolved, $media ) : array(),
-			self::$scroll->apply( $element, $settings, $resolved, $media, $container )
+			$scroll
 		);
 
 		/**
@@ -346,8 +354,9 @@ final class Module {
 	/**
 	 * Whether the element's Entrance and Interaction play where it renders:
 	 * always on the site and in Preview; in the editor canvas only while its
-	 * "Live Preview in Editor" is on (the default). Scroll effects keep
-	 * running, as the source's canvas did.
+	 * "Live Preview in Editor" is on (the default). The Scroll Effects row
+	 * follows it too (D-45); Sticky and Velocity Skew keep running, as the
+	 * source's canvas did.
 	 *
 	 * This covers what PHP renders into the canvas (a header or footer
 	 * template shown around the document being edited). The document being

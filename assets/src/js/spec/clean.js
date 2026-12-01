@@ -191,6 +191,61 @@ function offValue( value ) {
 	return changed( value, out );
 }
 
+/**
+ * Scroll Effects — Clean::effects(): a list of { type, dir, speed, range },
+ * one per row in the rows' own order (the field's `rows`, printed by PHP).
+ */
+function effectsValue( field, value ) {
+	if ( ! Array.isArray( value ) ) return refused();
+	const rows = isObject( field.rows ) ? field.rows : {};
+	const found = {};
+	let dropped = false;
+	let clamped = false;
+
+	value.forEach( ( item ) => {
+		const type = isObject( item ) && 'string' === typeof item.type ? item.type : '';
+		if ( ! Object.prototype.hasOwnProperty.call( rows, type ) || Object.prototype.hasOwnProperty.call( found, type ) ) {
+			dropped = true;
+			return;
+		}
+		const directions = rows[ type ];
+		let dir = Object.prototype.hasOwnProperty.call( item, 'dir' ) ? item.dir : directions[ 0 ];
+		if ( 'string' !== typeof dir || ! directions.includes( dir ) ) {
+			dir = directions[ 0 ];
+			dropped = true;
+		}
+
+		let speed = 4;
+		if ( Object.prototype.hasOwnProperty.call( item, 'speed' ) ) {
+			const n = asNumber( item.speed );
+			if ( null === n ) {
+				dropped = true;
+			} else {
+				speed = Math.max( 0, Math.min( 10, n ) );
+				clamped = clamped || speed !== n;
+			}
+		}
+
+		const range = Array.isArray( item.range ) && 2 === item.range.length ? item.range : null;
+		const from = asNumber( range ? range[ 0 ] : null );
+		const to = asNumber( range ? range[ 1 ] : null );
+		if ( Object.prototype.hasOwnProperty.call( item, 'range' ) && ( null === from || null === to ) ) dropped = true;
+
+		const lo = phpRound( Math.min( 99, Math.max( 0, null === from ? 0 : from ) ) );
+		let hi = phpRound( Math.min( 100, Math.max( 1, null === to ? 100 : to ) ) );
+		if ( hi <= lo ) hi = lo + 1;
+		clamped = clamped || ( null !== from && lo !== from ) || ( null !== to && hi !== to );
+
+		found[ type ] = { type, dir, speed: Math.round( speed * 1000 ) / 1000, range: [ lo, hi ] };
+	} );
+
+	const list = Object.keys( rows ).filter( ( row ) => Object.prototype.hasOwnProperty.call( found, row ) ).map( ( row ) => found[ row ] );
+	return { keep: true, value: list, code: dropped ? 'cleaned' : ( clamped ? 'clamped' : '' ) };
+}
+
+/** PHP's round(): half away from zero. */
+const phpRound = ( n ) => Math.sign( n ) * Math.round( Math.abs( n ) );
+
 function jsonValue( value ) {
 	let json;
 	try {
@@ -223,6 +278,7 @@ export function clean( field, value, lenient = false ) {
 		case 'markers': out = markersValue( value ); break;
 		case 'off': out = offValue( value ); break;
 		case 'json': out = jsonValue( value ); break;
+		case 'effects': out = effectsValue( field, value ); break;
 		default: out = refused();
 	}
 

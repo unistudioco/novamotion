@@ -25,7 +25,7 @@ import { icon } from './icons.js';
 import { createShell } from './shell.js';
 import { watchEditorTheme } from './theme.js';
 import { controlsOf, dock, get, hasMotion, nameOf, replay, reveal, selected, timelineOf, write } from './elementor.js';
-import { add, blockedBy, canAdd, effectsOf, remove, supports, toggle } from './effects.js';
+import { add, blockedBy, canAdd, effectsOf, hasMotionSet, remove, supports, toggle } from './effects.js';
 import { groups, numberValue, rows } from './fields.js';
 import { setFolded } from './summary.js';
 import { clipboardApi } from './copy-paste.js';
@@ -123,7 +123,7 @@ function template() {
 			<button type="button" class="nm-panel__ghost" @click="preview()">${ icon( 'play', 14 ) }${ t( __( 'Preview', 'novamotion' ) ) }</button>
 			<template x-if="hasDock"><button type="button" class="nm-panel__ghost" :disabled="! inTimeline" @click="openTimeline()">${ icon( 'clips', 14 ) }${ t( __( 'Timeline', 'novamotion' ) ) }</button></template>
 			<span class="nm-panel__grow"></span>
-			${ btn( 'copy', t( __( 'Copy effects', 'novamotion' ) ), ':disabled="! effects.length" @click="copy()"', 'nm-panel__copy' ) }
+			${ btn( 'copy', t( __( 'Copy effects', 'novamotion' ) ), ':disabled="! canCopy" @click="copy()"', 'nm-panel__copy' ) }
 			${ btn( 'paste', t( __( 'Paste effects', 'novamotion' ) ), ':disabled="! canPaste" @click="paste()"', 'nm-panel__paste' ) }
 		</div></template>
 	</div></template>
@@ -539,6 +539,10 @@ function component() {
 			if ( ! host ) return;
 			if ( host !== selected() ) window.$e.run( 'document/elements/select', { container: host } );
 			dock()?.open?.();
+		},
+		get canCopy() {
+			this.rev; // eslint-disable-line no-unused-expressions
+			return hasMotionSet( selected() );
 		},
 		get canPaste() {
 			this.rev; // eslint-disable-line no-unused-expressions

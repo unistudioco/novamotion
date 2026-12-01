@@ -42,6 +42,7 @@
 import { __ } from '../lib/i18n.js';
 import { entranceProps, interactionValues, loopProps, loopType, resolve } from '../attributes/conflicts.js';
 import { props } from '../attributes/vocabulary.js';
+import { props as scrollFxProps } from '../attributes/scroll-effects.js';
 import { displaySettings, isContainer as containerIs } from '../attributes/settings.js';
 
 const TABS = [ 'entrance', 'interaction', 'scroll' ];
@@ -62,6 +63,7 @@ function layerName( key ) {
 		track: __( 'Mouse Follow', 'novamotion' ),
 		tilt: __( '3D Tilt', 'novamotion' ),
 		interaction: __( 'Hover / Click', 'novamotion' ),
+		scroll_fx: __( 'Scroll Effects', 'novamotion' ),
 		loop: __( 'Loop', 'novamotion' ),
 		entrance: __( 'the Entrance', 'novamotion' ),
 		velocity_skew: __( 'Scroll Speed', 'novamotion' ),
@@ -129,6 +131,7 @@ function skipInfo( v, s, r ) {
 		track: Object.values( v.mouse.track || {} ),
 		tilt: Object.values( v.mouse.tilt || {} ),
 		interaction: props( v, interactionValues( v, s ) ),
+		scroll_fx: scrollFxProps( v, s ),
 		loop: loopProps( v, s ),
 		entrance: entranceProps( v, s ),
 	};
@@ -139,7 +142,7 @@ function skipInfo( v, s, r ) {
 		out[ layer ] = {
 			lost,
 			by: ( r.blocked && r.blocked[ lost[ 0 ] ] ) || r.pin || '',
-			// The Entrance only ever loses its movement to a pin; its fade still plays.
+			// The Entrance only ever loses what a pin or Scroll Effects hold; the rest still plays.
 			whole: 'entrance' !== layer && !! all[ layer ] && lost.length >= all[ layer ].length,
 		};
 	} );
@@ -154,12 +157,30 @@ function warningsFor( v, s, container ) {
 	const pinBy = r.pin ? layerName( r.pin ) : '';
 
 	if ( skip.entrance ) {
-		/* translators: 1: the pinning effect, e.g. Sticky. 2: what is skipped, e.g. "vertical position and scale". */
-		const template = __( '%1$s owns this element’s position, so the entrance skips its %2$s — fading and clipping still play. Put %1$s on the parent container to keep both.', 'novamotion' );
-		const pinned = line( template, pinBy, plain( propNames( skip.entrance.lost ) ) );
-		out.entrance.push( pinned );
-		out.scroll.push( pinned );
+		// Split by who holds it: a pin takes the position, Scroll Effects one property each.
+		const heldBy = ( layer ) => skip.entrance.lost.filter( ( p ) => ( r.blocked?.[ p ] ?? '' ) === layer );
+		const byFx = heldBy( 'scroll_fx' );
+		const byPin = skip.entrance.lost.filter( ( p ) => ! byFx.includes( p ) );
+
+		if ( byPin.length ) {
+			/* translators: 1: the pinning effect, e.g. Sticky. 2: what is skipped, e.g. "vertical position and scale". */
+			const template = __( '%1$s owns this element’s position, so the entrance skips its %2$s — fading and clipping still play. Put %1$s on the parent container to keep both.', 'novamotion' );
+			const pinned = line( template, pinBy, plain( propNames( byPin ) ) );
+			out.entrance.push( pinned );
+			out.scroll.push( pinned );
+		}
+
+		if ( byFx.length ) {
+			/* translators: 1: Scroll Effects. 2: what the Scroll Effect keeps, e.g. "opacity". */
+			const template = __( '%1$s keeps this element’s %2$s while the page scrolls, so the entrance skips just that — its other motion still plays.', 'novamotion' );
+			const kept = line( template, layerName( 'scroll_fx' ), plain( propNames( byFx ) ) );
+			out.entrance.push( kept );
+			out.scroll.push( kept );
+		}
 	}
+
+	// A Scroll Effect that yields to a pin, Mouse or Hover / Click on the same property.
+	if ( skip.scroll_fx ) out.scroll.push( skippedLine( 'scroll_fx', skip.scroll_fx ) );
 
 	if ( skip.loop ) out.entrance.push( skippedLine( 'loop', skip.loop ) );
 
@@ -232,7 +253,7 @@ function inUseFor( v, s, container ) {
 	const used = {
 		entrance: !! ( s.nm_type || loopType( v, s ) ),
 		interaction: !! ( s.nm_interaction || 'yes' === s.nm_mouse_track || 'yes' === s.nm_mouse_tilt || 'yes' === s.nm_mouse_magnet ),
-		scroll: 'yes' === s.nm_sticky || 'yes' === s.nm_velocity_skew,
+		scroll: 'yes' === s.nm_sticky || 'yes' === s.nm_velocity_skew || scrollFxProps( v, s ).length > 0,
 	};
 	users.forEach( ( fn ) => {
 		try {

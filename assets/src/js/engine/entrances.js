@@ -106,6 +106,26 @@ function build( child, config, isSplit ) {
 }
 
 /**
+ * Scroll Effects (engine/scroll-effects.js) write `data-nm-scroll` too, but
+ * they move the element alone and leave its entrance to play (PHP already
+ * leaves out the properties they own, D-44). Their value starts with a row
+ * name; a scroll animation of an extension (a scene that builds its own
+ * children, keyframes) does not.
+ */
+const SCROLL_EFFECTS_VALUE = /^\s*(?:y|x|fade|blur|rot|scale|relative)\s*:/;
+
+/** Whether an extension's scroll animation (not a Scroll Effect) holds the element. */
+function inScrollScene( el ) {
+    for ( let node = el; node; node = node.parentElement ) {
+        if ( node.hasAttribute( 'data-nm-scroll' ) ) {
+            const value = node.getAttribute( 'data-nm-scroll' ) || '';
+            if ( ! SCROLL_EFFECTS_VALUE.test( value ) || /keyframes/.test( value ) ) return true;
+        }
+    }
+    return false;
+}
+
+/**
  * Start every entrance in `root` (the document, or an element Elementor
  * re-rendered).
  *
@@ -113,7 +133,7 @@ function build( child, config, isSplit ) {
  */
 export function initEntrances( root = document ) {
     queryScoped( root, ENTRANCE_SELECTOR ).forEach( ( child ) => {
-        if ( child.closest( '[data-nm-scroll]' ) || child.closest( '[data-nm-timeline]' ) ) return;
+        if ( inScrollScene( child ) || child.closest( '[data-nm-timeline]' ) ) return;
         if ( child._nmEntranceStop ) return; // already running: never stack
 
         const isSplit = child.hasAttribute( 'data-nm-split' );

@@ -46,7 +46,7 @@ grouped by what they do, and a safe way to write them.
 Defaults, ranges and choices come from the controls as Elementor registered
 them; `describe()` prints them all (with labels and the conditions under which
 each one applies, `when`). Types: `enum` (one of the choices), `number` /
-`int` (in range), `bool`, `selector`, `text`, `color`, `slider`, `markers`,
+`int` (in range), `bool`, `selector`, `text`, `color`, `slider`, `markers`, `effects`,
 `off`, `position`.
 
 | Path | Setting | Type |
@@ -68,6 +68,8 @@ each one applies, `when`). Types: `enum` (one of the choices), `number` /
 | `loop.on`, `.motion`, `.shine`, `.duration`, `.strength`, `.reverse`, `.gap`, `.count`, `.offset`, `.random`, `.organic`, `.origin_x`, `.origin_y`, `.play`, `.wave`, `.wave_delay` | `nm_loop_*` | Then Loop |
 | `interaction.type`, `.by`, `.effect`, `.hidden`, `.hidden_touch`, `.duration`, `.ease`, `.selector` | `nm_interaction*` | Hover / Click |
 | `mouse.follow.*`, `mouse.tilt.*`, `mouse.magnet.*` | `nm_mouse_*` | Mouse Follow, 3D Tilt, Magnetic |
+| `scroll.effects` | `nm_scroll_fx`, `nm_sfx_{row}`, `_dir`, `_speed`, `_from`, `_to` | Scroll Effects: `[ { "type": "y", "dir": "up", "speed": 4, "range": [ 0, 100 ] } ]`. `type` is a row (`y`, `x`, `fade`, `blur`, `rot`, `scale`), `dir` one of its directions, `speed` 0–10, `range` `[ from, to ]` in percent (from below to). One item per row, in the rows' order; what an item leaves out takes the control's default; a row that is not in the list is off. `describe()` prints the rows, their directions and every stored setting. |
+| `scroll.relative` | `nm_sfx_relative` | Scroll Effects: `viewport` or `page` |
 | `scroll.sticky.*` | `nm_sticky*` | Sticky |
 | `scroll.velocity.on` / `.max` | `nm_velocity_skew` / `_max` | Scroll Speed |
 | `off` | `nm_off` | the eye: `{ "loop": "yes" }` — effects hidden, and the value that shows each again |

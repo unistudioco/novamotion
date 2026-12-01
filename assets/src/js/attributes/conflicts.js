@@ -6,10 +6,12 @@
  *   pin (Sticky)
  *     › Mouse (Magnetic › Mouse Track › 3D Tilt)
  *     › Hover / Click
+ *     › Scroll Effects
  *     › Loop
  *     › Velocity Skew
  *
- * The Entrance plays first, so it only meets the pin. Keep in step with
+ * The Entrance plays first, so it only meets the pin and Scroll Effects (it
+ * skips just the property they hold, D-44). Keep in step with
  * Conflicts.php and EntranceTab::loop_props(); the tables come from PHP
  * (Vocabulary::export()).
  *
@@ -20,6 +22,7 @@
  */
 import { has, toText, trim } from './php.js';
 import { base, interaction, loop, props } from './vocabulary.js';
+import { props as scrollFxProps } from './scroll-effects.js';
 
 /** The values a Hover/Click moves the element to — Conflicts::interaction_values(). */
 export function interactionValues( vocab, s ) {
@@ -106,16 +109,28 @@ export function resolve( vocab, s, isContainer, rules = [] ) {
 		take( 'interaction', props( vocab, interactionValues( vocab, s ) ) );
 	}
 
+	// Scroll Effects: below Hover / Click, above Loop.
+	const scrollFx = scrollFxProps( vocab, s );
+	if ( scrollFx.length ) take( 'scroll_fx', scrollFx );
+
 	const looped = loopProps( vocab, s );
 	if ( looped.length ) take( 'loop', looped );
 
+	// The Entrance only meets the pin and Scroll Effects: it skips what they
+	// hold. A property Scroll Effects lost to a higher layer is not theirs.
 	const entrance = entranceProps( vocab, s );
+	let moved = [];
 
 	if ( '' !== pin ) {
 		const transform = Object.values( vocab.transform );
-		const moved = entrance.filter( ( p ) => transform.includes( p ) );
-		if ( moved.length ) skip.entrance = moved;
+		moved = entrance.filter( ( p ) => transform.includes( p ) );
 	}
+
+	const lostFx = skip.scroll_fx || [];
+	const held = scrollFx.filter( ( p ) => ! lostFx.includes( p ) );
+	moved = moved.concat( entrance.filter( ( p ) => held.includes( p ) ) );
+
+	if ( moved.length ) skip.entrance = moved.filter( ( p, i ) => moved.indexOf( p ) === i );
 
 	const blocked = { ...owner };
 	entrance.forEach( ( p ) => {

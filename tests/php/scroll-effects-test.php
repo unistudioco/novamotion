@@ -358,6 +358,76 @@ novamotion_sfx_eq(
 	'Vocabulary::export() carries scrollFx'
 );
 
+// Canvas gate (D-45): in the editor canvas the Scroll Effects attribute follows the
+// element's Live Preview switch; Sticky and Velocity Skew do not; the frontend is unchanged.
+/**
+ * The attributes Module writes on a stand-in element.
+ *
+ * @param array<string, mixed> $settings Display settings.
+ * @return array<string, string>
+ */
+function novamotion_sfx_render( array $settings ): array {
+	$element = new class( $settings ) {
+		/** @var array<string, string> */
+		public array $written = array();
+
+		/**
+		 * @param array<string, mixed> $settings Display settings.
+		 */
+		public function __construct( private array $settings ) {}
+
+		/** Settings. */
+		public function get_settings_for_display(): array {
+			return $this->settings;
+		}
+
+		/** Name. */
+		public function get_name(): string {
+			return 'heading';
+		}
+
+		/**
+		 * Record a render attribute.
+		 *
+		 * @param string $key   Element key.
+		 * @param string $name  Attribute.
+		 * @param string $value Value.
+		 */
+		public function add_render_attribute( $key, $name, $value ): void {
+			$this->written[ $name ] = $value;
+		}
+	};
+
+	\NovaMotion\Elementor\Module::apply_attributes( $element );
+
+	return $element->written;
+}
+
+// Transparency and Velocity Skew share no property, so both are written.
+$page = $on + array(
+	'nm_sfx_fade'      => 'yes',
+	'nm_velocity_skew' => 'yes',
+);
+
+$had_preview = array_key_exists( 'elementor-preview', $_GET );
+
+unset( $_GET['elementor-preview'] );
+novamotion_sfx_eq( array_keys( novamotion_sfx_render( $page + array( 'nm_editor_preview' => '' ) ) ), array( 'data-nm-scroll', 'data-nm-velocity-skew' ), 'frontend: Live Preview off changes nothing' );
+
+$_GET['elementor-preview'] = '1';
+novamotion_sfx_eq( array_keys( novamotion_sfx_render( $page + array( 'nm_editor_preview' => 'yes' ) ) ), array( 'data-nm-scroll', 'data-nm-velocity-skew' ), 'canvas, Live Preview on: Scroll Effects written' );
+novamotion_sfx_eq( array_keys( novamotion_sfx_render( $page + array( 'nm_editor_preview' => '' ) ) ), array( 'data-nm-velocity-skew' ), 'canvas, Live Preview off: no Scroll Effects, Velocity Skew stays' );
+novamotion_sfx_eq( array_keys( novamotion_sfx_render( $page ) ), array( 'data-nm-scroll', 'data-nm-velocity-skew' ), 'canvas, Live Preview unset: on by default' );
+
+novamotion_sfx_eq( array_keys( novamotion_sfx_render( array( 'nm_sticky' => 'yes', 'nm_editor_preview' => '' ) ) ), array( 'data-nm-sticky' ), 'canvas, Live Preview off: Sticky stays' );
+
+if ( ! $had_preview ) {
+	unset( $_GET['elementor-preview'] );
+}
+
+// The JavaScript twin reads the allow-list of rows and directions from PHP.
+novamotion_sfx_eq( \NovaMotion\Elementor\Vocabulary::export()['scrollFxRows'] ?? null, ScrollEffects::ROWS, 'Vocabulary::export() carries scrollFxRows' );
+
 echo "Scroll Effects: {$GLOBALS['novamotion_ran']} checks, {$GLOBALS['novamotion_failed']} failed\n";
 
 if ( $GLOBALS['novamotion_failed'] > 0 ) {

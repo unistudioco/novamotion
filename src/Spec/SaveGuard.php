@@ -9,6 +9,8 @@ declare( strict_types = 1 );
 
 namespace NovaMotion\Spec;
 
+use NovaMotion\Elementor\ScrollEffects;
+
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -100,6 +102,11 @@ final class SaveGuard {
 		foreach ( Fields::all() as $field ) {
 			$key = (string) $field['key'];
 
+			if ( 'effects' === $field['base'] ) {
+				$settings = self::effects( $settings );
+				continue;
+			}
+
 			if ( 'color' === $field['base'] && null !== $globals && isset( $globals[ $key ] ) ) {
 				$ref = $globals[ $key ];
 				if ( ! is_string( $ref ) || ( '' !== $ref && ! preg_match( Clean::GLOBAL_COLOR, $ref ) ) ) {
@@ -143,6 +150,56 @@ final class SaveGuard {
 
 		if ( null !== $globals ) {
 			$settings['__globals__'] = $globals;
+		}
+
+		return $settings;
+	}
+
+	/**
+	 * Scroll Effects' stored values, repaired where invalid: a direction the
+	 * row does not offer, a speed outside 0-10, a range outside 0-100 (or
+	 * not from below to). Only a value that is wrong is written; a valid one
+	 * keeps the form the control stored it in.
+	 *
+	 * @param array<mixed> $settings Stored settings.
+	 * @return array<mixed>
+	 */
+	private static function effects( array $settings ): array {
+		foreach ( ScrollEffects::ROWS as $row => $directions ) {
+			$key = 'nm_sfx_' . $row;
+
+			if ( array_key_exists( $key . '_dir', $settings ) && ( ! is_string( $settings[ $key . '_dir' ] ) || ! in_array( $settings[ $key . '_dir' ], $directions, true ) ) ) {
+				$settings[ $key . '_dir' ] = $directions[0];
+			}
+
+			$limits = array(
+				'_speed' => array( 0.0, 10.0 ),
+				'_from'  => array( 0.0, 99.0 ),
+				'_to'    => array( 1.0, 100.0 ),
+			);
+
+			foreach ( $limits as $suffix => $range ) {
+				$name = $key . $suffix;
+
+				if ( ! array_key_exists( $name, $settings ) ) {
+					continue;
+				}
+
+				$n = Clean::as_number( $settings[ $name ] );
+
+				if ( null === $n ) {
+					unset( $settings[ $name ] );
+				} elseif ( $n < $range[0] || $n > $range[1] ) {
+					$settings[ $name ] = Clean::num( min( $range[1], max( $range[0], $n ) ) );
+				}
+			}
+
+			$from = Clean::as_number( $settings[ $key . '_from' ] ?? null );
+			$to   = Clean::as_number( $settings[ $key . '_to' ] ?? null );
+
+			if ( null !== $from && null !== $to && $to <= $from ) {
+				$settings[ $key . '_to' ] = Clean::num( min( 100.0, $from + 1 ) );
+			}
 		}
 
 		return $settings;

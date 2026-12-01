@@ -9,7 +9,7 @@
  */
 
 const RESERVED = [ 'spec', 'element', 'children' ];
-const BASES = [ 'enum', 'number', 'int', 'bool', 'selector', 'text', 'color', 'slider', 'position', 'markers', 'off', 'json' ];
+const BASES = [ 'enum', 'number', 'int', 'bool', 'selector', 'text', 'color', 'slider', 'position', 'markers', 'off', 'json', 'effects' ];
 const extra = new Map();
 
 const config = () => window.novaMotion?.config?.spec || {};
@@ -48,7 +48,7 @@ export function register( path, def ) {
 	if ( 'string' !== typeof path || ! /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/.test( path ) || RESERVED.includes( path.split( '.' )[ 0 ] ) ) return false;
 	if ( ! def || 'string' !== typeof def.key || ! /^[a-z][a-z0-9_]{0,63}$/.test( def.key ) || 'string' !== typeof def.type ) return false;
 	const base = BASES.includes( def.type ) ? def.type : def.base;
-	if ( ! BASES.includes( base ) || 'position' === base ) return false;
+	if ( ! BASES.includes( base ) || [ 'position', 'effects' ].includes( base ) ) return false;
 	if ( fields().has( path ) && ! extra.has( path ) ) return false;
 	const d = undefined === def.default ? '' : def.default;
 	extra.set( path, Object.assign( { setting_default: d, on: 'yes' }, def, { path, base, default: '' === d ? null : d, pro: !! def.pro } ) );

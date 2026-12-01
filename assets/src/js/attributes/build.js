@@ -12,7 +12,8 @@
  *   EntranceTab::apply()     data-nm-motion / -split, -timeline, -loop
  *   InteractionTab::apply()  data-nm-trigger, -trigger-anim, the
  *                            nm-reveal-hidden class, data-nm-mouse
- *   ScrollTab::apply()       data-nm-sticky, data-nm-velocity-skew
+ *   ScrollTab::apply()       data-nm-scroll (Scroll Effects), data-nm-sticky,
+ *                            data-nm-velocity-skew
  *
  * — keep them in step. `canvas: true` is the canvas's version: the
  * "Live Preview in Editor" switch applies (Module::previews()), and an
@@ -23,6 +24,7 @@
 import { has, isNumeric, join, number, safe, toFloat, toInt, toText, trim, withMedia } from './php.js';
 import { ease, literal, loopUndirected, motionVars, presetEase } from './vocabulary.js';
 import { entranceValues, interactionValues, loopProps, loopType, loopWave, resolve } from './conflicts.js';
+import { value as scrollEffectsValue } from './scroll-effects.js';
 
 /** Remove what a layer lost from a set of vars (skew is both skews). */
 function without( vars, lost ) {
@@ -345,10 +347,16 @@ function stickyValue( s ) {
 	return join( parts );
 }
 
-/** ScrollTab::apply(). */
-function scrollTab( s, resolved, media ) {
+/**
+ * ScrollTab::apply(). Scroll Effects are written only where they play
+ * (`effects`, Module::previews()): Sticky and Velocity Skew always.
+ */
+function scrollTab( vocab, s, resolved, media, effects ) {
 	const attrs = {};
 	const off = resolved.off && 'object' === typeof resolved.off ? resolved.off : {};
+
+	const scrollFx = effects ? scrollEffectsValue( vocab, s, resolved ) : '';
+	if ( '' !== scrollFx ) attrs[ 'data-nm-scroll' ] = withMedia( scrollFx, media );
 
 	if ( 'yes' === ( s.nm_sticky ?? '' ) && ! off.sticky ) attrs[ 'data-nm-sticky' ] = withMedia( stickyValue( s ), media );
 
@@ -387,6 +395,6 @@ export function attributes( s, { vocab, container = false, canvas = false, mobil
 	return {
 		...( preview ? entranceTab( vocab, s, resolved, media, canvas ) : {} ),
 		...( preview ? interactionTab( vocab, s, resolved, media ) : {} ),
-		...scrollTab( s, resolved, media ),
+		...scrollTab( vocab, s, resolved, media, preview ),
 	};
 }

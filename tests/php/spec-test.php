@@ -110,9 +110,48 @@ function novamotion_test_values( array $field ): array {
 			return array( '[{"t":0.5,"name":"Start"},{"t":1.2,"name":"Click é / \"go\""}]' );
 		case 'off':
 			return array( 'loop:yes', 'sticky:yes,appear:reveal' );
+		case 'effects':
+			// Several settings at once: the values are patches (see novamotion_test_set()).
+			return array(
+				array(
+					'nm_scroll_fx'        => 'yes',
+					'nm_sfx_y'            => 'yes',
+					'nm_sfx_y_dir'        => 'down',
+					'nm_sfx_y_speed'      => 6,
+					'nm_sfx_y_from'       => 10,
+					'nm_sfx_y_to'         => 90,
+					'nm_sfx_fade'         => 'yes',
+					'nm_sfx_fade_dir'     => 'in-out',
+					'nm_sfx_fade_speed'   => 2.5,
+					'nm_sfx_scale'        => 'yes',
+				),
+				array(
+					'nm_scroll_fx' => 'yes',
+					'nm_sfx_rot'   => 'yes',
+				),
+			);
 		default:
 			return array();
 	}
+}
+
+/**
+ * Set a field's test value in some settings: a plain value at the field's key,
+ * a patch (several settings: Scroll Effects) merged.
+ *
+ * @param array<string, mixed> $settings Settings.
+ * @param array<string, mixed> $field    The field.
+ * @param mixed                $value    A value from novamotion_test_values().
+ * @return array<string, mixed>
+ */
+function novamotion_test_set( array $settings, array $field, $value ): array {
+	if ( 'effects' === $field['base'] ) {
+		return array_merge( $settings, $value );
+	}
+
+	$settings[ $field['key'] ] = $value;
+
+	return $settings;
 }
 
 $novamotion_fields = Fields::all();
@@ -121,6 +160,11 @@ $novamotion_fields = Fields::all();
 
 $novamotion_defaults = array();
 foreach ( $novamotion_fields as $novamotion_field ) {
+	if ( 'effects' === $novamotion_field['base'] ) {
+		// Scroll Effects are stored in many settings; the table names the first.
+		$novamotion_defaults = array_merge( $novamotion_defaults, Mapper::write_effects( array() ) );
+		continue;
+	}
 	$novamotion_defaults[ $novamotion_field['key'] ] = $novamotion_field['default'];
 }
 
@@ -131,8 +175,7 @@ foreach ( $novamotion_fields as $novamotion_path => $novamotion_field ) {
 	novamotion_test_ok( array() !== $novamotion_values, "$novamotion_path has values to test" );
 
 	foreach ( $novamotion_values as $novamotion_value ) {
-		$novamotion_settings                              = $novamotion_defaults;
-		$novamotion_settings[ $novamotion_field['key'] ] = $novamotion_value;
+		$novamotion_settings = novamotion_test_set( $novamotion_defaults, $novamotion_field, $novamotion_value );
 
 		$novamotion_spec = Spec::from_settings( $novamotion_settings );
 		novamotion_test_ok( count( $novamotion_spec ) > 1, "$novamotion_path = " . wp_json_encode( $novamotion_value ) . ' shows in the Spec' );
@@ -149,7 +192,7 @@ foreach ( $novamotion_fields as $novamotion_path => $novamotion_field ) {
 // Every free setting at once, plus a global colour.
 $novamotion_all = $novamotion_defaults;
 foreach ( $novamotion_fields as $novamotion_field ) {
-	$novamotion_all[ $novamotion_field['key'] ] = novamotion_test_values( $novamotion_field )[0] ?? $novamotion_field['default'];
+	$novamotion_all = novamotion_test_set( $novamotion_all, $novamotion_field, novamotion_test_values( $novamotion_field )[0] ?? $novamotion_field['default'] );
 }
 $novamotion_all['nm_loop_shine'] = '';
 $novamotion_all['__globals__']   = array( 'nm_loop_shine' => 'globals/colors?id=accent' );
@@ -522,6 +565,139 @@ novamotion_test_ok( ! isset( Fields::all()['children.x'] ), 'reserved paths are 
 novamotion_test_eq( Spec::from_settings( array( 'nm_test_keys' => '[1,2]' ) )['entrance']['keys'] ?? null, array( 1, 2 ), "an extension's part reads from its setting" );
 novamotion_test_eq( Spec::to_settings( array( 'entrance' => array( 'keys' => array( 3 ) ) ), array( 'mode' => 'merge' ) ), array( 'nm_test_keys' => '[3]' ), "and writes to it" );
 novamotion_test_ok( in_array( 'entrance.keys', Spec::describe()['pro'], true ), 'describe() marks it as Pro' );
+
+// ── Scroll Effects (Q-023c) ─────────────────────────────────────────────────
+
+$novamotion_fx_stored = array(
+	'nm_scroll_fx'    => 'yes',
+	'nm_sfx_y'        => 'yes',
+	'nm_sfx_y_dir'    => 'up',
+	'nm_sfx_y_speed'  => '4',
+	'nm_sfx_y_from'   => '0',
+	'nm_sfx_y_to'     => '100',
+	'nm_sfx_fade'     => 'yes',
+	'nm_sfx_fade_dir' => 'in-out',
+	'nm_sfx_fade_speed' => '2.5',
+	'nm_sfx_fade_from'  => '20',
+	'nm_sfx_fade_to'    => '80',
+	'nm_sfx_blur'     => '',
+	'nm_sfx_relative' => 'page',
+);
+$novamotion_fx_spec   = array(
+	'type'  => 'y',
+	'dir'   => 'up',
+	'speed' => 4,
+	'range' => array( 0, 100 ),
+);
+
+novamotion_test_eq(
+	Spec::from_settings( $novamotion_fx_stored )['scroll'] ?? null,
+	array(
+		'effects'  => array(
+			$novamotion_fx_spec,
+			array(
+				'type'  => 'fade',
+				'dir'   => 'in-out',
+				'speed' => 2.5,
+				'range' => array( 20, 80 ),
+			),
+		),
+		'relative' => 'page',
+	),
+	'Scroll Effects read as a list of { type, dir, speed, range } plus relative'
+);
+
+$novamotion_back = Spec::to_settings( Spec::from_settings( $novamotion_fx_stored ) );
+novamotion_test_eq( $novamotion_back['nm_scroll_fx'], 'yes', 'the master switch is written on' );
+novamotion_test_eq( array( $novamotion_back['nm_sfx_y'], $novamotion_back['nm_sfx_x'], $novamotion_back['nm_sfx_fade'], $novamotion_back['nm_sfx_fade_speed'], $novamotion_back['nm_sfx_fade_from'], $novamotion_back['nm_sfx_relative'] ), array( 'yes', '', 'yes', 2.5, 20, 'page' ), 'rows in the list are on, the others off' );
+novamotion_test_eq( Spec::from_settings( $novamotion_back ), Spec::from_settings( $novamotion_fx_stored ), 'settings → Spec → settings → Spec: the same Spec' );
+
+// Master off: nothing plays, so nothing is in the Spec.
+novamotion_test_eq( Spec::from_settings( array( 'nm_sfx_y' => 'yes' ) ), array( 'spec' => 1 ), 'a row on under a master that is off is not in the Spec' );
+
+// Validation: allow-lists, clamps, duplicates, defaults.
+$novamotion_result = Spec::validate(
+	array(
+		'spec'   => 1,
+		'scroll' => array(
+			'effects'  => array(
+				array(
+					'type'  => 'scale',
+					'dir'   => 'sideways',
+					'speed' => 99,
+					'range' => array( 80, 20 ),
+				),
+				array( 'type' => 'y' ),
+				array( 'type' => 'y', 'dir' => 'down' ),
+				array( 'type' => 'spin' ),
+				'not an item',
+			),
+			'relative' => 'moon',
+		),
+	)
+);
+novamotion_test_eq(
+	$novamotion_result['spec']['scroll']['effects'] ?? null,
+	array(
+		array(
+			'type'  => 'y',
+			'dir'   => 'up',
+			'speed' => 4,
+			'range' => array( 0, 100 ),
+		),
+		array(
+			'type'  => 'scale',
+			'dir'   => 'up',
+			'speed' => 10,
+			'range' => array( 80, 81 ),
+		),
+	),
+	'effects: rows in their own order, duplicates and unknown types dropped, directions allow-listed, speed clamped, range from below to'
+);
+novamotion_test_eq( novamotion_test_codes( $novamotion_result ), array( 'scroll.effects' => 'cleaned', 'scroll.relative' => 'unknown' ), 'effects: reported as cleaned; an unknown Relative to is refused' );
+
+$novamotion_result = Spec::validate( array( 'spec' => 1, 'scroll' => array( 'effects' => array( array( 'type' => 'x', 'speed' => 12, 'range' => array( -5, 140 ) ) ) ) ) );
+novamotion_test_eq( $novamotion_result['spec']['scroll']['effects'] ?? null, array( array( 'type' => 'x', 'dir' => 'left', 'speed' => 10, 'range' => array( 0, 100 ) ) ), 'speed and range are clamped' );
+novamotion_test_eq( novamotion_test_codes( $novamotion_result ), array( 'scroll.effects' => 'clamped' ), 'clamped is reported as clamped' );
+novamotion_test_eq( novamotion_test_codes( Spec::validate( array( 'spec' => 1, 'scroll' => array( 'effects' => 'y' ) ) ) ), array( 'scroll.effects' => 'invalid' ), 'effects that is not a list is refused' );
+novamotion_test_eq( novamotion_test_codes( Spec::validate( array( 'spec' => 1, 'scroll' => array( 'effects' => array( $novamotion_fx_spec ), 'relative' => 'viewport' ) ) ) ), array(), 'a clean list is valid as it is' );
+
+// Write: replace, merge, scope, null.
+$novamotion_two = array( 'scroll' => array( 'effects' => array( array( 'type' => 'rot', 'dir' => 'ccw', 'speed' => 7, 'range' => array( 10, 60 ) ) ) ) );
+$novamotion_out = Spec::to_settings( $novamotion_two, array( 'mode' => 'merge' ) );
+novamotion_test_eq( array_keys( $novamotion_out ), array_keys( Mapper::write_effects( array() ) ), 'merge with scroll.effects writes the effects settings only' );
+novamotion_test_eq( array( $novamotion_out['nm_scroll_fx'], $novamotion_out['nm_sfx_rot'], $novamotion_out['nm_sfx_rot_dir'], $novamotion_out['nm_sfx_rot_speed'], $novamotion_out['nm_sfx_rot_from'], $novamotion_out['nm_sfx_rot_to'] ), array( 'yes', 'yes', 'ccw', 7, 10, 60 ), 'a row is written on with its values' );
+novamotion_test_eq( Spec::to_settings( array( 'scroll' => array( 'effects' => null ) ), array( 'mode' => 'merge' ) )['nm_scroll_fx'] ?? null, '', 'null switches them all off' );
+novamotion_test_eq( Spec::to_settings( array( 'entrance' => array( 'duration' => 2 ) ), array( 'mode' => 'merge' ) ), array( 'nm_duration' => 2 ), 'merge without scroll.effects leaves them alone' );
+novamotion_test_ok( array_key_exists( 'nm_sfx_y', Spec::to_settings( array( 'spec' => 1 ), array( 'scope' => array( 'scroll' ) ) ) ), 'scope scroll replaces the effects' );
+novamotion_test_ok( ! array_key_exists( 'nm_sfx_y', Spec::to_settings( array( 'spec' => 1 ), array( 'scope' => array( 'entrance' ) ) ) ), 'scope entrance leaves them alone' );
+
+// describe(): the rows, their directions and every stored setting.
+$novamotion_row = array_values( array_filter( Spec::describe()['fields'], static fn( array $f ): bool => 'scroll.effects' === $f['path'] ) )[0] ?? array();
+novamotion_test_eq( $novamotion_row['rows'] ?? null, \NovaMotion\Elementor\ScrollEffects::ROWS, 'describe() lists the rows and their directions' );
+novamotion_test_eq( array_slice( $novamotion_row['keys'] ?? array(), 0, 6 ), array( 'nm_scroll_fx', 'nm_sfx_y', 'nm_sfx_y_dir', 'nm_sfx_y_speed', 'nm_sfx_y_from', 'nm_sfx_y_to' ), 'and the settings they are stored in' );
+novamotion_test_ok( ! isset( $novamotion_row['when'] ), 'effects has no when' );
+novamotion_test_ok( ! isset( Fields::all()['scroll.relative']['when'] ), 'Relative to has no condition a Spec path could say' );
+
+// The save guard repairs only what is invalid.
+$novamotion_guard = Spec::clean_settings(
+	array(
+		'nm_scroll_fx'       => 'yes',
+		'nm_sfx_y'           => 'yes',
+		'nm_sfx_y_dir'       => '<b>',
+		'nm_sfx_y_speed'     => '4',
+		'nm_sfx_y_from'      => '70',
+		'nm_sfx_y_to'        => '30',
+		'nm_sfx_x_speed'     => '99',
+		'nm_sfx_fade_speed'  => 'fast',
+		'nm_sfx_fade_dir'    => 'out',
+	)
+);
+novamotion_test_eq(
+	array( $novamotion_guard['nm_sfx_y_dir'], $novamotion_guard['nm_sfx_y_speed'], $novamotion_guard['nm_sfx_y_from'], $novamotion_guard['nm_sfx_y_to'], $novamotion_guard['nm_sfx_x_speed'], isset( $novamotion_guard['nm_sfx_fade_speed'] ), $novamotion_guard['nm_sfx_fade_dir'] ),
+	array( 'up', '4', '70', 71, 10, false, 'out' ),
+	'the save guard fixes a direction, a range and a speed that are invalid, and leaves a valid value as stored'
+);
 
 $novamotion_failed = $GLOBALS['novamotion_failed'];
 $novamotion_ran    = $GLOBALS['novamotion_ran'];

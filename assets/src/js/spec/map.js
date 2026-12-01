@@ -9,6 +9,7 @@
  */
 import { asNumber, clean, engineAt, isObject, same, seconds, text, LIMITS } from './clean.js';
 import { fields, get, has, put, under } from './fields.js';
+import { rows as scrollRows } from '../attributes/scroll-effects.js';
 
 /** The eye's stored pairs, "kind:value,kind:value", as kind => value. */
 function parseOff( s ) {
@@ -46,6 +47,8 @@ export function toSpec( f, setting, ref = '' ) {
 		case 'color':
 			if ( ref ) return { global: ref };
 			return 'string' === typeof setting ? setting : null;
+		case 'effects':
+			return [];
 		case 'markers': {
 			if ( '' === setting || null === setting || undefined === setting ) return [];
 			let list = setting;
@@ -125,6 +128,36 @@ function writePosition( node, f, merge ) {
 }
 
 /**
+ * The Scroll Effects that run, as the Spec's list — Mapper::read_effects().
+ * The cleaning is attributes/scroll-effects.js rows(), the twin of
+ * ScrollEffects::rows(), told the rows by the field (printed by PHP).
+ */
+export function readEffects( f, settings ) {
+	const on = scrollRows( { scrollFxRows: isObject( f.rows ) ? f.rows : {} }, settings );
+	return Object.keys( on ).map( ( type ) => ( { type, dir: on[ type ].dir, speed: Number( on[ type ].speed ), range: [ on[ type ].from, on[ type ].to ] } ) );
+}
+
+/** A clean list of Scroll Effects as the settings it is stored in — Mapper::write_effects(). */
+export function writeEffects( f, list ) {
+	const byType = {};
+	( Array.isArray( list ) ? list : [] ).forEach( ( item ) => {
+		if ( isObject( item ) && 'string' === typeof item.type ) byType[ item.type ] = item;
+	} );
+	const out = { nm_scroll_fx: Object.keys( byType ).length ? 'yes' : '' };
+	Object.keys( isObject( f.rows ) ? f.rows : {} ).forEach( ( row ) => {
+		const key = 'nm_sfx_' + row;
+		const item = byType[ row ];
+		const span = item && Array.isArray( item.range ) ? item.range : [];
+		out[ key ] = item ? 'yes' : '';
+		out[ key + '_dir' ] = item && undefined !== item.dir ? item.dir : f.rows[ row ][ 0 ];
+		out[ key + '_speed' ] = item && undefined !== item.speed ? item.speed : 4;
+		out[ key + '_from' ] = undefined !== span[ 0 ] ? span[ 0 ] : 0;
+		out[ key + '_to' ] = undefined !== span[ 1 ] ? span[ 1 ] : 100;
+	} );
+	return out;
+}
+
+/**
  * Settings as a Spec node: every field whose value differs from its
  * default, at its path. Read leniently (a choice an extension that is
  * switched off owns is kept).
@@ -139,6 +172,11 @@ export function fromSettings( settings ) {
 	fields().forEach( ( f, path ) => {
 		if ( 'position' === f.base ) {
 			readPosition( node, f, s[ f.key ] ?? '' );
+			return;
+		}
+		if ( 'effects' === f.base ) {
+			const c = clean( f, readEffects( f, s ), true );
+			if ( c.keep && c.value.length ) put( node, path, copy( c.value ) );
 			return;
 		}
 		const ref = 'color' === f.base && 'string' === typeof globals[ f.key ] ? globals[ f.key ] : '';
@@ -179,6 +217,10 @@ export function toSettings( node, options = {} ) {
 		const present = has( node, path );
 		if ( merge && ! present ) return;
 		const value = present ? get( node, path ) : null;
+		if ( 'effects' === f.base ) {
+			Object.assign( out, writeEffects( f, value ) );
+			return;
+		}
 		out[ f.key ] = null === value ? copy( f.setting_default ?? '' ) : toSetting( f, value );
 		if ( 'color' === f.base ) globals[ f.key ] = isObject( value ) ? String( value.global || '' ) : '';
 	} );

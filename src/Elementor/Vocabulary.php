@@ -780,6 +780,7 @@ final class Vocabulary {
 			'loopsFixed'   => $table['loopsFixed'],
 			'mouse'        => self::MOUSE,
 			'scrollFx'     => self::SCROLL_FX,
+			'scrollFxRows' => ScrollEffects::ROWS,
 			'transform'    => self::TRANSFORM,
 			'ease'         => $table['ease'],
 		);
