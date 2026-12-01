@@ -1646,3 +1646,19 @@ body.nm-panel-moving #elementor-panel {
 #elementor-panel .elementor-control-type-tab.nm-tab--clash .elementor-panel-tab-heading::before {
 	background: var(--e-a-color-warning, #f59e0b);
 }
+
+/*
+ * The NovaMotion widgets' icons in Elementor's widget list (the "NovaMotion"
+ * category). The SVG is a mask over currentColor, so the icon takes the colour
+ * of Elementor's own eicons in the light and the dark UI theme, and on hover.
+ * The class is the widget's get_icon(); this is the only rule that is not
+ * scoped under .nm-panel, as Elementor draws the list outside it.
+ */
+.nm-widget-icon-animated-text {
+	display: inline-block;
+	width: 1em;
+	height: 1em;
+	background-color: currentColor;
+	-webkit-mask: url('../widget-icons/animated-text.svg') center / contain no-repeat;
+	mask: url('../widget-icons/animated-text.svg') center / contain no-repeat;
+}

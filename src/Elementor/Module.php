@@ -10,6 +10,7 @@ declare( strict_types = 1 );
 namespace NovaMotion\Elementor;
 
 use Elementor\Controls_Manager;
+use NovaMotion\Elementor\Widgets\Registrar;
 use NovaMotion\Support\Assets;
 use NovaMotion\Support\ElementorContext;
 
@@ -99,6 +100,7 @@ final class Module {
 		add_action( 'wp_enqueue_scripts', array( self::class, 'register_frontend' ) );
 		add_filter( 'elementor/frontend/the_content', array( self::class, 'scan_content' ) );
 
+		Registrar::register();
 		EditorAssets::register();
 	}
 

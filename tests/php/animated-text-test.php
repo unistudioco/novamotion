@@ -1,0 +1,423 @@
+<?php
+/**
+ * Animated Text widget tests (Elementor\Widgets\AnimatedText and Registrar):
+ * run by tests/php/run.sh inside the dev site's WordPress. Never shipped
+ * (/tests is in .distignore).
+ *
+ * The widget is built and rendered in memory, as Elementor does for a saved
+ * page; nothing is written to the database.
+ *
+ *   - the widget is registered under nm-animated-text in the nm-motion category;
+ *   - none of the source widget's dark-mode colour controls exist (D-61);
+ *   - each of the five effects renders its markup and its data-nm-animated-text
+ *     value, with the defaults and with edited values;
+ *   - every text control is escaped; a typed <br> and a new line are one break;
+ *   - html_tag is a whitelist; a link is escaped and never carries javascript:;
+ *   - no name from the source plugin reaches the output.
+ *
+ * @package NovaMotion
+ */
+
+use NovaMotion\Elementor\Widgets\AnimatedText;
+use NovaMotion\Elementor\Widgets\Registrar;
+
+defined( 'ABSPATH' ) || exit;
+
+$GLOBALS['novamotion_failed'] = 0;
+$GLOBALS['novamotion_ran']    = 0;
+
+/**
+ * Check two values are the same (as JSON).
+ *
+ * @param mixed  $actual   Got.
+ * @param mixed  $expected Wanted.
+ * @param string $what     What it is.
+ */
+function novamotion_at_eq( $actual, $expected, string $what ): void {
+	++$GLOBALS['novamotion_ran'];
+
+	$a = wp_json_encode( $actual );
+	$e = wp_json_encode( $expected );
+
+	if ( $a !== $e ) {
+		++$GLOBALS['novamotion_failed'];
+		echo "  FAIL  $what: expected $e, got $a\n";
+	}
+}
+
+/**
+ * Check a string contains (or, with $want false, lacks) a fragment.
+ *
+ * @param string $html The output.
+ * @param string $part The fragment.
+ * @param string $what What it is.
+ * @param bool   $want Whether it should be there.
+ */
+function novamotion_at_has( string $html, string $part, string $what, bool $want = true ): void {
+	++$GLOBALS['novamotion_ran'];
+
+	if ( str_contains( $html, $part ) !== $want ) {
+		++$GLOBALS['novamotion_failed'];
+		$verb = $want ? 'missing' : 'unexpected';
+		echo "  FAIL  $what: $verb `$part` in $html\n";
+	}
+}
+
+/**
+ * Render the widget for some stored settings, as Elementor does at render.
+ *
+ * @param array<string, mixed> $settings What the editor would have saved.
+ * @return string The widget's output.
+ */
+function novamotion_at_render( array $settings ): string {
+	$widget = new AnimatedText(
+		array(
+			'id'         => 'abc1234',
+			'elType'     => 'widget',
+			'widgetType' => 'nm-animated-text',
+			'settings'   => $settings,
+		),
+		array()
+	);
+
+	$method = new ReflectionMethod( $widget, 'render' );
+
+	ob_start();
+	$method->invoke( $widget );
+
+	return (string) ob_get_clean();
+}
+
+/**
+ * The value of the data-nm-animated-text attribute, decoded.
+ *
+ * @param string $html The widget's output.
+ */
+function novamotion_at_config( string $html ): string {
+	return 1 === preg_match( '/data-nm-animated-text="([^"]*)"/', $html, $m ) ? html_entity_decode( $m[1], ENT_QUOTES ) : '(none)';
+}
+
+/**
+ * Whether a name from the source plugin (two-letter prefix, or its product name) is in a string.
+ *
+ * @param string $html The output.
+ */
+function novamotion_at_has_nk( string $html ): bool {
+	return 1 === preg_match( '/\bnk[-_]|nova' . 'kit/i', $html );
+}
+
+$all_output = '';
+
+// The widget itself.
+$widget = new AnimatedText( array( 'id' => 'abc1234', 'elType' => 'widget', 'widgetType' => 'nm-animated-text', 'settings' => array() ), array() );
+novamotion_at_eq( $widget->get_name(), 'nm-animated-text', 'the widget name' );
+novamotion_at_eq( $widget->get_icon(), 'nm-widget-icon-animated-text', 'the widget icon class' );
+novamotion_at_eq( $widget->get_title(), 'Animated Text', 'the title' );
+novamotion_at_eq( $widget->get_categories(), array( 'nm-motion' ), 'the category' );
+novamotion_at_eq( Registrar::CATEGORY, 'nm-motion', 'the category constant' );
+novamotion_at_eq( in_array( 'novamotion', $widget->get_keywords(), true ), true, 'searchable as novamotion' );
+
+$controls = $widget->get_controls();
+novamotion_at_eq( array_keys( $controls['effect']['options'] ?? array() ), array( 'typewriter', 'rotate', 'split', 'highlight', 'gradient' ), 'the five effects, all free' );
+novamotion_at_eq( array_keys( $controls['smart_trigger']['options'] ?? array() ), array( 'viewport', 'load', 'hover' ), 'the three starts, all free' );
+
+$dark = array_values( array_filter( array_keys( $controls ), static fn( $id ): bool => str_ends_with( (string) $id, '_dark' ) || str_contains( (string) $id, '_dark_' ) ) );
+novamotion_at_eq( $dark, array(), 'no *_dark controls (D-61)' );
+
+foreach ( array( 'text_color', 'animated_color', 'animated_bg', 'selection_bg', 'cursor_color', 'shape_color', 'gradient_color_1', 'gradient_color_2', 'gradient_color_3' ) as $id ) {
+	novamotion_at_eq( isset( $controls[ $id ] ), true, "the colour control $id stays" );
+}
+
+// Registration: the hooks, and Elementor's own registries once it has run them.
+novamotion_at_eq( false !== has_action( 'elementor/widgets/register', array( Registrar::class, 'add_widgets' ) ), true, 'the widget hook is on elementor/widgets/register' );
+novamotion_at_eq( false !== has_action( 'elementor/elements/categories_registered', array( Registrar::class, 'add_category' ) ), true, 'the category hook is on elementor/elements/categories_registered' );
+
+if ( class_exists( '\Elementor\Plugin' ) ) {
+	$plugin     = \Elementor\Plugin::instance();
+	$categories = $plugin->elements_manager->get_categories();
+	novamotion_at_eq( $categories['nm-motion']['title'] ?? null, 'NovaMotion', 'the NovaMotion category is in the widget panel' );
+	novamotion_at_eq( $plugin->widgets_manager->get_widget_types( 'nm-animated-text' ) instanceof AnimatedText, true, 'Elementor knows the widget' );
+}
+
+// Typewriter, defaults.
+$html        = novamotion_at_render( array() );
+$all_output .= $html;
+novamotion_at_eq( novamotion_at_config( $html ), 'effect: typewriter; trigger: viewport; delay: 0; loop: true; offset: 10; repeat: false; typeSpeed: 0.07; deleteSpeed: 0.04; hold: 1.8; gap: 0.4; clear: backspace;', 'typewriter: the default config' );
+novamotion_at_has( $html, '<div class="nm-animated-text nm-animated-text--typewriter" data-nm-animated-text="', 'typewriter: the wrapper' );
+novamotion_at_has( $html, '<h2 class="nm-animated-text__title">', 'typewriter: h2 by default' );
+novamotion_at_has( $html, '<span class="nm-animated-text__sr">We build websites, mobile apps, brands that grow.</span>', 'typewriter: the whole sentence once, for screen readers' );
+novamotion_at_has( $html, '<span class="nm-animated-text__visual" aria-hidden="true">', 'typewriter: the visible copy is aria-hidden' );
+novamotion_at_has( $html, '<span class="nm-animated-text__before">We build</span> ', 'typewriter: before text' );
+novamotion_at_has( $html, '<span class="nm-animated-text__after">that grow.</span>', 'typewriter: after text' );
+novamotion_at_has( $html, '<span class="nm-animated-text__target nm-animated-text__target--typewriter">', 'typewriter: the target' );
+novamotion_at_has( $html, '<span class="nm-animated-text__typed">websites</span>', 'typewriter: the first line is already typed' );
+novamotion_at_has( $html, 'nm-animated-text__cursor nm-animated-text__cursor--bar nm-animated-text__cursor--blink', 'typewriter: a blinking bar cursor' );
+novamotion_at_has( $html, '<span class="nm-animated-text__words" hidden>', 'typewriter: the lines are listed for the engine' );
+novamotion_at_eq( substr_count( $html, '<span class="nm-animated-text__word">' ), 3, 'typewriter: three lines listed' );
+novamotion_at_has( $html, 'nm-animated-text__live', 'typewriter: no reserved room by default', false );
+novamotion_at_has( $html, '<a ', 'typewriter: no link by default', false );
+
+// Typewriter, edited.
+$html        = novamotion_at_render(
+	array(
+		'before_text'   => 'Hello',
+		'rotating_text' => "one\ntwo",
+		'after_text'    => '!',
+		'html_tag'      => 'h3',
+		'smart_trigger' => 'hover',
+		'start_delay'   => 500,
+		'loop'          => '',
+		'type_speed'    => 100,
+		'delete_style'  => 'select',
+		'delete_speed'  => 20,
+		'type_hold'     => 1000,
+		'type_gap'      => 250,
+		'cursor_shape'  => 'block',
+		'cursor_blink'  => '',
+		'type_reserve'  => 'yes',
+	)
+);
+$all_output .= $html;
+// Delete Speed shows only while Clear is Backspace: with Select, Elementor
+// drops the stored 20 and the default (40 ms) is written.
+novamotion_at_eq( novamotion_at_config( $html ), 'effect: typewriter; trigger: hover; delay: 0.5; loop: false; typeSpeed: 0.1; deleteSpeed: 0.04; hold: 1; gap: 0.25; clear: select;', 'typewriter: the edited config, no viewport keys on hover, a hidden Delete Speed keeps its default' );
+novamotion_at_has(
+	novamotion_at_config( novamotion_at_render( array( 'delete_style' => 'backspace', 'delete_speed' => 20 ) ) ),
+	'deleteSpeed: 0.02;',
+	'typewriter: Delete Speed is written while Clear is Backspace'
+);
+novamotion_at_has( $html, '<h3 class="nm-animated-text__title">', 'typewriter: edited tag' );
+novamotion_at_has( $html, '<span class="nm-animated-text__sr">Hello one, two !</span>', 'typewriter: the spoken copy is the parts joined by spaces' );
+novamotion_at_has( $html, '<span class="nm-animated-text__after">!</span>', 'typewriter: after text' );
+novamotion_at_has( $html, '</span> <span class="nm-animated-text__after">', 'typewriter: no space before closing punctuation in the visible copy', false );
+novamotion_at_has( $html, 'nm-animated-text__target--typewriter nm-animated-text__target--reserve', 'typewriter: reserving room' );
+novamotion_at_has( $html, '<span class="nm-animated-text__live">', 'typewriter: the live cell' );
+novamotion_at_eq( substr_count( $html, 'nm-animated-text__sizer' ), 2, 'typewriter: one sizer per line' );
+novamotion_at_has( $html, 'nm-animated-text__cursor nm-animated-text__cursor--block"', 'typewriter: a block cursor that does not blink' );
+$html = novamotion_at_render( array( 'cursor' => '' ) );
+novamotion_at_has( $html, 'nm-animated-text__cursor', 'typewriter: Cursor off draws none', false );
+
+// Rotating Words.
+$html        = novamotion_at_render( array( 'effect' => 'rotate' ) );
+$all_output .= $html;
+novamotion_at_eq( novamotion_at_config( $html ), 'effect: rotate; trigger: viewport; delay: 0; loop: true; offset: 10; repeat: false; duration: 0.8; ease: power3.out; style: slide-up; hold: 2.2; width: auto;', 'rotate: the default config' );
+novamotion_at_has( $html, '<div class="nm-animated-text nm-animated-text--rotate" ', 'rotate: the wrapper' );
+novamotion_at_has( $html, '<span class="nm-animated-text__target nm-animated-text__target--rotate nm-animated-text__target--clip">', 'rotate: slide-up clips' );
+novamotion_at_has( $html, '<span class="nm-animated-text__word nm-animated-text__word--active">websites</span>', 'rotate: the first word is showing' );
+novamotion_at_has( $html, '<span class="nm-animated-text__word">brands</span>', 'rotate: the other words wait' );
+novamotion_at_has( $html, '<span class="nm-animated-text__sr">We build websites, mobile apps, brands that grow.</span>', 'rotate: the sentence for screen readers' );
+
+$html        = novamotion_at_render(
+	array(
+		'effect'        => 'rotate',
+		'smart_trigger' => 'load',
+		'start_delay'   => 100,
+		'loop'          => '',
+		'duration'      => 1200,
+		'easing'        => 'expo.out',
+		'rotate_style'  => 'flip',
+		'rotate_hold'   => 3000,
+		'rotate_width'  => 'longest',
+	)
+);
+$all_output .= $html;
+novamotion_at_eq( novamotion_at_config( $html ), 'effect: rotate; trigger: load; delay: 0.1; loop: false; duration: 1.2; ease: expo.out; style: flip; hold: 3; width: longest;', 'rotate: the edited config' );
+novamotion_at_has( $html, 'nm-animated-text__target--rotate nm-animated-text__target--flip"', 'rotate: flip' );
+novamotion_at_has( $html, 'nm-animated-text__target--clip', 'rotate: flip does not clip', false );
+$html = novamotion_at_render( array( 'effect' => 'rotate', 'rotate_style' => 'fade' ) );
+novamotion_at_has( $html, '<span class="nm-animated-text__target nm-animated-text__target--rotate">', 'rotate: fade neither clips nor flips' );
+
+// Split Reveal.
+$html        = novamotion_at_render( array( 'effect' => 'split' ) );
+$all_output .= $html;
+novamotion_at_eq( novamotion_at_config( $html ), 'effect: split; trigger: viewport; delay: 0; loop: false; offset: 10; repeat: false; duration: 0.8; ease: power3.out; by: chars; style: rise; stagger: 0.03;', 'split: the default config (it never loops)' );
+novamotion_at_has( $html, '<span class="nm-animated-text__target nm-animated-text__split">amazing websites</span>', 'split: the target is complete without script' );
+novamotion_at_has( $html, 'nm-animated-text__sr', 'split: one copy only, no screen-reader twin', false );
+
+$html        = novamotion_at_render(
+	array(
+		'effect'          => 'split',
+		'split_by'        => 'words',
+		'split_style'     => 'blur',
+		'split_stagger'   => 60,
+		'duration'        => 500,
+		'easing'          => 'back.out(1.7)',
+		'viewport_offset' => array(
+			'size' => 25,
+			'unit' => '%',
+		),
+		'viewport_repeat' => 'yes',
+		'loop'            => 'yes',
+	)
+);
+$all_output .= $html;
+novamotion_at_eq( novamotion_at_config( $html ), 'effect: split; trigger: viewport; delay: 0; loop: false; offset: 25; repeat: true; duration: 0.5; ease: back.out(1.7); by: words; style: blur; stagger: 0.06;', 'split: the edited config' );
+
+$html        = novamotion_at_render( array( 'effect' => 'split', 'apply_to' => 'all' ) );
+$all_output .= $html;
+novamotion_at_has( $html, '<h2 class="nm-animated-text__title nm-animated-text__split">', 'split: Apply To the whole text puts the split on the title' );
+novamotion_at_has( $html, '<span class="nm-animated-text__target">amazing websites</span>', 'split: and not on the target' );
+
+// Highlight Shape.
+$html        = novamotion_at_render( array( 'effect' => 'highlight' ) );
+$all_output .= $html;
+novamotion_at_eq( novamotion_at_config( $html ), 'effect: highlight; trigger: viewport; delay: 0; loop: true; offset: 10; repeat: false; duration: 0.8; ease: power3.out; loopDelay: 2.5;', 'highlight: the default config' );
+novamotion_at_has( $html, 'nm-animated-text__target nm-animated-text__target--highlight nm-animated-text__target--circle"', 'highlight: a circle' );
+novamotion_at_has( $html, '<svg class="nm-animated-text__shape" viewBox="0 0 500 150" preserveAspectRatio="none" aria-hidden="true" focusable="false">', 'highlight: the shape is drawn, hidden from screen readers' );
+novamotion_at_eq( substr_count( $html, '<path ' ), 1, 'highlight: the circle is one path' );
+novamotion_at_has( $html, 'nm-animated-text__target--front', 'highlight: behind the text by default', false );
+
+$html = novamotion_at_render( array( 'effect' => 'highlight', 'highlight_shape' => 'double' ) );
+novamotion_at_eq( substr_count( $html, '<path ' ), 2, 'highlight: a double underline is two paths' );
+$html = novamotion_at_render( array( 'effect' => 'highlight', 'highlight_shape' => 'strike' ) );
+novamotion_at_has( $html, 'nm-animated-text__target--strike nm-animated-text__target--front', 'highlight: a strike is always in front' );
+$html = novamotion_at_render( array( 'effect' => 'highlight', 'highlight_shape' => 'bogus' ) );
+novamotion_at_has( $html, 'nm-animated-text__target--circle', 'highlight: an unknown shape is a circle' );
+
+$html        = novamotion_at_render(
+	array(
+		'effect'          => 'highlight',
+		'highlight_shape' => 'marker',
+		'highlight_front' => 'yes',
+		'loop'            => '',
+		'loop_delay'      => 1000,
+		'duration'        => 600,
+		'easing'          => 'none',
+	)
+);
+$all_output .= $html;
+// Loop Delay shows only while Loop is on: with Loop off, Elementor drops the
+// stored 1000 and the default (2500 ms) is written.
+novamotion_at_eq( novamotion_at_config( $html ), 'effect: highlight; trigger: viewport; delay: 0; loop: false; offset: 10; repeat: false; duration: 0.6; ease: none; loopDelay: 2.5;', 'highlight: the edited config, a hidden Loop Delay keeps its default' );
+novamotion_at_has(
+	novamotion_at_config( novamotion_at_render( array( 'effect' => 'highlight', 'loop' => 'yes', 'loop_delay' => 1000 ) ) ),
+	'loop: true; offset: 10; repeat: false; duration: 0.8; ease: power3.out; loopDelay: 1;',
+	'highlight: Loop Delay is written while Loop is on'
+);
+
+// The plain-text copy Elementor saves in post_content: the words, no shape.
+$novamotion_plain_widget = new AnimatedText(
+	array(
+		'id'         => 'abc1235',
+		'elType'     => 'widget',
+		'widgetType' => 'nm-animated-text',
+		'settings'   => array(
+			'effect'          => 'highlight',
+			'highlight_shape' => 'circle',
+			'animated_text'   => 'Plainword',
+		),
+	),
+	array()
+);
+ob_start();
+$novamotion_plain_widget->render_plain_content();
+$novamotion_plain = (string) ob_get_clean();
+novamotion_at_has( novamotion_at_render( array( 'effect' => 'highlight', 'highlight_shape' => 'circle' ) ), '<svg', 'highlight: the page itself draws the circle as inline svg' );
+novamotion_at_has( $novamotion_plain, 'Plainword', 'plain copy: keeps the words' );
+novamotion_at_has( $novamotion_plain, '<svg', 'plain copy: drops the inline svg', false );
+novamotion_at_has( $novamotion_plain, '<path', 'plain copy: and its paths', false );
+novamotion_at_has( $html, '<span class="nm-animated-text__marker" aria-hidden="true"></span>', 'highlight: the marker is a plain element' );
+novamotion_at_has( $html, '<svg', 'highlight: and no svg', false );
+novamotion_at_has( $html, 'nm-animated-text__target--marker nm-animated-text__target--front', 'highlight: the marker in front when asked' );
+
+// Gradient Sweep.
+$html        = novamotion_at_render( array( 'effect' => 'gradient' ) );
+$all_output .= $html;
+novamotion_at_eq( novamotion_at_config( $html ), 'effect: gradient; trigger: viewport; delay: 0; loop: true; offset: 10; repeat: false; duration: 3; direction: ltr;', 'gradient: the default config' );
+novamotion_at_has( $html, '<span class="nm-animated-text__target nm-animated-text__gradient">amazing websites</span>', 'gradient: the painted words' );
+
+$html        = novamotion_at_render(
+	array(
+		'effect'             => 'gradient',
+		'gradient_duration'  => 5000,
+		'gradient_direction' => 'rtl',
+		'apply_to'           => 'all',
+	)
+);
+$all_output .= $html;
+novamotion_at_eq( novamotion_at_config( $html ), 'effect: gradient; trigger: viewport; delay: 0; loop: true; offset: 10; repeat: false; duration: 5; direction: rtl;', 'gradient: the edited config' );
+novamotion_at_has( $html, '<h2 class="nm-animated-text__title nm-animated-text__gradient">', 'gradient: Apply To the whole text puts the gradient on the title' );
+
+// An unknown effect, start or easing falls back; the easing never breaks the attribute.
+$html = novamotion_at_render( array( 'effect' => 'nope', 'smart_trigger' => 'nope' ) );
+novamotion_at_has( novamotion_at_config( $html ), 'effect: typewriter; trigger: viewport;', 'an unknown effect and start fall back' );
+$html = novamotion_at_render( array( 'effect' => 'split', 'easing' => 'x; trigger: load' ) );
+novamotion_at_has( novamotion_at_config( $html ), 'ease: power3.out;', 'an easing that is not a name falls back' );
+
+// Escaping: every text control, in every effect that prints it.
+$evil = '<script>alert(1)</script> "q" & <b>b</b>';
+foreach ( array( 'typewriter', 'rotate', 'split', 'highlight', 'gradient' ) as $effect ) {
+	$html        = novamotion_at_render(
+		array(
+			'effect'        => $effect,
+			'before_text'   => $evil,
+			'rotating_text' => $evil,
+			'animated_text' => $evil,
+			'after_text'    => $evil,
+		)
+	);
+	$all_output .= $html;
+	novamotion_at_has( $html, '<script', "$effect: no script tag from the text controls", false );
+	novamotion_at_has( $html, '<b>', "$effect: no markup from the text controls", false );
+	novamotion_at_has( $html, '&lt;script&gt;alert(1)&lt;/script&gt;', "$effect: the text is escaped" );
+	novamotion_at_eq( 1 === preg_match( '/data-nm-animated-text="[^"<>]*"/', $html ), true, "$effect: the config attribute cannot be broken out of" );
+}
+
+// Line breaks: a new line and a typed <br> are each one break.
+$html = novamotion_at_render( array( 'effect' => 'split', 'before_text' => "one\ntwo", 'animated_text' => 'a<br>b', 'after_text' => "c<br />\nd" ) );
+novamotion_at_has( $html, '<span class="nm-animated-text__before">one<br>two</span>', 'a new line in Before Text is a break' );
+novamotion_at_has( $html, '>a<br>b</span>', 'a typed <br> is a break' );
+novamotion_at_has( $html, '<span class="nm-animated-text__after">c<br>d</span>', 'a <br> with a new line beside it is one break' );
+
+// Nothing to show: no output outside the editor.
+novamotion_at_eq( novamotion_at_render( array( 'before_text' => '', 'rotating_text' => '', 'after_text' => '' ) ), '', 'no text, no markup on the frontend' );
+
+// html_tag is a whitelist.
+foreach ( array( 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'div', 'p', 'span' ) as $tag ) {
+	$html        = novamotion_at_render( array( 'html_tag' => $tag ) );
+	$all_output .= $html;
+	novamotion_at_has( $html, "<$tag class=\"nm-animated-text__title\">", "html_tag $tag is allowed" );
+	novamotion_at_has( $html, "</$tag>", "html_tag $tag closes" );
+}
+foreach ( array( 'script', 'h1><script>alert(1)</script><h1', 'a', '' ) as $tag ) {
+	$html        = novamotion_at_render( array( 'html_tag' => $tag ) );
+	$all_output .= $html;
+	novamotion_at_has( $html, '<h2 class="nm-animated-text__title">', 'html_tag ' . wp_json_encode( $tag ) . ' falls back to h2' );
+	novamotion_at_has( $html, '<script', 'html_tag ' . wp_json_encode( $tag ) . ' writes no script', false );
+}
+
+// The link wraps the headline's content, with Elementor's own escaping.
+$html        = novamotion_at_render(
+	array(
+		'link' => array(
+			'url'         => 'https://example.com/a?x=1&y="2"',
+			'is_external' => 'on',
+			'nofollow'    => 'on',
+		),
+	)
+);
+$all_output .= $html;
+novamotion_at_has( $html, '<h2 class="nm-animated-text__title"><a ', 'the link is inside the title tag' );
+novamotion_at_has( $html, 'class="nm-animated-text__link"', 'the link has its class' );
+novamotion_at_has( $html, 'target="_blank"', 'an external link opens in a new tab' );
+novamotion_at_has( $html, 'rel="nofollow"', 'and can be nofollow' );
+novamotion_at_has( $html, '</a></h2>', 'and closes inside the title' );
+novamotion_at_has( $html, 'y="2"', 'a quote in the URL does not end the attribute', false );
+
+$html        = novamotion_at_render( array( 'link' => array( 'url' => 'javascript:alert(1)' ) ) );
+$all_output .= $html;
+novamotion_at_has( $html, 'javascript:', 'a javascript: URL never reaches the page', false );
+
+$html        = novamotion_at_render( array( 'link' => array( 'url' => 'https://example.com/"onmouseover="alert(1)' ) ) );
+$all_output .= $html;
+novamotion_at_has( $html, '"onmouseover=', 'an attribute cannot be injected through the URL', false );
+
+// No name from the source plugin anywhere.
+novamotion_at_eq( novamotion_at_has_nk( $all_output ), false, 'no source-plugin name in any output' );
+novamotion_at_has( $all_output, 'data-nm-animated-text="', 'the config attribute is data-nm-animated-text' );
+
+echo "Animated Text: {$GLOBALS['novamotion_ran']} checks, {$GLOBALS['novamotion_failed']} failed\n";
+
+if ( $GLOBALS['novamotion_failed'] > 0 ) {
+	exit( 1 );
+}
