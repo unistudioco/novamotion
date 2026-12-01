@@ -1275,6 +1275,42 @@ test( 'Scroll Effects: a page opened already scrolled starts at the right pose, 
     return page;
 } );
 
+test( 'scrub: a scene created mid-range starts at the current progress, not at rest', async () => {
+    const page = await fresh();
+    await setup( page, '<div style="height:1000px"></div><div class="box" id="b"></div><div class="tall"></div>' );
+    await scrollTo( page, 700 );
+    await page.evaluate( () => {
+        const anim = window.kit.to( '#b', { x: [ 0, 1000 ], ease: 'linear', duration: 1, autoplay: false } );
+        window.sc = window.kit.scene( { trigger: $( '#b' ), start: 'top bottom', end: 'bottom top', scrub: 1, animation: anim } );
+    } );
+    await frames( page, 1 ); // one frame: asserted before anything has settled
+    const target = await page.evaluate( () => window.sc.progress * 1000 );
+    ok( target > 100 && target < 900, `the page is mid-range (got ${ target })` );
+    near( await page.evaluate( () => tx( '#b' ) ), target, 1, 'first frame already at the current progress' );
+    return page;
+} );
+
+test( 'Scroll Effects: the first frame of a page opened mid-range has the whole pose, under Elementor\'s transform transition', async () => {
+    const page = await fresh();
+    // Elementor gives containers `transition: transform .4s`; it must not ease the scrub's writes.
+    await setup( page, '<div style="height:1000px"></div><div id="e" style="height:200px;background:#5b4bea;transition:transform .4s" data-nm-scroll="y: up 4 0 100; rot: cw 4 0 100; scale: up 4 0 100; fade: in 4 0 100;"></div><div class="tall"></div>' );
+    await scrollTo( page, 500 );
+    const loaded = sfxFetches( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    for ( let i = 0; i < 100 && ! loaded.length; i++ ) await page.waitForTimeout( 50 );
+    await frames( page, 1 );
+    const first = await poseOf( page );
+    await settle( page );
+    await page.waitForTimeout( 600 ); // a CSS transition runs on the real clock
+    const done = await poseOf( page );
+    ok( Math.abs( done.y ) > 1 && Math.abs( done.rot ) > 1 && Math.abs( done.scale - 1 ) > 0.005, 'the settled pose is off rest, or the test proves nothing' );
+    near( first.y, done.y, 0.01, 'y on the first frame' );
+    near( first.rot, done.rot, 0.01, 'rotation on the first frame' );
+    near( first.scale, done.scale, 0.0005, 'scale on the first frame' );
+    near( first.opacity, done.opacity, 0.001, 'opacity on the first frame' );
+    return page;
+} );
+
 test( 'Scroll Effects: relative to the page measures the whole document', async () => {
     const page = await fresh();
     // The page is 5200 px high: scrollY runs 0 .. 4400.

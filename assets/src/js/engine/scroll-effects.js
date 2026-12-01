@@ -69,6 +69,7 @@
  */
 import { timeline, scene, whenMedia, clamp } from '../kit/index.js';
 import { parseModuleAttr } from './dsl.js';
+import { killTransition } from './dom.js';
 
 // ── constants (one block: the strength of every row) ────────────────────────
 export const PX_PER_STEP_VH = 10; // speed 1 = 10 % of the viewport height of travel in total
@@ -230,6 +231,12 @@ export function init( root = document ) {
         const page = 'page' === cfg.relative;
 
         const make = () => {
+            // Elementor gives containers `transition: transform .4s`; left on, the
+            // browser eases every transform the scrub writes, so a page opened
+            // inside a range showed opacity at its pose but x/y/rotate/scale
+            // gliding in from rest. The scrub does its own smoothing.
+            const transition = el.style.transition;
+            killTransition( el );
             let size = `${ el.offsetHeight }|${ window.innerHeight }`;
             let tl = build( el, rows, page, el.offsetHeight, window.innerHeight );
             const sc = scene( {
@@ -255,6 +262,7 @@ export function init( root = document ) {
             return () => {
                 sc.kill();
                 tl.revert();
+                el.style.transition = transition;
             };
         };
 
