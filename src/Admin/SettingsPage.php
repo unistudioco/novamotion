@@ -168,7 +168,7 @@ final class SettingsPage {
 		}
 		?>
 		<div class="wrap nm-admin-wrap">
-			<h1><?php echo esc_html__( 'NovaMotion settings', 'novamotion' ); ?></h1>
+			<h1 class="screen-reader-text"><?php echo esc_html__( 'NovaMotion settings', 'novamotion' ); ?></h1>
 			<div id="<?php echo esc_attr( self::ROOT_ID ); ?>"></div>
 			<noscript>
 				<p><?php echo esc_html__( 'NovaMotion’s settings need JavaScript.', 'novamotion' ); ?></p>
