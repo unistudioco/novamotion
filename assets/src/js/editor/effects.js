@@ -38,7 +38,7 @@ function appearIcon( c ) {
 
 /** The free kinds, in the Add list's order. */
 export function registerFreeKinds() {
-	defineAddGroup( 'appear', __( 'Appear', 'novamotion' ) );
+	defineAddGroup( 'appear', __( 'Appear & leave', 'novamotion' ) );
 	defineAddGroup( 'loop', __( 'Loop', 'novamotion' ) );
 	defineAddGroup( 'sequence', __( 'Sequence', 'novamotion' ) );
 	defineAddGroup( 'interaction', __( 'Interaction', 'novamotion' ) );

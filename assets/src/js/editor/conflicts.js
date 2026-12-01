@@ -36,7 +36,7 @@
  * Rewritten from ns-framework assets/dist/js/motion-panel.js (@62ac893),
  * resolve(), warnings(), inUse(), paint() and open(), against the free rule:
  * Sticky is the only pin. Customize placeholders, "Customize follows the
- * effect", Scroll Animation recipes and every Pro layer are NovaMotion Pro's,
+ * effect", Scroll Keyframes recipes and every Pro layer are NovaMotion Pro's,
  * which adds them through the points above.
  */
 import { __ } from '../lib/i18n.js';

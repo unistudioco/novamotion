@@ -22,7 +22,7 @@
  * (lazyType()): a separate chunk, so a page without them never downloads it.
  *
  * Extensions (NovaMotion Pro, other plugins) add their own types with
- * registerType() — Scroll Scenes, Scroll Animation, Keyframes… — exactly the
+ * registerType() — Scroll Scenes, Scroll Keyframes, Keyframes… — exactly the
  * way the built-ins below are registered. A type nobody registered is simply
  * not started: its element is never hidden by the engine (the first-paint hold
  * is lifted after the first pass whatever happens), so with Pro switched off

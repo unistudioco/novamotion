@@ -234,14 +234,14 @@ final class EditorAssets {
 			array(
 				'id'      => 'morph',
 				'label'   => __( 'Morph', 'novamotion' ),
-				'icon'    => 'cube-transparent',
+				'icon'    => 'bounding-box',
 				'group'   => 'appear',
 				'summary' => __( 'Morph one shape into another, point by point.', 'novamotion' ),
 			),
 			array(
 				'id'      => 'keyframes',
 				'label'   => __( 'Keyframes', 'novamotion' ),
-				'icon'    => 'diamond',
+				'icon'    => 'diamonds-four',
 				'group'   => 'sequence',
 				'summary' => __( 'Move an element through keyframes on the Timeline, with a track per property and curves you draw.', 'novamotion' ),
 			),

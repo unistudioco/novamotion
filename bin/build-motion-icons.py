@@ -31,9 +31,10 @@ assets/src/icons/PHOSPHOR-LICENSE.txt and readme.txt credits it). Each is the
 coordinate divided by 16, so a 24-unit stroke is the 1.5px the other icons
 have) and kept as one filled path. horizontal-track is mouse-scroll turned 90
 degrees, the turn baked into the path. The id is Phosphor's name, except
-motion-path (Phosphor's `path`; `path` here is the easing curve) and
-horizontal-track; scroll-effects is Phosphor's hand-withdraw. scroll-text is
-the ns-framework drawing.
+motion-path (Phosphor's `path`) and horizontal-track; scroll-effects is
+Phosphor's hand-withdraw. wave-sine (the Easing row's curve button),
+bounding-box (Morph) and diamonds-four (Keyframes) are Phosphor's own names.
+scroll-text is the ns-framework drawing.
 
 crown-simple is the exception: the "regular" weight, so it reads as an outline
 (1px at 16px). It is the Pro marker (D-59), shown through a CSS mask over a

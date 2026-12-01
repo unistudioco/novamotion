@@ -27,7 +27,7 @@
  *
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
  * lines 3021-3079 (shiftRows, moveRows, shiftRow) and 4481-4549 (commit):
- * the Animation In branch only. Scroll Animation, Scroll Scene, tracks, Out
+ * the Animation In branch only. Scroll Keyframes, Scroll Scene, tracks, Out
  * and clips are NovaMotion Pro's, through the seams above.
  */
 import { batch, setting, write } from './glue.js';

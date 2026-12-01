@@ -360,7 +360,7 @@ test( 'Edit: Add effect › Fade in adds an entrance, its editor opens, Remove t
 	await page.locator( '.nm-panel__empty .nm-panel__primary' ).click();
 	await until( () => 'add' === Alpine.$data( document.querySelector( '.nm-panel' ) ).view, 'the Add list' );
 	const groups = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__group-head' ) ].map( ( n ) => n.textContent.trim() ) );
-	ok( [ 'Appear', 'Loop', 'Interaction', 'Scroll' ].every( ( g ) => groups.includes( g ) ), 'the Add groups: ' + groups.join( ', ' ) );
+	ok( [ 'Appear & leave', 'Loop', 'Interaction', 'Scroll' ].every( ( g ) => groups.includes( g ) ), 'the Add groups: ' + groups.join( ', ' ) );
 	eq( await addGroup( 'Sequence' ), [], 'a widget cannot be a Timeline: nothing to add under Sequence (Keyframes there is a dimmed Pro entry)' );
 	await shot( 'panel-add', '.nm-panel' );
 	await page.locator( '.nm-panel__pick', { hasText: 'Fade in' } ).click();
@@ -812,13 +812,13 @@ test( 'SVG Draw: the generic effect editor with Appear’s layout and words, a p
 
 // ── Scroll Effects and SVG Draw in the Add list (D-52) ──────────────────────
 
-test( 'Add list: Scroll Effects (Scroll) and SVG Draw (Appear, after Text Effects) are entries like the others; no separate sections; they list, hide and remove like them', async () => {
+test( 'Add list: Scroll Effects (Scroll) and SVG Draw (Appear & leave, after Text Effects) are entries like the others; no separate sections; they list, hide and remove like them', async () => {
 	await openPanel( PLAIN );
 	// Not sections of the Effects list any more.
 	eq( await page.locator( '.nm-panel__scrollfx-open, .nm-panel__draw-open' ).count(), 0, 'no separate Scroll Effects or SVG Draw entry on the list' );
 	eq( await page.locator( '.nm-panel__body .nm-panel__section-title' ).allTextContents().then( ( l ) => l.map( ( x ) => x.trim() ) ), [ 'Effects' ], 'one section: Effects' );
 	await panel( 'd.go( "add" );' );
-	eq( await addGroup( 'Appear' ), [ 'Fade in', 'Rise in', 'Text Effects', 'SVG Draw' ], 'SVG Draw: Appear, after Text Effects' );
+	eq( await addGroup( 'Appear & leave' ), [ 'Fade in', 'Rise in', 'Text Effects', 'SVG Draw' ], 'SVG Draw: Appear & leave, after Text Effects' );
 	eq( await addGroup( 'Scroll' ), [ 'Sticky', 'Scroll Speed', 'Scroll Effects', 'Probe Wiggle' ], 'Scroll Effects: Scroll, beside Sticky and Scroll Speed' );
 	ok( ! ( await addGroup( 'Loop' ) ).some( ( n ) => /Scroll|Draw/.test( n ) ), 'and in no other group' );
 
@@ -900,11 +900,11 @@ test( 'Add list: Pro effects sit dimmed in their categories with a Pro crown on 
 	await openPanel( PLAIN );
 	await panel( 'd.go( "add" );' );
 	const list = await addList();
-	eq( list.map( ( g ) => g.head ), [ '', 'Appear', 'Loop', 'Sequence', 'Interaction', 'Scroll' ], 'the groups: Create with AI on top, then the categories (no NovaMotion Pro group)' );
+	eq( list.map( ( g ) => g.head ), [ '', 'Appear & leave', 'Loop', 'Sequence', 'Interaction', 'Scroll' ], 'the groups: Create with AI on top, then the categories (no NovaMotion Pro group)' );
 	const pro = ( head ) => list.find( ( g ) => g.head === head ).items.filter( ( n ) => n.startsWith( 'pro:' ) ).map( ( n ) => n.slice( 4 ) );
 	eq( pro( '' ), [ 'Create with AI' ], 'top level' );
-	eq( pro( 'Appear' ), [ 'Custom', 'Leave', 'Motion Path', 'Morph' ], 'Appear' );
-	eq( list.find( ( g ) => g.head === 'Appear' ).items, [ 'Fade in', 'Rise in', 'Text Effects', 'SVG Draw', 'pro:Custom', 'pro:Leave', 'pro:Motion Path', 'pro:Morph' ], 'after the free ones' );
+	eq( pro( 'Appear & leave' ), [ 'Custom', 'Leave', 'Motion Path', 'Morph' ], 'Appear & leave' );
+	eq( list.find( ( g ) => g.head === 'Appear & leave' ).items, [ 'Fade in', 'Rise in', 'Text Effects', 'SVG Draw', 'pro:Custom', 'pro:Leave', 'pro:Motion Path', 'pro:Morph' ], 'after the free ones' );
 	eq( pro( 'Loop' ), [], 'Loop has none' );
 	eq( pro( 'Sequence' ), [ 'Keyframes' ], 'Sequence: Keyframes (the free Timeline is not duplicated)' );
 	eq( pro( 'Interaction' ), [ 'Cursor Effects' ], 'Interaction' );
@@ -998,10 +998,11 @@ test( 'Icons: no two effects share an icon (Add list, Pro entries, the Easing cu
 		await panel( 'd.go( "add" );' );
 		seen.push( ...await panel( 'return d.addGroups.flatMap( ( g ) => g.items.map( ( i ) => ( { name: i.label, icon: i.icon, svg: d.ico( i.icon ) } ) ) );' ) );
 	}
-	// The Easing row's curve button keeps an icon of its own.
+	// The Easing row's curve button has an icon of its own (D-60: wave-sine), and it is
+	// compared with every effect's below.
 	await openPanel( HEAD );
 	await panel( 'd.edit( "appear" );' );
-	seen.push( { name: 'Easing: See the curve', icon: 'curve button', svg: await page.locator( '.nm-panel__ctl .nm-panel__btn--box' ).first().evaluate( ( b ) => b.querySelector( 'svg' ).innerHTML ) } );
+	seen.push( { name: 'Easing: See the curve', icon: 'wave-sine', svg: await page.locator( '.nm-panel__ctl .nm-panel__btn--box' ).first().evaluate( ( b ) => b.querySelector( 'svg' ).innerHTML ) } );
 	await panel( 'd.go( "list" );' );
 	// The same effect read twice (on the Heading and on the Container) has one icon.
 	const byName = new Map();
@@ -1023,6 +1024,10 @@ test( 'Icons: no two effects share an icon (Add list, Pro entries, the Easing cu
 	eq( dupes( 'icon' ), [], 'no two effects share an icon id' );
 	eq( dupes( 'svg' ), [], 'nor a drawing' );
 	eq( byName.get( 'Scroll Effects' ).icon, 'scroll-effects', 'Scroll Effects has its own icon' );
+	// D-60: the curve button, Morph and Keyframes.
+	eq( [ 'Easing: See the curve', 'Morph', 'Keyframes' ].map( ( n ) => byName.get( n ).icon ), [ 'wave-sine', 'bounding-box', 'diamonds-four' ], 'wave-sine, bounding-box and diamonds-four (D-60)' );
+	// (Both read back as the browser serialises them, so they are comparable.)
+	eq( await panel( 'const t = document.createElement( "div" ); t.innerHTML = d.ico( "wave-sine" ); return t.querySelector( "svg" ).innerHTML;' ), byName.get( 'Easing: See the curve' ).svg, 'the curve button draws wave-sine' );
 } );
 
 test( 'Add list: pressing a Pro entry opens one line and the Get Pro link under it, again closes it; keys work; search filters them; nothing is written', async () => {
@@ -1132,7 +1137,7 @@ test( 'Pro teasers: crown, a short preview on request and a link — none when P
 		await openPanel( PLAIN );
 		await panel( 'd.go( "add" );' );
 		eq( await page.locator( '.nm-panel__pick--pro' ).count(), 0, 'no teasers with Pro active' );
-		eq( ( await addList() ).map( ( g ) => g.head ), [ 'Appear', 'Loop', 'Interaction', 'Scroll' ], 'only the free groups remain' );
+		eq( ( await addList() ).map( ( g ) => g.head ), [ 'Appear & leave', 'Loop', 'Interaction', 'Scroll' ], 'only the free groups remain' );
 	} finally {
 		wp( 'option', 'delete', 'novamotion_probe_hide_teasers' );
 	}

@@ -23,7 +23,7 @@
  *
  * Ported from ns-framework assets/src/js/modules/elementor-frontend.js
  * (@62ac893), the motion parts. The source's header, dividers, sliders and
- * nested canvases are not in it; Scroll Animation's and Scroll
+ * nested canvases are not in it; Scroll Keyframes' and Scroll
  * Scenes' previews and the keyframe route are NovaMotion Pro's.
  */
 import { apply } from './bridge.js';

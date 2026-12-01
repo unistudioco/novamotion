@@ -25,7 +25,7 @@
  * Built-in type orders, for extensions placing their own between them:
  * timelines 10, sticky 20, entrances 40, interactions 50, loops 80, mouse 90,
  * velocity 95. The order the source engine used, which Pro keeps: timelines,
- * scroll scenes (15), sticky, entrances, interactions, scroll animations (60),
+ * scroll scenes (15), sticky, entrances, interactions, scroll keyframes (60),
  * keyframes (70), loops, then the effects loaded on demand (mouse, velocity).
  *
  * Two windows, two objects. This one is the page's (the site, Preview and

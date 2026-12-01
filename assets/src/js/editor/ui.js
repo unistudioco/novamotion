@@ -78,7 +78,7 @@ export function FIELD() {
 	<template x-if="( r.type === 'select' && ! r.anim ) || r.type === 'ease'">
 		<div class="nm-panel__ctl">
 			${ SELECT( 'r.options', 'r.value', 'set( r, v )', 'r.label' ) }
-			<template x-if="r.type === 'ease'">${ btn( 'path', t( __( 'See the curve', 'novamotion' ) ), '@click="openEase( r.name )"', 'nm-panel__btn--box' ) }</template>
+			<template x-if="r.type === 'ease'">${ btn( 'wave-sine', t( __( 'See the curve', 'novamotion' ) ), '@click="openEase( r.name )"', 'nm-panel__btn--box' ) }</template>
 		</div>
 	</template>
 	<template x-if="r.type === 'choose'">

@@ -7,7 +7,7 @@
  * the site's saved presets): registry.js registerPreset().
  *
  * Ported from ns-framework assets/src/js/motion-editor/presets.js
- * (@62ac893); Parallax (a Scroll Animation recipe) is NovaMotion Pro's.
+ * (@62ac893); Parallax (a Scroll Keyframes recipe) is NovaMotion Pro's.
  */
 import { __ } from '../lib/i18n.js';
 import { definePresetGroup, registerPreset } from './registry.js';

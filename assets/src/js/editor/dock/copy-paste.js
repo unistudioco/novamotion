@@ -32,7 +32,7 @@
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
  * lines 5413-5496 (clipboard, partKeys, copyPart, pastePart), 5622-5630
  * (deletePart) and 5933-5979 (timingRows, timingClip, copyTiming,
- * pasteTiming). Scroll Animation and Out are NovaMotion Pro's.
+ * pasteTiming). Scroll Keyframes and Out are NovaMotion Pro's.
  */
 import { __ } from '../../lib/i18n.js';
 import { batch, nameOf, setting, write } from './glue.js';
