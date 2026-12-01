@@ -118,7 +118,15 @@ numbers on read would change stored data on the next write-back; keeping the
 raw text alone would leave writers to guess what `"<"` means. Both together
 give an exact round trip *and* a time anyone can compute with. To know when a
 child that follows plays, read `context( id )`: a Timeline's `timeline.rows`
-are the engine's own map (`in: [ start, end ]`).
+are the engine's own map (`in: [ start, end ]`, and `draw: [ start, end ]` for
+an SVG Draw; a child with only a Draw has `in: null`).
+
+SVG Draw inside a Timeline plays on the Timeline's clock: `draw.delay` counts
+from the element's In start (`in[ 0 ]`), or from the Timeline's start for a
+child with only a Draw, and the Draw lasts `draw.duration` (plus its stagger
+across the shapes and a fill fade). `draw.start` and `draw.once` are not used
+there: the Timeline decides when it plays. A Draw does not move the child
+that follows; the Timeline's round runs to its end.
 
 ## Writing a Spec
 

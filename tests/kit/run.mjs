@@ -1804,6 +1804,138 @@ test( 'Hold: SVG Draw failsafe leaves the shapes drawn when the engine never run
     return page;
 } );
 
+// ── SVG Draw in a Timeline (engine/timeline-draw.js, D-54) ─────────────────
+// The Draw of a Timeline child plays on the Timeline's clock: its Draw Delay
+// after the child's In start, or after the Timeline's start for a child that
+// has only a Draw. Linear eases, so progress = elapsed / duration.
+
+const TL_PATH = ( id, y = 10 ) => `<path id="${ id }" d="M0 ${ y } L100 ${ y }" fill="none" stroke="#000" stroke-width="4"/>`;
+const TL_SVG = ( inner ) => `<svg viewBox="0 0 100 100" width="200" height="200">${ inner }</svg>`;
+const tlRows = ( page ) => page.evaluate( () => {
+    const m = document.getElementById( 't' )._nmTimelineMap;
+    return { content: m.content, round: m.round, rows: m.rows.map( ( r ) => ( { id: r.el.id, in: r.in, draw: r.draw || null, ease: r.drawEase || null, time: r.drawTime || null } ) ) };
+} );
+
+test( 'Timeline + SVG Draw: the Draw starts its Draw Delay after the In, on the Timeline\'s clock', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="delay: 0">${ child( "from: {x: 100}; duration: 1; ease: 'linear'", 'h' ) }`
+        + `<div id="e" data-nm-motion="from: {opacity: 0}; duration: 0.5; ease: 'linear'; position: 1" data-nm-draw="start: view; dir: in; dur: 2; delay: 0.5; ease: linear; once: 1;">${ TL_SVG( TL_PATH( 'a' ) ) }</div></div>` );
+    await startTimelines( page );
+    const map = await tlRows( page );
+    ok( 2 === map.rows.length, 'two rows: ' + JSON.stringify( map.rows ) );
+    const e = map.rows[ 1 ];
+    ok( 'e' === e.id && 1 === e.in[ 0 ] && 1.5 === e.in[ 1 ], 'the In at its Position: ' + JSON.stringify( e.in ) );
+    ok( 1.5 === e.draw[ 0 ] && 3.5 === e.draw[ 1 ], 'draw = [ In start + 0.5, + 2 ]: ' + JSON.stringify( e.draw ) );
+    ok( 'linear' === e.ease && 1 === e.time.runs && 0 === e.time.fixed, 'drawEase and drawTime on the row: ' + JSON.stringify( [ e.ease, e.time ] ) );
+    ok( null === map.rows[ 0 ].draw, 'a child without a Draw has no draw' );
+    near( map.content, 3.5, 1e-9, 'the round runs to the end of the Draw' );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.001, 'posed at its start before the Timeline reaches it' );
+    await step( page, 1.4 );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.001, 'still waiting at 1.4 s (its Draw Delay after the In at 1 s)' );
+    await step( page, 1.1 );
+    await sameDrawn( page, '#a', [ 0, 0.5 ], 0.03, 'half drawn at 2.5 s' );
+    await step( page, 1.1 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'drawn at 3.6 s' );
+    ok( 0 === await drawScenes( page ), 'no scroll scene of its own: the Timeline decides when it plays' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+    return page;
+} );
+
+test( 'Timeline + SVG Draw: a Draw-only child starts from the Timeline\'s start and does not push the next child', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="delay: 0">${ child( "from: {x: 100}; duration: 1; ease: 'linear'", 'h' ) }`
+        + `<div id="e" data-nm-draw="dir: in-out; dur: 1; delay: 0.25; ease: linear; stagger: 0.5; fill: fade;">${ TL_SVG( TL_PATH( 'a' ) + TL_PATH( 'b', 50 ) ) }</div>`
+        + `${ child( "from: {x: 100}; duration: 0.5; ease: 'linear'", 'n' ) }</div>` );
+    await startTimelines( page );
+    const map = await tlRows( page );
+    ok( 'h,e,n' === map.rows.map( ( r ) => r.id ).join(), 'rows in page order: ' + map.rows.map( ( r ) => r.id ).join() );
+    const e = map.rows[ 1 ];
+    ok( null === e.in, 'the Draw-only row has no In' );
+    // in-out, two shapes 0.5 s apart, fill fade: 2 × ( 1 + 0.5 ) + 2 × 0.5 = 4 s, from 0.25 s.
+    near( e.draw[ 0 ], 0.25, 1e-9, 'starts its Draw Delay after the Timeline\'s start' );
+    near( e.draw[ 1 ], 4.25, 1e-9, 'lasts both passes, the stagger and the fill fades' );
+    ok( 2 === e.time.runs && 2 === e.time.fixed, 'drawTime: runs 2, fixed 2: ' + JSON.stringify( e.time ) );
+    ok( 1 === map.rows[ 2 ].in[ 0 ], 'the next child follows the In before it, not the Draw: ' + JSON.stringify( map.rows[ 2 ].in ) );
+    near( map.content, 4.25, 1e-9, 'the round ends with the Draw' );
+    near( await page.evaluate( () => Number( getComputedStyle( $( '#a' ) ).fillOpacity ) ), 0, 0.001, 'fill fade: the fill stands at 0 from the start' );
+    await step( page, 0.75 );
+    await sameDrawn( page, '#a', [ 0, 0.5 ], 0.03, 'a half drawn at 0.75 s' );
+    await sameDrawn( page, '#b', [ 0, 0 ], 0.03, 'b starts 0.5 s after a' );
+    await step( page, 2.5 );
+    await sameDrawn( page, '#a', [ 0.5, 1 ], 0.03, 'a half rubbed out at 3.25 s' );
+    await step( page, 1.1 );
+    await sameDrawn( page, '#a', [ 1, 1 ], 0.001, 'a gone at 4.35 s' );
+    await sameDrawn( page, '#b', [ 1, 1 ], 0.001, 'b gone at 4.35 s' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+    return page;
+} );
+
+test( 'Timeline + SVG Draw: the standalone runtime leaves a Timeline\'s Draw alone (no double play)', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="delay: 1"><div id="e" data-nm-draw="start: load; dir: in; dur: 1; delay: 0; ease: linear;">${ TL_SVG( TL_PATH( 'a' ) ) }</div></div>`
+        + `<div id="s" data-nm-draw="start: load; dir: in; dur: 1; delay: 0; ease: linear;">${ TL_SVG( TL_PATH( 'z' ) ) }</div>`
+        + `<div id="v" data-nm-timeline="delay: 0"><div data-nm-draw="start: view; dur: 1;">${ TL_SVG( TL_PATH( 'w' ) ) }</div></div>` );
+    await startDraw( page );
+    ok( 0 === await drawScenes( page ), 'no scroll scene for a Draw inside a Timeline' );
+    await step( page, 0.5 );
+    await sameDrawn( page, '#z', [ 0, 0.5 ], 0.03, 'the standalone Draw plays on its own (half at 0.5 s)' );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.001, 'the Timeline\'s Draw waits for the Timeline\'s Delay' );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0, 0.5 ], 0.03, 'and plays once, on the Timeline\'s clock (half at 1.5 s)' );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( $( '#stage' ) ) );
+    ok( await untouched( page, '#a' ) && await untouched( page, '#z' ), 'destroy puts every shape back' );
+    ok( null === await page.evaluate( () => $( '#t' )._nmTimelineMap || null ), 'and the map is gone' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+    return page;
+} );
+
+test( 'Timeline + SVG Draw: reduced motion leaves the shapes drawn, unless the Timeline plays as designed', async () => {
+    const page = await fresh( { reduced: true } );
+    const html = ( reduced ) => `<div id="t" data-nm-timeline="delay: 0${ reduced }"><div id="e" data-nm-draw="dir: in; dur: 1; ease: linear;">${ TL_SVG( TL_PATH( 'a' ) ) }</div></div>`;
+    await setup( page, html( '' ) );
+    await startTimelines( page );
+    await step( page, 0.3 );
+    ok( await untouched( page, '#a' ), 'At once (the default): nothing written, fully drawn' );
+    ok( 0 === ( await tlRows( page ) ).rows.length, 'and no row for it' );
+    await page.evaluate( ( h ) => { window.motionTimelines.destroyTimelines( $( '#stage' ) ); window.stage( h ); }, html( "; reduced: 'fade'" ) );
+    await startTimelines( page );
+    await step( page, 0.3 );
+    ok( await untouched( page, '#a' ), 'Fade only: fully drawn' );
+    await page.evaluate( ( h ) => { window.motionTimelines.destroyTimelines( $( '#stage' ) ); window.stage( h ); }, html( "; reduced: 'play'" ) );
+    await startTimelines( page );
+    await step( page, 0.5 );
+    const [ , end ] = await drawn( page, '#a' );
+    ok( end > 0.3 && end < 0.7, `Play as designed: it draws (at ${ end })` );
+    return page;
+} );
+
+test( 'Timeline + SVG Draw: the Draw\'s own device gate leaves it drawn where it does not match', async () => {
+    const page = await fresh( { width: 800 } );
+    await setup( page, `<div id="t" data-nm-timeline="delay: 0"><div id="e" data-nm-draw="dir: in; dur: 1; ease: linear; media: (min-width: 1000px);">${ TL_SVG( TL_PATH( 'a' ) ) }</div></div>` );
+    await startTimelines( page );
+    await step( page, 0.3 );
+    ok( await untouched( page, '#a' ), 'narrow: nothing written' );
+    return page;
+} );
+
+test( 'Hold: a Draw inside a Timeline is posed before the hold lifts (no flash)', async () => {
+    const page = await freshHold( `<div id="t" data-nm-timeline="delay: 0"><div data-nm-draw="start: view; dir: in; dur: 1; delay: 0; ease: linear; stagger: 0; fill: fade; once: 1;">`
+        + '<svg viewBox="0 0 100 20" width="200" height="40"><path id="a" d="M0 10 L100 10" fill="#f00" stroke="#000" stroke-width="4"/></svg></div></div>' );
+    const look = () => page.evaluate( () => { const cs = getComputedStyle( $( '#a' ) ); return { dash: cs.strokeDasharray, fill: Number( cs.fillOpacity ) }; } );
+    const first = await look();
+    ok( first.dash.startsWith( '100000' ) && 0 === first.fill, 'held at first paint: ' + JSON.stringify( first ) );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    for ( let i = 0; i < 60 && await holding( page ); i++ ) await page.waitForTimeout( 50 );
+    ok( ! await holding( page ), 'the hold is lifted' );
+    const after = await look();
+    ok( ! after.dash.startsWith( '100000' ) && 0 === after.fill, 'the Timeline\'s start pose is on the shape by then: ' + JSON.stringify( after ) );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.02, 'nothing drawn, no flash of the outline' );
+    await step( page, 1.6 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'then the Timeline draws it' );
+    near( ( await look() ).fill, 1, 0.001, 'and fades the fill in' );
+    return page;
+} );
+
 // ── Site: the first-paint hold, smooth scrolling, smooth anchor links ───────
 // New with the port: the source had no tests for these. The hold's rules and
 // script come from Site\SiteMotion itself (tests/kit/hold.php), not a copy.

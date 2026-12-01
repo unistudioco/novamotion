@@ -738,6 +738,65 @@ novamotion_test_eq( Spec::to_settings( array( 'draw' => array( 'dir' => 'out' ) 
 $novamotion_guard = Spec::clean_settings( array( 'nm_draw' => 'yes', 'nm_draw_duration' => '40', 'nm_draw_dir' => 'in', 'nm_draw_target' => str_repeat( 'a', 300 ), 'nm_draw_scrub' => '1' ) );
 novamotion_test_eq( array( $novamotion_guard['nm_draw_duration'], $novamotion_guard['nm_draw_dir'], strlen( $novamotion_guard['nm_draw_target'] ), $novamotion_guard['nm_draw_scrub'] ), array( 10, 'in', 120, '1' ), 'draw: the save guard clamps and caps, keeps a valid value and an unknown key as stored' );
 
+// SVG Draw inside a Timeline (Q-077, D-54): a child with an Appear and a Draw,
+// and one with only a Draw, are both the Timeline's children; the Draw keeps
+// its own Delay (counted from the In's start, or the Timeline's, by the engine).
+$novamotion_draw_page = array(
+	'id'       => 'dt',
+	'settings' => array( 'nm_type' => 'timeline' ),
+	'elements' => array(
+		array(
+			'id'       => 'dt2',
+			'settings' => array(
+				'nm_type'          => 'reveal',
+				'nm_effect'        => 'fade',
+				'nm_position'      => '0.5',
+				'nm_draw'          => 'yes',
+				'nm_draw_duration' => 1.5,
+				'nm_draw_delay'    => 0.25,
+			),
+			'elements' => array(),
+		),
+		array(
+			'id'       => 'dt3',
+			'settings' => array(
+				'nm_draw'       => 'yes',
+				'nm_draw_delay' => 1,
+				'nm_draw_ease'  => 'linear',
+			),
+			'elements' => array(),
+		),
+	),
+);
+novamotion_test_eq(
+	Spec::from_element( $novamotion_draw_page )['children'] ?? null,
+	array(
+		array(
+			'element'  => 'dt2',
+			'entrance' => array(
+				'type'   => 'reveal',
+				'effect' => 'fade',
+				'at'     => 0.5,
+			),
+			'draw'     => array(
+				'on'    => true,
+				'delay' => 0.25,
+			),
+		),
+		array(
+			'element' => 'dt3',
+			'draw'    => array(
+				'on'    => true,
+				'delay' => 1,
+				'ease'  => 'linear',
+			),
+		),
+	),
+	'from_element: a Timeline lists its Draw children, a Draw-only child included, each with its Draw Delay'
+);
+$novamotion_back = Spec::to_settings( Spec::from_element( $novamotion_draw_page )['children'][1] );
+novamotion_test_eq( array( $novamotion_back['nm_draw'] ?? null, $novamotion_back['nm_draw_delay'] ?? null, $novamotion_back['nm_draw_ease'] ?? null ), array( 'yes', 1, 'linear' ), 'a Draw-only child writes back its Draw and its Delay' );
+
 $novamotion_failed = $GLOBALS['novamotion_failed'];
 $novamotion_ran    = $GLOBALS['novamotion_ran'];
 echo $novamotion_failed ? "\n$novamotion_failed of $novamotion_ran failed\n" : "\nall $novamotion_ran passed\n";

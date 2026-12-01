@@ -16,6 +16,9 @@
  * "Turn off on mobile", the 1.5 s failsafe (lazy chunk blocked), a bad selector,
  * and the hold fixes: draw-out never has its stroke hidden before the erase,
  * and `fill: fade` has fill-opacity 0 on every frame until the stroke is drawn.
+ * And a Draw inside a Timeline (Q-077): its stroke on the Timeline's clock (a
+ * Draw-only child, and a child with an Appear), no flash before its turn, not
+ * played twice.
  */
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
@@ -49,7 +52,7 @@ function page( title, data ) {
 
 // Recorder from document start: per frame, the visible fraction of each path (pathLength 1000 once drawn; the hold's 100000 dash is "hidden").
 const REC = `(()=>{window.__f=[];const t0=performance.now();const vis=(p)=>{const cs=getComputedStyle(p);const off=parseFloat(cs.strokeDashoffset)||0;if(p.hasAttribute('pathLength')){const d0=+(p.getAttribute('stroke-dasharray')||'0').split(/[ ,]+/)[0];const a=Math.max(0,-off),b=Math.min(1000,d0-off);return[a/1000,Math.max(a,b)/1000];}const d=parseFloat(cs.strokeDasharray);return d>=100000&&off>=100000?[0,0]:[0,1];};
-const tick=()=>{const e={};document.querySelectorAll('[data-nm-draw]').forEach(el=>{e[el.id]=[...el.querySelectorAll('path')].map(vis)});const f0=document.querySelector('#pf');window.__f.push({t:performance.now()-t0,e,fo:f0?+getComputedStyle(f0).fillOpacity:null});requestAnimationFrame(tick)};requestAnimationFrame(tick)})();`;
+const tick=()=>{const e={};document.querySelectorAll('[data-nm-draw]').forEach(el=>{e[el.id]=[...el.querySelectorAll('path')].map(vis)});const f0=document.querySelector('#pf');const h=document.querySelector('[data-nm-timeline]');const tl=h&&h._nmTimeline?h._nmTimeline.time():null;window.__f.push({t:performance.now()-t0,e,tl,fo:f0?+getComputedStyle(f0).fillOpacity:null});requestAnimationFrame(tick)};requestAnimationFrame(tick)})();`;
 
 let failed = 0;
 const ok = ( cond, what, extra = '' ) => {
@@ -132,6 +135,28 @@ try {
 	const fs1 = page( 'QA draw failsafe', [ html( 'bfs', draw() ) ] );
 	const f = await run( browser, fs1, { wait: 2500, before: ( p ) => p.route( '**/draw-*.js*', ( r ) => r.abort() ) } );
 	ok( last( f.fr, 't-bfs' ).every( full ), 'lazy chunk blocked: SVG ends fully drawn' );
+
+	// A Timeline (Q-077, D-54): a heading, an HTML SVG with only a Draw (0.5s after the
+	// Timeline's start, 1s, linear) and one with an Appear at 1s and a Draw 0.25s after it.
+	// Measured against the Timeline's own clock (its handle's time(), recorded each frame).
+	const tlPage = page( 'QA draw timeline', [ { id: 'tl', elType: 'container', isInner: false, settings: { content_width: 'full', nm_type: 'timeline', _element_id: 't-tl' }, elements: [
+		{ id: 'tlh', elType: 'widget', widgetType: 'heading', isInner: false, settings: { title: 'Drawn in a Timeline', nm_type: 'reveal', nm_effect: 'fade', nm_duration: 1 }, elements: [] },
+		html( 'tld', draw( { nm_draw_start: 'view', nm_draw_delay: 0.5 } ) ),
+		html( 'tli', Object.assign( draw( { nm_draw_delay: 0.25 } ), { nm_type: 'reveal', nm_effect: 'fade', nm_duration: 0.5, nm_position: '1' } ) ),
+	] } ] );
+	const tlr = await run( browser, tlPage, { wait: 2500 } );
+	const onClock = tlr.fr.filter( ( fr ) => null !== fr.tl );
+	ok( onClock.length > 60 && ! tlr.logs.length, `timeline: ${ onClock.length } frames on the Timeline's clock, no console error`, JSON.stringify( tlr.logs ) );
+	const before = ( id, until ) => tlr.fr.filter( ( fr ) => null === fr.tl || fr.tl < until - 0.02 ).every( ( fr ) => fr.e[ id ].every( gone ) );
+	ok( before( 't-tld', 0.5 ), 'timeline: the Draw-only SVG shows no stroke before 0.5s on the Timeline (no flash, under the hold or after)' );
+	ok( before( 't-tli', 1.25 ), 'timeline: the Appear + Draw SVG shows no stroke before 1.25s (its In at 1s + 0.25s)' );
+	const near = ( list, at, width = 0.04 ) => list.filter( ( fr ) => Math.abs( fr.tl - at ) <= width );
+	const mid = near( onClock, 1.0 );
+	ok( mid.length && mid.every( ( fr ) => fr.e[ 't-tld' ].every( ( v ) => 0 === v[ 0 ] && Math.abs( v[ 1 ] - 0.5 ) < 0.08 ) ), 'timeline: at 1.0s the Draw-only SVG is half drawn (linear, 0.5 → 1.5s)', JSON.stringify( mid.map( ( fr ) => [ fr.tl, fr.e[ 't-tld' ][ 0 ] ] ) ) );
+	const mid2 = near( onClock, 1.75 );
+	ok( mid2.length && mid2.every( ( fr ) => fr.e[ 't-tli' ].every( ( v ) => 0 === v[ 0 ] && Math.abs( v[ 1 ] - 0.5 ) < 0.08 ) ), 'timeline: at 1.75s the Appear + Draw SVG is half drawn (1.25 → 2.25s)', JSON.stringify( mid2.map( ( fr ) => [ fr.tl, fr.e[ 't-tli' ][ 0 ] ] ) ) );
+	ok( last( tlr.fr, 't-tld' ).every( full ) && last( tlr.fr, 't-tli' ).every( full ), 'timeline: both end fully drawn' );
+	ok( onClock.filter( ( fr ) => fr.tl >= 1.52 ).every( ( fr ) => fr.e[ 't-tld' ].every( full ) ), 'timeline: drawn once, never restarted by the standalone runtime (start: view)' );
 
 	const bad = await run( browser, page( 'QA draw bad', [ box( 'cbad', draw( { nm_draw_target: 'path[[ ::bad' } ) ) ] ), { wait: 2000 } );
 	ok( last( bad.fr, 't-cbad' ).every( full ) && ! bad.logs.length, 'bad selector: drawn, no console error', JSON.stringify( bad.logs ) );

@@ -37,8 +37,16 @@
  *   triggers: { name: { immediate, start( api ) } }   how it starts (hover,
  *                                click, scroll, after the page intro)
  *   selector                     more children to collect (`[data-nm-keys]`)
+ *   order                        when its child() is asked, low first (default
+ *                                50); SVG Draw's (engine/timeline-draw.js, free)
+ *                                is 90, so a child another extension lays out
+ *                                stays that extension's
  * With no extension for a trigger — Pro switched off — a Timeline starts on
  * load, so nothing stays in its start pose, unseen.
+ *
+ * SVG Draw is such an extension, registered by engine/index.js: a child's
+ * Draw plays on the Timeline's clock (D-54), and its row gets `draw` /
+ * `drawEase`; a child with only a Draw has a row with `in: null`.
  *
  * The Timeline dock reads `_nmTimeline` (kit/handle.js, the dock's eight
  * methods) and `_nmTimelineMap` (what plays when), redrawing on
@@ -64,6 +72,12 @@ const extensions = [];
 export function extendTimelines( extension ) {
     if ( extension && ! extensions.includes( extension ) ) extensions.push( extension );
 }
+
+/** The extensions in the order their child() is asked: by `order`, then as registered. */
+const byOrder = () => extensions
+    .map( ( x, i ) => [ x, i ] )
+    .sort( ( a, b ) => ( ( a[ 0 ].order ?? 50 ) - ( b[ 0 ].order ?? 50 ) ) || ( a[ 1 ] - b[ 1 ] ) )
+    .map( ( [ x ] ) => x );
 
 const TIMELINE = '[data-nm-timeline]';
 const CHILD = '[data-nm-motion], [data-nm-split]';
@@ -210,8 +224,9 @@ function layout( timelineEl, children, splits, o ) {
     };
 
     // ── 1. Entrances ────────────────────────────────────────────────────────
+    const asked = byOrder();
     children.forEach( ( child ) => {
-        if ( extensions.some( ( x ) => x.child?.( ctx, child ) ) ) return;
+        if ( asked.some( ( x ) => x.child?.( ctx, child ) ) ) return;
 
         const isSplit = child.hasAttribute( 'data-nm-split' );
         const config = parseMotionAttr( child.getAttribute( isSplit ? 'data-nm-split' : 'data-nm-motion' ) );

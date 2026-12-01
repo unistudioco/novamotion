@@ -52,8 +52,10 @@ function timing( el ) {
 	return {
 		content: seconds( Number( map.content ) || 0 ),
 		round: seconds( Number( map.round ) || 0 ),
-		rows: map.rows.filter( ( r ) => r?.el?.dataset?.id && Array.isArray( r.in ) ).map( ( r ) => {
-			const row = { element: r.el.dataset.id, in: [ seconds( r.in[ 0 ] ), seconds( r.in[ 1 ] ) ] };
+		// A child with only an SVG Draw has `in: null` and its `draw`.
+		rows: map.rows.filter( ( r ) => r?.el?.dataset?.id && ( Array.isArray( r.in ) || Array.isArray( r.draw ) ) ).map( ( r ) => {
+			const row = { element: r.el.dataset.id, in: Array.isArray( r.in ) ? [ seconds( r.in[ 0 ] ), seconds( r.in[ 1 ] ) ] : null };
+			if ( Array.isArray( r.draw ) ) row.draw = [ seconds( r.draw[ 0 ] ), seconds( r.draw[ 1 ] ) ];
 			if ( Array.isArray( r.loop ) ) row.loop = [ seconds( r.loop[ 0 ] ), Number.isFinite( r.loop[ 1 ] ) ? seconds( r.loop[ 1 ] ) : null ];
 			return row;
 		} ),

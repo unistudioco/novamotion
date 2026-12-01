@@ -332,10 +332,13 @@ function component() {
 			const map = doc?.querySelector( '.elementor-element-' + c.id )?._nmTimelineMap;
 			if ( ! map || ! Array.isArray( map.rows ) ) return [];
 			const fmt = ( n ) => String( Math.round( n * 100 ) / 100 );
-			return map.rows.filter( ( r ) => r.el?.dataset?.id && Array.isArray( r.in ) ).map( ( r ) => {
-				const end = Math.max( r.in[ 1 ], Array.isArray( r.out ) ? r.out[ 1 ] : 0 );
+			// A child with only an SVG Draw has no In: its Draw is its span.
+			return map.rows.filter( ( r ) => r.el?.dataset?.id && ( Array.isArray( r.in ) || Array.isArray( r.draw ) ) ).map( ( r ) => {
+				const spans = [ r.in, r.draw, r.out ].filter( Array.isArray );
+				const start = Math.min( ...spans.map( ( x ) => x[ 0 ] ) );
+				const end = Math.max( ...spans.map( ( x ) => x[ 1 ] ) );
 				const child = window.elementor?.getContainer?.( r.el.dataset.id );
-				return { id: r.el.dataset.id, name: nameOf( child ) || r.el.dataset.id, span: fmt( r.in[ 0 ] ) + '–' + fmt( end ) + 's' };
+				return { id: r.el.dataset.id, name: nameOf( child ) || r.el.dataset.id, span: fmt( start ) + '–' + fmt( end ) + 's' };
 			} );
 		},
 		selectElement( id ) {

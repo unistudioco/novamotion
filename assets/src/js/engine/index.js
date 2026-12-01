@@ -41,7 +41,8 @@ import { hydrateMap } from './map.js';
 import { initEntrances, destroyEntrances } from './entrances.js';
 import { initSticky, destroySticky } from './sticky.js';
 import { initLoops, destroyLoops } from './loop.js';
-import { initTimelines, destroyTimelines } from './timelines.js';
+import { initTimelines, destroyTimelines, extendTimelines } from './timelines.js';
+import { timelineDraw } from './timeline-draw.js';
 import { initInteractions, destroyInteractions } from './interactions.js';
 
 /**
@@ -91,6 +92,9 @@ export function registerType( name, { init, destroy, order = 50, scoped = true, 
 export const typeNames = () => types.map( ( t ) => t.name );
 
 registerType( 'timelines', { init: initTimelines, destroy: destroyTimelines, order: 10 } );
+// SVG Draw inside a Timeline plays on the Timeline's clock (D-54): a free
+// Timeline extension, through the seam NovaMotion Pro uses.
+extendTimelines( timelineDraw );
 registerType( 'sticky', { init: initSticky, destroy: destroySticky, order: 20, scoped: false } );
 registerType( 'entrances', { init: initEntrances, destroy: destroyEntrances, order: 40, copies: [ '_nmEntrance' ] } );
 registerType( 'interactions', { init: initInteractions, destroy: destroyInteractions, order: 50 } );

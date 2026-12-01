@@ -47,120 +47,39 @@
  * fully drawn. `media:` not matching: the same, and it is built when the query
  * starts to match. destroy() puts every attribute and inline style back.
  *
+ * Inside a Timeline (an element under `data-nm-timeline`) the Draw is not
+ * played here: the Timeline lays it out on its own clock, after the element's
+ * In or from the Timeline's start (engine/timeline-draw.js, D-54), so it is
+ * never played twice. `start` and `once` mean nothing there: the Timeline
+ * decides when it plays.
+ *
+ * The tweens themselves are built by engine/draw-build.js, shared with the
+ * Timeline.
+ *
  * Loaded only on a page that has `data-nm-draw` (engine/index.js).
  */
-import { timeline, scene, whenMedia, whenIntro, introPending, drawable, drawSegment, hasStroke, clamp } from '../kit/index.js';
+import { timeline, scene, whenMedia, whenIntro, introPending } from '../kit/index.js';
 import { parseModuleAttr } from './dsl.js';
 import { queryScoped } from './dom.js';
+import { addDraw, parseDraw } from './draw-build.js';
 
-/** Seconds the fill takes to fade in (or out), after (before) the stroke. */
-export const FILL_FADE = 0.5;
+// The pieces shared with a Timeline's draw (engine/draw-build.js), as before.
+export { FILL_FADE, SHAPES, parseDraw, selectShapes } from './draw-build.js';
+
 /** Where a `view` draw starts: the Entrance's own line. */
 export const VIEW_START = 'top 85%';
 
-export const SHAPES = 'path, line, circle, rect, polyline, polygon, ellipse';
-/** Shapes in these are definitions, never artwork. */
-const NOT_ARTWORK = 'defs, clipPath, mask, marker, pattern';
-const DIRS = [ 'in', 'out', 'in-out' ];
-
-/**
- * Read a parsed `data-nm-draw` attribute: every value inside the range the
- * controls offer (Elementor\Draw), unknown or missing ones at their default.
- *
- * @param {Object} cfg parseModuleAttr() of the attribute.
- * @return {{ start: string, dir: string, dur: number, delay: number, ease: string, stagger: number, fill: string, once: boolean, target: string }}
- */
-export function parseDraw( cfg = {} ) {
-    const num = ( v, min, max, fallback ) => ( Number.isFinite( v ) ? clamp( v, min, max ) : fallback );
-    return {
-        start: 'load' === cfg.start ? 'load' : 'view',
-        dir: DIRS.includes( cfg.dir ) ? cfg.dir : 'in',
-        dur: num( cfg.dur, 0.1, 10, 1.5 ),
-        delay: num( cfg.delay, 0, 10, 0 ),
-        ease: 'string' === typeof cfg.ease && cfg.ease ? cfg.ease : 'smooth',
-        stagger: num( cfg.stagger, 0, 2, 0 ),
-        fill: 'fade' === cfg.fill ? 'fade' : 'none',
-        // Off only when written off; a missing key keeps the default (once).
-        once: ! ( 0 === cfg.once || false === cfg.once ),
-        target: undefined === cfg.target ? '' : String( cfg.target ).trim(),
-    };
-}
-
-/**
- * Whether a node is a shape that can be outlined (an SVGGeometryElement). Not
- * `instanceof`: the Elementor editor builds an element's markup in its own
- * window and moves it into the canvas, so the nodes there belong to another
- * window's classes and `instanceof` is false for every one of them.
- */
-const isShape = ( node ) => 1 === node?.nodeType && 'function' === typeof node.getTotalLength && 'function' === typeof node.getPointAtLength;
-
-/**
- * The shapes a draw acts on, in document order.
- *
- * @param {Element} el
- * @param {string}  target A selector inside el, or '' for every shape.
- * @return {SVGGeometryElement[]}
- */
-export function selectShapes( el, target ) {
-    let found = [];
-    try {
-        found = Array.from( el.querySelectorAll( target || SHAPES ) );
-    } catch ( error ) {
-        return []; // a bad selector matches nothing
-    }
-    // A target may name a group: its shapes are meant.
-    const shapes = new Set();
-    found.forEach( ( node ) => {
-        if ( isShape( node ) ) shapes.add( node );
-        else if ( node.querySelectorAll ) node.querySelectorAll( SHAPES ).forEach( ( s ) => shapes.add( s ) );
-    } );
-    return [ ...shapes ].filter( ( s ) => isShape( s ) && ! s.closest( NOT_ARTWORK ) );
-}
+/** A Draw inside a Timeline plays on the Timeline's clock (engine/timeline-draw.js), never here. */
+const inTimeline = ( el ) => !! el.parentElement?.closest( '[data-nm-timeline]' );
 
 /** One element's draw. @return {() => void} teardown */
 function build( el, cfg ) {
-    const all = selectShapes( el, cfg.target );
-    const shapes = all.filter( hasStroke );
-    if ( all.length > shapes.length ) el.setAttribute( 'data-nm-draw-skipped', String( all.length - shapes.length ) );
-    const forget = () => el.removeAttribute( 'data-nm-draw-skipped' );
-    if ( ! shapes.length ) return forget;
-
-    const fade = 'fade' === cfg.fill;
-    const drawIn = 'out' !== cfg.dir;
-    const drawOut = 'in' !== cfg.dir;
-    // The fill each shape rests at, and what its inline style held, before anything is written.
-    // The hold makes a fade fill transparent (Site\SiteMotion), so it is read with the hold off:
-    // synchronously, with no paint in between, the shapes never show.
-    const root = document.documentElement;
-    const held = root.classList.contains( 'nm-motion-hold' );
-    if ( held ) root.classList.remove( 'nm-motion-hold' );
-    const rest = new Map( shapes.map( ( s ) => [ s, parseFloat( window.getComputedStyle( s ).fillOpacity ) ] ) );
-    if ( held ) root.classList.add( 'nm-motion-hold' );
-    const inline = new Map( shapes.map( ( s ) => [ s, s.style.getPropertyValue( 'fill-opacity' ) ] ) );
-    const level = ( s ) => ( Number.isFinite( rest.get( s ) ) ? rest.get( s ) : 1 );
-
-    const handle = drawable( shapes, drawIn ? [ 0, 0 ] : [ 0, 1 ] );
     const tl = timeline( { autoplay: false } );
-
-    let at = cfg.delay;
-    const fillFade = ( from, to ) => {
-        shapes.forEach( ( s ) => tl.add( s, { fillOpacity: [ from( s ), to( s ) ], duration: FILL_FADE, ease: 'linear' }, at ) );
-        at += FILL_FADE;
-    };
-    const stroke = ( from, to ) => {
-        at += drawSegment( tl, handle, { from, to, at, duration: cfg.dur, ease: cfg.ease, stagger: cfg.stagger } );
-    };
-    if ( drawIn ) {
-        stroke( [ 0, 0 ], [ 0, 1 ] );
-        if ( fade ) fillFade( () => 0, level );
+    const placed = addDraw( tl, el, cfg, cfg.delay );
+    if ( ! placed.shapes ) {
+        tl.revert();
+        return placed.undo;
     }
-    if ( drawOut ) {
-        if ( fade ) fillFade( level, () => 0 );
-        stroke( [ 0, 1 ], [ 1, 1 ] );
-    }
-
-    // The real start pose, written now: the hold lets go right after this.
-    if ( fade && drawIn ) shapes.forEach( ( s ) => s.style.setProperty( 'fill-opacity', '0' ) );
     tl.seek( 0 );
 
     let dead = false;
@@ -183,13 +102,7 @@ function build( el, cfg ) {
         dead = true;
         sc?.kill();
         tl.revert();
-        handle.restore();
-        shapes.forEach( ( s ) => {
-            if ( inline.get( s ) ) s.style.setProperty( 'fill-opacity', inline.get( s ) );
-            else s.style.removeProperty( 'fill-opacity' );
-            if ( ! s.getAttribute( 'style' ) ) s.removeAttribute( 'style' );
-        } );
-        forget();
+        placed.undo();
     };
 }
 
@@ -199,7 +112,7 @@ export function init( root = document ) {
     if ( window.matchMedia?.( '(prefers-reduced-motion: reduce)' ).matches ) return;
 
     queryScoped( root, '[data-nm-draw]' ).forEach( ( el ) => {
-        if ( registry.has( el ) ) return;
+        if ( registry.has( el ) || inTimeline( el ) ) return;
 
         const cfg = parseModuleAttr( el.getAttribute( 'data-nm-draw' ) );
         const config = parseDraw( cfg );
