@@ -33,6 +33,8 @@ function apply_filters( string $hook, $value ) {
 	return $value;
 }
 
+// Draw's shape list feeds the hold; the class needs no WordPress to load.
+require __DIR__ . '/../../src/Elementor/Draw.php';
 require __DIR__ . '/../../src/Site/SiteMotion.php';
 
 echo json_encode(
