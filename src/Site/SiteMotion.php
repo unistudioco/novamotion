@@ -260,6 +260,13 @@ final class SiteMotion {
 	 * The filtered selectors that can be printed, each under `.nm-motion-hold`.
 	 * Anything else an extension returned is left out.
 	 *
+	 * Each is wrapped in `:is()`. A comma list ("a, b") then stays scoped as a
+	 * whole: printed bare, its "b" would sit outside the scope and stay hidden
+	 * for good once the hold is lifted. And `:is()` forgives a selector the
+	 * browser cannot read, which then matches nothing instead of dropping the
+	 * whole rule (and every other held selector with it). Only unbalanced
+	 * brackets or quotes could still break out of it, so those are left out.
+	 *
 	 * @param mixed $selectors What the filter returned.
 	 * @return string[]
 	 */
@@ -269,13 +276,27 @@ final class SiteMotion {
 		foreach ( is_array( $selectors ) ? $selectors : array() as $selector ) {
 			// A selector is printed inside <style>: one that could close a
 			// rule, start another or close the tag is left out.
-			if ( ! is_string( $selector ) || '' === trim( $selector ) || preg_match( '/[{}<;\\\\@]/', $selector ) ) {
+			if ( ! is_string( $selector ) || '' === trim( $selector ) || preg_match( '/[{}<;\\\\@]/', $selector ) || ! self::balanced( $selector ) ) {
 				continue;
 			}
-			$scoped[] = '.nm-motion-hold ' . trim( $selector );
+			$scoped[] = '.nm-motion-hold :is(' . trim( $selector ) . ')';
 		}
 
 		return array_values( array_unique( $scoped ) );
+	}
+
+	/**
+	 * Whether a selector's brackets and quotes are balanced, so it cannot close
+	 * the `:is()` it is wrapped in. Strict on purpose: a selector refused here is
+	 * only not held (it shows before the engine poses it), never hidden.
+	 *
+	 * @param string $selector A selector.
+	 */
+	private static function balanced( string $selector ): bool {
+		return substr_count( $selector, '(' ) === substr_count( $selector, ')' )
+			&& substr_count( $selector, '[' ) === substr_count( $selector, ']' )
+			&& 0 === substr_count( $selector, '"' ) % 2
+			&& 0 === substr_count( $selector, "'" ) % 2;
 	}
 
 	/**
@@ -314,11 +335,19 @@ final class SiteMotion {
 	/**
 	 * Puts `nm-motion-hold` on <html> before the first paint, and takes it off
 	 * 1.5 s after the page is parsed should the engine never run.
+	 *
+	 * An optimisation plugin can delay or defer inline scripts, so this one may
+	 * run late. After the engine has started (it marks <html> with
+	 * `data-nm-started`), or once the page has fully loaded, a hold would only
+	 * blank a page that is already showing: it is not added. Run after the page
+	 * was parsed, DOMContentLoaded has passed, so the failsafe starts at once.
 	 */
 	public static function hold_script(): string {
-		return "(function(d){var h=d.documentElement;h.classList.add('nm-motion-hold');"
-			. "d.addEventListener('DOMContentLoaded',function(){setTimeout(function(){"
-			. "h.classList.remove('nm-motion-hold');},1500);});})(document);";
+		return '(function(d){var h=d.documentElement;'
+			. "if(h.hasAttribute('data-nm-started')||'complete'===d.readyState)return;"
+			. "h.classList.add('nm-motion-hold');"
+			. "var f=function(){setTimeout(function(){h.classList.remove('nm-motion-hold');},1500);};"
+			. "'loading'===d.readyState?d.addEventListener('DOMContentLoaded',f):f();})(document);";
 	}
 
 	/**

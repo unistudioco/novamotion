@@ -187,7 +187,12 @@ function run( type, fn, root ) {
  * module (SVG Draw) makes it wait until that has started.
  */
 export function initMotionEngine() {
-    const lift = () => document.documentElement.classList.remove( 'nm-motion-hold' );
+    // data-nm-started: a hold script that runs late (delayed by an optimisation
+    // plugin) must not hide the page again (Site\SiteMotion::hold_script()).
+    const lift = () => {
+        document.documentElement.classList.remove( 'nm-motion-hold' );
+        document.documentElement.setAttribute( 'data-nm-started', '' );
+    };
     const pending = [];
     try {
         hydrateMap();

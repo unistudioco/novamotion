@@ -1972,8 +1972,8 @@ test( 'Hold: a Draw inside a Timeline is posed before the hold lifts (no flash)'
 // script come from Site\SiteMotion itself (tests/kit/hold.php), not a copy.
 
 /** The hold as PHP prints it, with one selector added through the filter. */
-function holdMarkup() {
-    return JSON.parse( execFileSync( 'php', [ path.join( HERE, 'hold.php' ), JSON.stringify( [ '[data-test-held]', 'bad{}' ] ) ], { encoding: 'utf8' } ) );
+function holdMarkup( extra = [] ) {
+    return JSON.parse( execFileSync( 'php', [ path.join( HERE, 'hold.php' ), JSON.stringify( [ '[data-test-held]', 'bad{}', ...extra ] ) ], { encoding: 'utf8' } ) );
 }
 
 /**
@@ -1981,8 +1981,8 @@ function holdMarkup() {
  * script after the content records what the first paint gets, before any
  * module script (and so before the engine) has run.
  */
-async function freshHold( body, { touch = false, width = 1200, reduced = false } = {} ) {
-    const hold = holdMarkup();
+async function freshHold( body, { touch = false, width = 1200, reduced = false, extra = [] } = {} ) {
+    const hold = holdMarkup( extra );
     const ctx = await browser.newContext( {
         ...( touch ? { viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true } : { viewport: { width, height: 800 } } ),
         reducedMotion: reduced ? 'reduce' : 'no-preference',
@@ -2041,6 +2041,43 @@ test( 'Hold failsafe: lifted 1.5 s after the page is parsed when the engine neve
     await step( page, 0.2 );
     ok( ! await holding( page ), 'lifted by 1.6 s' );
     ok( 'visible' === await visibility( page, '#r' ) && 1 === await opacity( page, '#r' ), 'the element simply shows, without motion' );
+    return page;
+} );
+
+test( 'Hold scope: an extension\'s comma list stays under the hold; a broken one is left out, the rest still held', async () => {
+    const page = await freshHold( '<div class="box t-one" id="a"></div><div class="box t-two" id="b"></div><div class="box" id="c" data-nm-motion="from: {opacity: 0}; duration: 0.5"></div>',
+        { extra: [ '.t-one, .t-two', '.t-bad)', ':nope(' ] } );
+    const at = await page.evaluate( () => window.atParse.vis );
+    ok( 'hidden' === at.a && 'hidden' === at.b, 'both parts of the list held at first paint: ' + JSON.stringify( at ) );
+    ok( 'hidden' === at.c, 'an invalid extension selector does not drop the rule: the entrance is still held' );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    ok( ! await holding( page ), 'the engine lifts the hold' );
+    ok( 'visible' === await visibility( page, '#a' ) && 'visible' === await visibility( page, '#b' ), 'both parts of the list show once it is lifted (the second was hidden for good before)' );
+    return page;
+} );
+
+test( 'Hold script run late: not added once the engine has started or the page has loaded; run after parsing, its failsafe starts at once', async () => {
+    const page = await freshHold( '<div class="box" id="r" data-nm-motion="from: {opacity: 0}; duration: 0.5"></div>' );
+    const script = holdMarkup().script;
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    ok( ! await holding( page ) && await page.evaluate( () => document.documentElement.hasAttribute( 'data-nm-started' ) ), 'the engine lifts the hold and marks <html> started' );
+    await page.evaluate( ( js ) => new Function( js )(), script );
+    ok( ! await holding( page ), 'after the engine started: a late hold script adds nothing' );
+    await page.evaluate( ( js ) => {
+        document.documentElement.removeAttribute( 'data-nm-started' );
+        new Function( js )();
+    }, script );
+    ok( 'complete' === await page.evaluate( () => document.readyState ) && ! await holding( page ), 'page fully loaded: a late hold script adds nothing' );
+    // Parsed but not yet loaded, the engine not started: held, and the failsafe
+    // is armed now (DOMContentLoaded has passed and will not fire again).
+    await page.evaluate( ( js ) => {
+        Object.defineProperty( document, 'readyState', { configurable: true, get: () => 'interactive' } );
+        new Function( js )();
+        delete document.readyState;
+    }, script );
+    ok( await holding( page ), 'parsed, engine not started: held' );
+    await step( page, 1.6 );
+    ok( ! await holding( page ), 'and the failsafe lifts it 1.5 s later' );
     return page;
 } );
 

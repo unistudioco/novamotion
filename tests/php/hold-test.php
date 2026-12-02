@@ -78,7 +78,7 @@ $normal  = novamotion_hold_media( $hold, '(prefers-reduced-motion:no-preference)
 $reduced = novamotion_hold_media( $hold, '(prefers-reduced-motion:reduce)' );
 
 novamotion_hold_eq(
-	str_contains( $normal, '.nm-motion-hold [data-nm-motion],.nm-motion-hold [data-nm-split]{visibility:hidden}' ),
+	str_contains( $normal, '.nm-motion-hold :is([data-nm-motion]),.nm-motion-hold :is([data-nm-split]){visibility:hidden}' ),
 	true,
 	'with no preference, every entrance is held'
 );
@@ -88,12 +88,12 @@ $bare = preg_replace( '/@media[^{]+\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/', '', $hold 
 novamotion_hold_eq( str_contains( (string) $bare, '[data-nm-motion]' ) || str_contains( (string) $bare, '[data-nm-split]' ), false, 'no entrance is held outside the no-preference block' );
 
 novamotion_hold_eq( str_contains( $reduced, '{visibility:hidden}' ), true, 'reduced motion has its own, smaller hold' );
-novamotion_hold_eq( str_contains( $reduced, '.nm-motion-hold [data-nm-motion]{' ) || str_contains( $reduced, '.nm-motion-hold [data-nm-split]{' ), false, 'under reduced motion a plain entrance is not held' );
+novamotion_hold_eq( str_contains( $reduced, '.nm-motion-hold :is([data-nm-motion])' ) || str_contains( $reduced, '.nm-motion-hold :is([data-nm-split])' ), false, 'under reduced motion a plain entrance is not held' );
 
 foreach ( array( 'fade', 'play' ) as $mode ) {
 	foreach ( array( '[data-nm-motion]', '[data-nm-split]' ) as $child ) {
 		novamotion_hold_eq(
-			str_contains( $reduced, '.nm-motion-hold [data-nm-timeline*="reduced: \'' . $mode . '\'"] ' . $child ),
+			str_contains( $reduced, '.nm-motion-hold :is([data-nm-timeline*="reduced: \'' . $mode . '\'"] ' . $child . ')' ),
 			true,
 			"under reduced motion the children of a Timeline set to $mode are held ($child)"
 		);
@@ -112,16 +112,19 @@ foreach ( array( 'fade', 'play', '' ) as $mode ) {
 novamotion_hold_eq( str_contains( $attr['fade'], "reduced: 'fade'" ) && str_contains( $attr['play'], "reduced: 'play'" ) && ! str_contains( $attr[''], 'reduced' ), true, 'the Timeline writes the text the hold matches' );
 
 // Filters.
-$normal_cb  = static fn( $list ) => array_merge( (array) $list, array( '[data-extra]', '.a{b}', '', '[data-x];y' ) );
+$normal_cb  = static fn( $list ) => array_merge( (array) $list, array( '[data-extra]', '.a{b}', '', '[data-x];y', '.one, .two', '.p)', '[data-q', '[data-r="x]' ) );
 $reduced_cb = static fn( $list ) => array_merge( (array) $list, array( '[data-keys]' ) );
 add_filter( 'novamotion_hold_selectors', $normal_cb );
 add_filter( 'novamotion_hold_selectors_reduced', $reduced_cb );
 $hold    = SiteMotion::hold_css();
 $normal  = novamotion_hold_media( $hold, '(prefers-reduced-motion:no-preference)' );
 $reduced = novamotion_hold_media( $hold, '(prefers-reduced-motion:reduce)' );
-novamotion_hold_eq( str_contains( $normal, '.nm-motion-hold [data-extra]' ) && ! str_contains( $reduced, '[data-extra]' ), true, 'novamotion_hold_selectors is held with no preference only' );
-novamotion_hold_eq( str_contains( $reduced, '.nm-motion-hold [data-keys]' ) && ! str_contains( $normal, '[data-keys]' ), true, 'novamotion_hold_selectors_reduced is held under reduced motion only' );
+novamotion_hold_eq( str_contains( $normal, '.nm-motion-hold :is([data-extra])' ) && ! str_contains( $reduced, '[data-extra]' ), true, 'novamotion_hold_selectors is held with no preference only' );
+novamotion_hold_eq( str_contains( $reduced, '.nm-motion-hold :is([data-keys])' ) && ! str_contains( $normal, '[data-keys]' ), true, 'novamotion_hold_selectors_reduced is held under reduced motion only' );
 novamotion_hold_eq( str_contains( $hold, '.a{b}' ) || str_contains( $hold, 'y{' ), false, 'a selector that could close the rule is left out' );
+novamotion_hold_eq( str_contains( $normal, '.nm-motion-hold :is(.one, .two)' ), true, 'a comma list is scoped as a whole (its second part never sits outside the hold)' );
+novamotion_hold_eq( str_contains( $hold, '.p)' ) || str_contains( $hold, '[data-q' ) || str_contains( $hold, '[data-r' ), false, 'a selector with unbalanced brackets or quotes is left out (it could close the :is())' );
+novamotion_hold_eq( preg_match_all( '/\(/', $hold ) === preg_match_all( '/\)/', $hold ), true, 'the filtered hold CSS keeps its brackets balanced' );
 remove_filter( 'novamotion_hold_selectors', $normal_cb );
 remove_filter( 'novamotion_hold_selectors_reduced', $reduced_cb );
 
@@ -131,6 +134,13 @@ add_filter( 'novamotion_hold_selectors_reduced', '__return_empty_array' );
 novamotion_hold_eq( str_contains( SiteMotion::hold_css(), '[data-nm-motion]' ), false, 'a filter can empty either set' );
 remove_filter( 'novamotion_hold_selectors', '__return_empty_array' );
 remove_filter( 'novamotion_hold_selectors_reduced', '__return_empty_array' );
+
+// The hold script: a late run (an optimisation plugin delaying inline scripts)
+// never hides a page the engine has started on or that has fully loaded, and a
+// run after parsing starts the failsafe at once.
+$script = SiteMotion::hold_script();
+novamotion_hold_eq( str_contains( $script, "if(h.hasAttribute('data-nm-started')||'complete'===d.readyState)return;" ), true, 'the hold script skips the hold once the engine has started or the page has loaded' );
+novamotion_hold_eq( str_contains( $script, "'loading'===d.readyState?d.addEventListener('DOMContentLoaded',f):f();" ), true, 'run after parsing, the failsafe starts at once' );
 
 // ── Hidden Until Triggered ──────────────────────────────────────────────────
 
