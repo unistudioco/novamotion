@@ -2392,6 +2392,127 @@ test( 'Animated Text, Split Reveal: pieces rise from their mask and hand back', 
     return page;
 } );
 
+/** Web fonts still loading: document.fonts holds `ready` until release() — Anime splits lines only after it. */
+const holdFonts = ( page ) => page.evaluate( () => {
+    let resolve;
+    const fake = { status: 'loading', ready: new Promise( ( r ) => { resolve = r; } ) };
+    Object.defineProperty( document, 'fonts', { value: fake, configurable: true } );
+    window.releaseFonts = () => { fake.status = 'loaded'; resolve( fake ); };
+} );
+const releaseFonts = ( page ) => page.evaluate( async () => {
+    window.releaseFonts();
+    for ( let i = 0; i < 5; i++ ) await Promise.resolve(); // let the .then() callbacks run (the clock is paused: no timers)
+} );
+
+test( 'Animated Text, Split Reveal by lines: a start before the fonts are ready is kept, the text stays hidden until the split exists, then plays from the start pose', async () => {
+    for ( const trigger of [ 'load', 'viewport' ] ) {
+        for ( const style of [ 'rise', 'fade' ] ) {
+            const label = `${ trigger }, ${ style }`;
+            const page = await fresh();
+            await setup( page, widget( 'split', `effect: split; style: ${ style }; by: lines; trigger: ${ trigger }; duration: 0.4; stagger: 0.05;`, splitTarget( 'one two three' ) ) );
+            await holdFonts( page );
+            await startAt( page );
+            await frames( page, 3 );
+            await step( page, 1 ); // the trigger has fired by now
+            ok( 'hidden' === await page.evaluate( () => $( '.nm-animated-text__split' ).style.visibility ), `${ label }: hidden while the lines wait for the fonts` );
+            ok( 0 === await page.evaluate( () => document.querySelectorAll( '.nm-split-line' ).length ), `${ label }: not split yet` );
+            await releaseFonts( page );
+            await frames( page, 1 );
+            ok( '' === await page.evaluate( () => $( '.nm-animated-text__split' ).style.visibility ), `${ label }: shown again once the split stands` );
+            const read = () => page.evaluate( ( st ) => [ ...document.querySelectorAll( '.nm-split-line' ) ].map( ( l ) => 'rise' === st ? Math.round( new DOMMatrixReadOnly( getComputedStyle( l ).transform ).m42 ) : +getComputedStyle( l ).opacity ), style );
+            const t0 = await read();
+            ok( t0.length >= 1 && ( 'rise' === style ? t0[ 0 ] > 10 : t0[ 0 ] < 0.5 ), `${ label }: playing from the start pose (${ t0 })` );
+            await step( page, 1.5 );
+            const t1 = await read();
+            ok( t1.every( ( v ) => 'rise' === style ? 0 === v : 1 === v ), `${ label }: ends fully visible (${ t1 })` );
+            ok( 0 === page.errors.length, `${ label }: no errors (${ page.errors })` );
+            await page.ctx.close();
+        }
+    }
+    return fresh();
+} );
+
+test( 'Animated Text, Split Reveal by lines: hover keeps the finished text readable while the fonts load; reduced motion leaves it alone', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'split', 'effect: split; style: fade; by: lines; trigger: hover; duration: 0.4;', splitTarget( 'one two three' ) ) );
+    await holdFonts( page );
+    await startAt( page );
+    await frames( page, 3 );
+    ok( 'visible' === await page.evaluate( () => getComputedStyle( $( '.nm-animated-text__split' ) ).visibility ), 'hover: readable before the split' );
+    await releaseFonts( page );
+    await frames( page, 2 );
+    await step( page, 1 );
+    ok( ( await page.evaluate( () => [ ...document.querySelectorAll( '.nm-split-line' ) ].map( ( l ) => +getComputedStyle( l ).opacity ) ) ).every( ( v ) => 1 === v ), 'hover: finished text after the split' );
+    await page.ctx.close();
+
+    const still = await fresh( { reduced: true } );
+    await setup( still, widget( 'split', 'effect: split; style: rise; by: lines; trigger: load; duration: 0.4;', splitTarget( 'one two three' ) ) );
+    await holdFonts( still );
+    const before = await still.evaluate( () => $( '#stage' ).innerHTML );
+    await startAt( still );
+    await frames( still, 3 );
+    ok( before === await still.evaluate( () => $( '#stage' ).innerHTML ), 'reduced motion: the printed text, untouched' );
+    return still;
+} );
+
+test( 'Animated Text: destroy() during the pending frame or the pending fonts leaves nothing behind', async () => {
+    const plain = ( html ) => html.replace( / style=""/g, '' );
+    // 1. On Page Load: destroyed before the animation frame that starts it.
+    let page = await fresh();
+    await setup( page, widget( 'typewriter', 'effect: typewriter; trigger: load; loop: true; typeSpeed: 0.1;', typewriterTarget( [ 'abc', 'xy' ] ) ) );
+    let before = plain( await page.evaluate( () => $( '#stage' ).innerHTML ) );
+    await startAt( page );
+    await endAt( page );
+    await frames( page, 3 );
+    await step( page, 3 );
+    ok( before === plain( await page.evaluate( () => $( '#stage' ).innerHTML ) ), 'the frame callback did not start a destroyed widget' );
+    await page.ctx.close();
+
+    // 2. Lines waiting for the fonts: destroyed first; the fonts arrive afterwards.
+    page = await fresh();
+    await setup( page, widget( 'split', 'effect: split; style: rise; by: lines; trigger: load; duration: 0.4;', splitTarget( 'one two three' ) ) );
+    await holdFonts( page );
+    before = plain( await page.evaluate( () => $( '#stage' ).innerHTML ) );
+    await startAt( page );
+    await frames( page, 3 );
+    await endAt( page );
+    ok( plain( await page.evaluate( () => $( '#stage' ).innerHTML ) ) === before, 'destroyed while waiting: markup and styles as printed' );
+    await releaseFonts( page );
+    await frames( page, 2 );
+    await step( page, 2 );
+    ok( plain( await page.evaluate( () => $( '#stage' ).innerHTML ) ) === before, 'the fonts arriving later write nothing' );
+    await page.ctx.close();
+
+    // 3. Rotating Words: the late fonts do not re-measure a destroyed widget.
+    page = await fresh();
+    await setup( page, widget( 'rotate', 'effect: rotate; style: slide-up; trigger: load; loop: true; duration: 0.4; hold: 0.3; width: auto;', rotateTarget( [ 'alpha', 'beta' ] ), { cycling: true } ) );
+    await holdFonts( page );
+    await startAt( page );
+    await endAt( page );
+    before = plain( await page.evaluate( () => $( '#stage' ).innerHTML ) );
+    await releaseFonts( page );
+    await frames( page, 2 );
+    ok( plain( await page.evaluate( () => $( '#stage' ).innerHTML ) ) === before, 'rotate: the late fonts write nothing after destroy' );
+    return page;
+} );
+
+test( 'Animated Text: one widget that throws does not stop the next one', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'split', 'effect: split; style: fade; by: words; trigger: load; duration: 0.4;', splitTarget( 'one two' ) ) + widget( 'split', 'effect: split; style: fade; by: words; trigger: load; duration: 0.4;', splitTarget( 'three four' ) ) );
+    await page.evaluate( () => {
+        window.errorsLogged = [];
+        console.error = ( ...a ) => window.errorsLogged.push( String( a[ 0 ] ) );
+        document.querySelectorAll( '[data-nm-animated-text]' )[ 0 ].querySelector = () => { throw new Error( 'boom' ); };
+    } );
+    await startAt( page );
+    ok( 1 === await page.evaluate( () => window.errorsLogged.length ), 'the failure is logged' );
+    await frames( page, 3 );
+    await step( page, 1 );
+    ok( 2 === await page.evaluate( () => document.querySelectorAll( '[data-nm-animated-text]' )[ 1 ].querySelectorAll( '.nm-split-word' ).length ), 'the second widget was split and animated' );
+    ok( 0 === page.errors.length, `nothing escaped (${ page.errors })` );
+    return page;
+} );
+
 test( 'Animated Text, Gradient Sweep: the gradient slides by its own width, and loops without a seam', async () => {
     // The sweep moves background-position from 0% to -200% (200% to the right on RTL):
     // linear, so at a fraction f of the duration it stands at f × -200%.

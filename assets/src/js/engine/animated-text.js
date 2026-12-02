@@ -309,7 +309,8 @@ function rotate( el, cfg ) {
     fit();
     // The first width is measured before web fonts arrive; measure again once
     // they have, or the box stays the width of the fallback font's word.
-    document.fonts?.ready.then( fit );
+    let alive = true;
+    document.fonts?.ready.then( () => { if ( alive ) fit(); } );
     window.addEventListener( 'resize', onResize );
 
     return {
@@ -319,6 +320,7 @@ function rotate( el, cfg ) {
         pause:   () => { pending?.pause(); current?.pause(); },
         resume:  () => { pending?.resume(); current?.resume(); },
         destroy: () => {
+            alive = false;
             stop();
             window.removeEventListener( 'resize', onResize );
             splits.forEach( ( sp ) => sp.release() );
@@ -351,6 +353,8 @@ function split( el, cfg ) {
     const rest  = Object.fromEntries( Object.keys( from ).filter( ( k ) => k in SPLIT_TO ).map( ( k ) => [ k, SPLIT_TO[ k ] ] ) );
     const hover = 'hover' === cfg.trigger;
     let tween   = null;
+    let wanted  = false; // a start that came before the split existed
+    let dead    = false;
 
     if ( 'flip' === style ) node.style.perspective = '600px';
 
@@ -364,26 +368,41 @@ function split( el, cfg ) {
     // (lines depend on the width): the fresh animation stands where the old
     // one was, and plays on if it was playing.
     pieces.effect( ( list ) => {
+        // Destroyed while the split was still waiting for the fonts: undo it
+        // (after Anime has finished this run) and write nothing.
+        if ( dead ) {
+            queueMicrotask( () => pieces.release() );
+            return;
+        }
         const progress = tween ? tween.progress : ( hover ? 1 : 0 );
-        const playing  = tween ? ! tween.paused && ! tween.completed : false;
+        const playing  = tween ? ! tween.paused && ! tween.completed : wanted;
         const tl = timeline( { autoplay: false } );
         move( tl, list, from, rest, { duration: cfg.duration ?? 0.8, ease: cfg.ease || 'power3.out', delay: stagger( cfg.stagger ?? 0.03 ) }, 0 );
         // On Hover the text stays readable until it is pointed at.
         tl.seek( progress * tl.duration );
         if ( playing ) tl.play();
         tween = tl;
+        node.style.removeProperty( 'visibility' );
         return () => tl.cancel();
     } );
 
+    // Lines wait for the web fonts: the split, and so the start pose, come a
+    // moment later. Keep the text out of sight until then, never shown unposed.
+    if ( ! tween && ! hover ) node.style.visibility = 'hidden';
+
     return {
         looping: false,
-        start:   () => tween?.restart(),
-        replay:  () => tween?.restart(),
-        pause:   () => tween?.pause(),
-        resume:  () => tween?.resume(),
+        start:   () => { wanted = true; tween?.restart(); },
+        replay:  () => { wanted = true; tween?.restart(); },
+        pause:   () => { wanted = false; tween?.pause(); },
+        resume:  () => { wanted = true; tween?.resume(); },
         destroy: () => {
+            wanted = false;
             tween?.cancel();
-            pieces.release();
+            // A split still waiting for the fonts is undone when it arrives.
+            if ( tween || pieces.isCurrent() ) pieces.release();
+            else dead = true;
+            node.style.removeProperty( 'visibility' );
             node.style.removeProperty( 'perspective' );
         },
     };
@@ -614,7 +633,7 @@ function wire( el, cfg, record ) {
     }
 
     if ( 'load' === cfg.trigger ) {
-        requestAnimationFrame( () => begin( false ) );
+        record.raf = requestAnimationFrame( () => begin( false ) );
         return;
     }
 
@@ -641,13 +660,18 @@ export function init( root = document ) {
         // Reduced motion: the markup already IS the finished, still headline.
         if ( still ) return;
 
-        const cfg = parseModuleAttr( el.getAttribute( 'data-nm-animated-text' ) );
-        const fx  = EFFECTS[ cfg.effect ]?.( el, cfg );
-        if ( ! fx ) return;
+        // One widget that throws must not stop the ones after it.
+        try {
+            const cfg = parseModuleAttr( el.getAttribute( 'data-nm-animated-text' ) );
+            const fx  = EFFECTS[ cfg.effect ]?.( el, cfg );
+            if ( ! fx ) return;
 
-        const record = { fx, cleanup: [], started: false, delayed: null, st: null, visible: null };
-        registry.set( el, record );
-        wire( el, cfg, record );
+            const record = { fx, cleanup: [], started: false, delayed: null, st: null, visible: null, raf: 0 };
+            registry.set( el, record );
+            wire( el, cfg, record );
+        } catch ( error ) {
+            console.error( 'NovaMotion: the "animated text" motion failed', error );
+        }
     } );
 }
 
@@ -657,6 +681,7 @@ export function destroy( root = document ) {
     registry.forEach( ( record, el ) => {
         if ( document !== scope && scope !== el && ! scope.contains?.( el ) ) return;
 
+        cancelAnimationFrame( record.raf );
         record.delayed?.cancel();
         record.st?.kill();
         record.visible?.kill();
