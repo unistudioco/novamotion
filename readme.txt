@@ -87,9 +87,11 @@ NovaMotion is not a page builder and not a widget pack. It adds motion to the pa
 
 = Source code =
 
-NovaMotion's JavaScript and CSS are built with Vite. The unminified source ships in the plugin (assets/src, with package.json and vite.config.js), and the full development repository is public: https://github.com/unistudioco/novamotion
+NovaMotion's JavaScript and CSS are built with Vite. NovaMotion's own unminified source ships in the plugin (assets/src, with package.json, package-lock.json and vite.config.js), and the full development repository is public: https://github.com/unistudioco/novamotion
 
-To build the assets yourself: `npm install && npm run build`.
+The open-source libraries it bundles are installed from npm at the exact versions listed under Credits (pinned in package-lock.json); their source is in each library's repository.
+
+To build the assets yourself: `npm ci && npm run build`.
 
 == Installation ==
 
@@ -168,12 +170,12 @@ It keeps its settings in one WordPress option. The motion you add is saved in ea
 
 NovaMotion is built on these open-source libraries, bundled with the plugin:
 
-* [Anime.js](https://animejs.com/) — MIT licence
-* [Lenis](https://github.com/darkroomengineering/lenis) — MIT licence
-* [Alpine.js](https://alpinejs.dev/) — MIT licence
+* [Anime.js](https://animejs.com/) 4.5.0 — MIT licence, source: https://github.com/juliangarnier/anime
+* [Lenis](https://github.com/darkroomengineering/lenis) 1.3.29 — MIT licence
+* [Alpine.js](https://alpinejs.dev/) 3.17.5, with its dependency @vue/reactivity 3.5.46 — MIT licence, source: https://github.com/alpinejs/alpine and https://github.com/vuejs/core
 * [Phosphor Icons](https://phosphoricons.com/) — MIT licence, © Phosphor Icons (the Motion panel's icons; licence text in `assets/src/icons/PHOSPHOR-LICENSE.txt`)
 
-The readable source of every script ships with the plugin in `assets/src/`.
+NovaMotion's own source ships with the plugin in `assets/src/`; each library's source is in the repository linked above, at the version listed.
 
 == Changelog ==
 

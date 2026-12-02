@@ -56,7 +56,7 @@ rm -f "$COPY/composer.lock"
 find "$COPY" -name .DS_Store -delete
 
 # What must ship.
-for f in novamotion.php uninstall.php readme.txt LICENSE vendor/autoload.php assets/dist/manifest.json assets/dist/i18n.json package.json vite.config.js assets/src/js/frontend.js; do
+for f in novamotion.php uninstall.php readme.txt LICENSE vendor/autoload.php assets/dist/manifest.json assets/dist/i18n.json package.json package-lock.json vite.config.js assets/src/js/frontend.js; do
 	[[ -e "$COPY/$f" ]] || fail "$f is missing from the release"
 done
 
