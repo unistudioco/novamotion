@@ -461,7 +461,7 @@ export function refreshScenes() {
     } );
     // With the page's height before and after: whether this refresh moved
     // anything below it (a pin taking or giving back its length).
-    document.dispatchEvent( new CustomEvent( 'nk:scenes-refreshed', {
+    document.dispatchEvent( new CustomEvent( 'nm:scenes-refreshed', {
         detail: { heightBefore, heightAfter: document.documentElement.scrollHeight },
     } ) );
 }

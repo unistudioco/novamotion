@@ -19,8 +19,9 @@ for p in novamotion.php uninstall.php readme.txt src views assets/src tests; do
 	[[ -e "$p" ]] && PATHS+=("$p")
 done
 
-# \bnk[_-] catches nk_, nk-, data-nk-, --nk- and .nk- but not "link-" or "bank_".
-PATTERN='\bnk[_-]|\bNK_|NovaKit|novakit|nkCore|nkMotion'
+# \bnk[_:-] catches nk_, nk-, data-nk-, --nk-, .nk- and DOM event names such as
+# nk:intro-done, but not "link-" or "bank_".
+PATTERN='\bnk[_:-]|\bNK_|NovaKit|novakit|nkCore|nkMotion'
 
 # tests/control-keys.json is the rename map itself (source control key →
 # NovaMotion key, for the editor port and the one-off demo converter): its

@@ -2,7 +2,7 @@
  * "Page intro": whether a page transition is still covering the page.
  *
  * A page transition marks `<html data-nm-intro="pending">` in the server markup
- * and modules/page-transition.js fires `nk:intro-done` once its overlay has
+ * and modules/page-transition.js fires `nm:intro-done` once its overlay has
  * cleared. Entrances set to "Starts when: Page intro finished", and any entrance
  * waiting to scroll into view, hold until then. With no transition the attribute
  * is absent and they just play. A fallback timer means a failed intro script can
@@ -23,7 +23,7 @@ export const introPending = () => 'pending' === document.documentElement.dataset
 export function whenIntro() {
     if ( ! introPending() ) return Promise.resolve();
     return new Promise( ( resolve ) => {
-        document.addEventListener( 'nk:intro-done', () => resolve(), { once: true } );
+        document.addEventListener( 'nm:intro-done', () => resolve(), { once: true } );
         setTimeout( resolve, INTRO_FALLBACK );
     } );
 }

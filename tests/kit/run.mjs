@@ -2796,6 +2796,48 @@ test( 'Animated Text hold failsafe: the finished text shows when the chunk never
     return page;
 } );
 
+test( 'Page intro: whenIntro() waits for nm:intro-done while the page is marked pending, and not a moment before', async () => {
+    const page = await fresh();
+    await setup( page );
+    await page.evaluate( () => {
+        document.documentElement.dataset.nmIntro = 'pending';
+        window.introResolved = false;
+        void window.kit.whenIntro().then( () => { window.introResolved = true; } );
+    } );
+    await step( page, 1 );
+    ok( ! await page.evaluate( () => window.introResolved ), 'still waiting after a second' );
+    // Another event does not release it.
+    await page.evaluate( () => document.dispatchEvent( new CustomEvent( 'nm:intro-started' ) ) );
+    await frames( page, 2 );
+    ok( ! await page.evaluate( () => window.introResolved ), 'only nm:intro-done counts' );
+    await page.evaluate( () => document.dispatchEvent( new CustomEvent( 'nm:intro-done' ) ) );
+    await frames( page, 2 );
+    ok( await page.evaluate( () => window.introResolved ), 'resolved by nm:intro-done' );
+    // No attribute, no wait.
+    const free = await page.evaluate( async () => {
+        delete document.documentElement.dataset.nmIntro;
+        await window.kit.whenIntro();
+        return true;
+    } );
+    ok( free, 'resolves at once with no intro' );
+    return page;
+} );
+
+test( 'Scroll: refreshScenes() announces nm:scenes-refreshed with the page height before and after', async () => {
+    const page = await fresh();
+    await setup( page, '<div id="b" style="height:100px"></div>' );
+    const d = await page.evaluate( () => {
+        let detail = null;
+        document.addEventListener( 'nm:scenes-refreshed', ( e ) => { detail = e.detail; }, { once: true } );
+        window.kit.refreshScenes();
+        return { detail, height: document.documentElement.scrollHeight };
+    } );
+    ok( d.detail, 'the event fired' );
+    near( d.detail.heightBefore, d.height, 0.5, 'heightBefore' );
+    near( d.detail.heightAfter, d.height, 0.5, 'heightAfter' );
+    return page;
+} );
+
 // ── run ──────────────────────────────────────────────────────────────────────
 
 const server = await startServer();
