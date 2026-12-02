@@ -5,10 +5,9 @@
  *     bin/dev-site.sh                  # start (or reuse) the dev site on :8890
  *     node tests/browser/svg-draw.mjs  # ~1 min; exits 1 on any failure
  *
- * Needs the dev site (bin/dev-site.sh), WP-CLI and Playwright (set
- * PLAYWRIGHT_MODULE to its path if `playwright` does not resolve). No secrets:
- * it talks to the local site through WP-CLI and reads only the optional
- * NOVAMOTION_URL / NOVAMOTION_WP_PATH from the environment or .dev.env. Makes throw-away pages with an HTML
+ * Needs a site, WP-CLI and Playwright; see tests/browser/lib.mjs for the
+ * environment (NOVAMOTION_URL, _WP_PATH, _MYSQL_SOCKET, _ADMIN, PLAYWRIGHT_MODULE).
+ * Makes throw-away draft pages with an HTML
  * widget holding an inline SVG (a stroked 3-path drawing and a fill-only
  * circle) and a container with a Target Selector, and deletes them at the end.
  * Checks: draw in / out / in-out end states, in-view start (nothing before the
@@ -20,18 +19,7 @@
  * Draw-only child, and a child with an Appear), no flash before its turn, not
  * played twice.
  */
-import { createRequire } from 'node:module';
-import { execFileSync } from 'node:child_process';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const ROOT = path.resolve( path.dirname( fileURLToPath( import.meta.url ) ), '../..' );
-const { chromium } = createRequire( import.meta.url )( process.env.PLAYWRIGHT_MODULE || 'playwright' );
-const ENV = Object.fromEntries( ( fs.existsSync( path.join( ROOT, '.dev.env' ) ) ? fs.readFileSync( path.join( ROOT, '.dev.env' ), 'utf8' ) : '' ).split( '\n' ).map( ( l ) => l.match( /^([A-Z_]+)="?([^"]*)"?$/ ) ).filter( Boolean ).map( ( m ) => [ m[ 1 ], m[ 2 ] ] ) );
-const SITE = ( process.env.NOVAMOTION_URL || ENV.NOVAMOTION_URL || 'http://127.0.0.1:8890' ).replace( /\/$/, '' );
-const WP_PATH = process.env.NOVAMOTION_WP_PATH || ENV.NOVAMOTION_WP_PATH || '/root/nm-dev';
-const wp = ( ...a ) => execFileSync( 'wp', [ `--path=${ WP_PATH }`, '--allow-root', '--quiet', ...a ], { encoding: 'utf8' } ).trim();
+import { launch, login, tempPage, cleanup, watchFlash, readFlash } from './lib.mjs';
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" width="200" height="100" fill="none" stroke="#e11d48" stroke-width="4"><path id="p1" d="M10 90 L60 10 L110 90"/><path id="p2" d="M120 90 C120 10 190 10 190 90"/><path id="p3" d="M20 60 H100"/><circle id="fo" cx="150" cy="70" r="12" fill="#2563eb" stroke="none"/></svg>';
 const SVGF = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" width="200" height="100" stroke="#e11d48" stroke-width="4"><path id="pf" d="M20 20 H180 V80 H20 Z" fill="#2563eb"/></svg>';
@@ -40,15 +28,7 @@ const html = ( id, s, svg = SVG ) => ( { id, elType: 'widget', widgetType: 'html
 const box = ( id, s ) => ( { id, elType: 'container', isInner: false, settings: Object.assign( { content_width: 'full', _element_id: 't-' + id }, s ), elements: [ { id: id + 'h', elType: 'widget', widgetType: 'html', isInner: false, settings: { html: '<div class="lg">' + SVG + '</div>' }, elements: [] } ] } );
 const spacer = ( id ) => ( { id, elType: 'container', isInner: false, settings: { content_width: 'full', min_height: { unit: 'px', size: 1600, sizes: [] } }, elements: [] } );
 
-const made = [];
-function page( title, data ) {
-	const id = wp( 'post', 'create', '--post_type=page', '--post_status=publish', '--post_title=' + title, '--porcelain' );
-	made.push( id );
-	wp( 'post', 'meta', 'update', id, '_wp_page_template', 'elementor_canvas' );
-	wp( 'post', 'meta', 'update', id, '_elementor_edit_mode', 'builder' );
-	wp( 'post', 'meta', 'update', id, '_elementor_data', JSON.stringify( data ) );
-	return id;
-}
+const page = ( title, data ) => tempPage( data, title );
 
 // Recorder from document start: per frame, the visible fraction of each path (pathLength 1000 once drawn; the hold's 100000 dash is "hidden").
 const REC = `(()=>{window.__f=[];const t0=performance.now();const vis=(p)=>{const cs=getComputedStyle(p);const off=parseFloat(cs.strokeDashoffset)||0;if(p.hasAttribute('pathLength')){const d0=+(p.getAttribute('stroke-dasharray')||'0').split(/[ ,]+/)[0];const a=Math.max(0,-off),b=Math.min(1000,d0-off);return[a/1000,Math.max(a,b)/1000];}const d=parseFloat(cs.strokeDasharray);return d>=100000&&off>=100000?[0,0]:[0,1];};
@@ -65,13 +45,14 @@ const last = ( fr, id ) => fr[ fr.length - 1 ].e[ id ];
 
 async function run( browser, id, { wait = 4500, ctx = {}, before, scroll } = {} ) {
 	const c = await browser.newContext( Object.assign( { viewport: { width: 1280, height: 800 } }, ctx ) );
+	await login( c );
 	const p = await c.newPage();
 	const logs = [];
 	p.on( 'console', ( m ) => [ 'error', 'warning' ].includes( m.type() ) && logs.push( m.text() ) );
 	p.on( 'pageerror', ( e ) => logs.push( e.message ) );
 	await p.addInitScript( REC );
 	if ( before ) await before( p );
-	await p.goto( `${ SITE }/?page_id=${ id }` );
+	await p.goto( id.url );
 	await p.waitForTimeout( 2200 );
 	if ( scroll ) await scroll( p );
 	await p.waitForTimeout( wait );
@@ -80,7 +61,7 @@ async function run( browser, id, { wait = 4500, ctx = {}, before, scroll } = {} 
 	return { fr, logs };
 }
 
-const browser = await chromium.launch();
+const browser = await launch();
 try {
 	for ( const dir of [ 'in', 'out', 'in-out' ] ) {
 		const k = dir.replace( '-', '' );
@@ -158,11 +139,30 @@ try {
 	ok( last( tlr.fr, 't-tld' ).every( full ) && last( tlr.fr, 't-tli' ).every( full ), 'timeline: both end fully drawn' );
 	ok( onClock.filter( ( fr ) => fr.tl >= 1.52 ).every( ( fr ) => fr.e[ 't-tld' ].every( full ) ), 'timeline: drawn once, never restarted by the standalone runtime (start: view)' );
 
+	// Flash watcher (lib.mjs) with its control: a Draw-in outline must never be seen drawn before the
+	// runtime took over (it sets pathLength); with the hold stripped the same watcher must see it.
+	const flashPage = page( 'QA draw flash', [ html( 'bfl', draw() ) ] );
+	for ( const control of [ false, true ] ) {
+		const c = await browser.newContext( { viewport: { width: 1280, height: 800 } } );
+		await login( c );
+		const p = await c.newPage();
+		await watchFlash( p, { selector: '#t-bfl path#p1', control,
+			started: '(el)=>el.hasAttribute("pathLength")',
+			finished: '(el)=>{const cs=getComputedStyle(el);const d=parseFloat(cs.strokeDasharray);return !(d>=100000)&&(parseFloat(cs.strokeDashoffset)||0)===0}' } );
+		await p.goto( flashPage.url );
+		await p.waitForTimeout( 600 );
+		const w = await readFlash( p );
+		await c.close();
+		console.log( `        flash watcher${ control ? ' CONTROL (hold stripped)' : '' }: ${ w.frames } frames, ${ w.flashes } flash frames` );
+		ok( w.frames > 0, `flash ${ control ? 'control' : 'watcher' }: counted frames`, JSON.stringify( w ) );
+		ok( control ? w.flashes > 0 : 0 === w.flashes, control ? 'flash control: the watcher sees the flash once the hold is stripped' : 'flash: no frame of a finished outline before the runtime', JSON.stringify( w ) );
+	}
+
 	const bad = await run( browser, page( 'QA draw bad', [ box( 'cbad', draw( { nm_draw_target: 'path[[ ::bad' } ) ) ] ), { wait: 2000 } );
 	ok( last( bad.fr, 't-cbad' ).every( full ) && ! bad.logs.length, 'bad selector: drawn, no console error', JSON.stringify( bad.logs ) );
 } finally {
 	await browser.close();
-	made.forEach( ( id ) => wp( 'post', 'delete', id, '--force' ) );
+	cleanup();
 }
 console.log( failed ? `\n${ failed } failed` : '\nall passed' );
 process.exit( failed ? 1 : 0 );

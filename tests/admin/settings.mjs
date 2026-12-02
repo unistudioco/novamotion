@@ -4,44 +4,33 @@
  * on -> save -> reload -> off -> save -> reload cycle. Screenshots at
  * deviceScaleFactor 1 go to test-results/ (git-ignored).
  *
- *   node tests/admin/settings.mjs        (dev site up: bin/dev-site.sh)
+ *   node tests/admin/settings.mjs        (environment: see tests/browser/lib.mjs)
  *
- * Needs Playwright (global install, or PLAYWRIGHT_MODULE=/path/to/playwright).
+ * The site's novamotion_settings option is read first and put back exactly at the
+ * end, also when a check fails.
  */
-import { createRequire } from 'node:module';
-import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { launch, login, wp, cleanup, SITE, OUT } from '../browser/lib.mjs';
 
-const ROOT = path.resolve( path.dirname( fileURLToPath( import.meta.url ) ), '../..' );
-const require = createRequire( import.meta.url );
-const { chromium } = ( () => {
-	try {
-		return require( process.env.PLAYWRIGHT_MODULE || 'playwright' );
-	} catch {
-		return require( path.join( execSync( 'npm root -g', { encoding: 'utf8' } ).trim(), 'playwright' ) );
-	}
-} )();
-
-const SITE = ( process.env.NOVAMOTION_URL || 'http://127.0.0.1:8890' ).replace( /\/$/, '' );
-const OUT = path.join( ROOT, 'test-results' );
 fs.mkdirSync( OUT, { recursive: true } );
 
 let failed = 0;
 const check = ( ok, what ) => { console.log( ( ok ? 'ok    ' : 'FAIL  ' ) + what ); if ( ! ok ) { failed++; } };
 
-const browser = await chromium.launch();
-const page = await ( await browser.newContext( { viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 } ) ).newPage();
+// The owner's settings, to be put back exactly (null: the option did not exist).
+let original = null;
+try { original = wp( 'option', 'get', 'novamotion_settings', '--format=json' ); } catch ( e ) { original = null; }
+
+const browser = await launch();
+try {
+const context = await browser.newContext( { viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 } );
+await login( context );
+const page = await context.newPage();
 const problems = [];
 // Gravatar and my.elementor.com are WordPress's and Elementor's own, blocked in the cloud sandbox.
 page.on( 'console', ( m ) => { if ( m.type() === 'error' && ! /ERR_TUNNEL|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED/.test( m.text() ) ) { problems.push( m.text() ); } } );
 page.on( 'pageerror', ( e ) => problems.push( String( e ) ) );
-
-await page.goto( `${ SITE }/wp-login.php` );
-await page.fill( '#user_login', 'admin' );
-await page.fill( '#user_pass', 'admin' );
-await Promise.all( [ page.waitForNavigation(), page.click( '#wp-submit' ) ] );
 
 const URL = `${ SITE }/wp-admin/admin.php?page=novamotion`;
 const open = async () => { await page.goto( URL ); await page.waitForSelector( '.nm-scard' ); };
@@ -83,5 +72,19 @@ check( stacked, '782px: control stacks under its label' );
 await page.screenshot( { path: path.join( OUT, 'settings-nm-782.png' ), fullPage: true } );
 
 check( problems.length === 0, 'no console errors' + ( problems.length ? ': ' + problems.join( ' | ' ) : '' ) );
-await browser.close();
+} catch ( e ) {
+	failed++;
+	console.log( 'FAIL  ' + ( e && e.message ? e.message.split( '\n' )[ 0 ] : e ) );
+} finally {
+	await browser.close();
+	try {
+		if ( null === original ) wp( 'option', 'delete', 'novamotion_settings' );
+		else wp( 'option', 'update', 'novamotion_settings', original, '--format=json' );
+	} catch ( e ) {
+		failed++;
+		console.log( 'FAIL  could not restore novamotion_settings: ' + e.message.split( '\n' )[ 0 ] );
+	}
+	cleanup();
+}
+console.log( failed ? `\n${ failed } failed` : '\nall passed' );
 process.exit( failed ? 1 : 0 );
