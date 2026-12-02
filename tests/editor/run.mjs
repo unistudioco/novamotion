@@ -9,8 +9,11 @@
  *                                                  # panel, light and dark (and the
  *                                                  # whole editor when a test fails)
  *
- * The site comes from .dev.env (NOVAMOTION_URL, NOVAMOTION_WP_PATH,
- * NOVAMOTION_ADMIN). The run activates the test-only pro-probe plugin
+ * The site comes from .dev.env or the environment (tests/browser/lib.mjs: NOVAMOTION_URL,
+ * NOVAMOTION_WP_PATH, NOVAMOTION_MYSQL_SOCKET for a Local site, NOVAMOTION_ADMIN; without a
+ * password the login is a WP-CLI cookie session). Before it starts the run reads user 1's
+ * meta and the options; at the end it restores the user meta it changed (Elementor's UI
+ * theme) and lists the options that changed. The run activates the test-only pro-probe plugin
  * (tests/editor/pro-probe: what NovaMotion Pro will do, through the panel's
  * extension points only), makes a draft page holding the fixture below, and
  * removes both at the end. Every test starts from the fixture, put back with
@@ -36,32 +39,16 @@
  * range, the keyboard, what is saved and what the page then plays, and the
  * probe's drag / commit / copy seams.
  */
-import { createRequire } from 'node:module';
-import { execSync, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+// The shared harness: the site, WP-CLI (with a Local site's MySQL socket), Chromium, the login
+// (a WP-CLI cookie session, or NOVAMOTION_ADMIN) and the clean-up of that session.
+import { SITE, WP_PATH, OUT as ROOT_OUT, wp, launch, login, cleanup } from '../browser/lib.mjs';
 
 const HERE = path.dirname( fileURLToPath( import.meta.url ) );
-const ROOT = path.resolve( HERE, '../..' );
-const { chromium } = loadPlaywright();
-
-function loadPlaywright() {
-	const require = createRequire( import.meta.url );
-	try {
-		return require( process.env.PLAYWRIGHT_MODULE || 'playwright' );
-	} catch {
-		const globalRoot = execSync( 'npm root -g', { encoding: 'utf8' } ).trim();
-		return require( path.join( globalRoot, 'playwright' ) );
-	}
-}
-
-const ENV = Object.fromEntries( ( fs.existsSync( path.join( ROOT, '.dev.env' ) ) ? fs.readFileSync( path.join( ROOT, '.dev.env' ), 'utf8' ) : '' )
-	.split( '\n' ).map( ( l ) => l.match( /^([A-Z_]+)="?([^"]*)"?$/ ) ).filter( Boolean ).map( ( m ) => [ m[ 1 ], m[ 2 ] ] ) );
-const SITE = ( process.env.NOVAMOTION_URL || ENV.NOVAMOTION_URL || 'http://127.0.0.1:8890' ).replace( /\/$/, '' );
-const WP_PATH = process.env.NOVAMOTION_WP_PATH || ENV.NOVAMOTION_WP_PATH || '';
-const [ USER, PASS ] = ( process.env.NOVAMOTION_ADMIN || ENV.NOVAMOTION_ADMIN || 'admin:admin' ).split( ':' );
 const args = process.argv.slice( 2 );
 const shotsAt = args.indexOf( '--shots' );
 const SHOTS = shotsAt > -1 ? path.resolve( args[ shotsAt + 1 ] ) : '';
@@ -71,8 +58,6 @@ if ( ! WP_PATH ) {
 	console.error( 'No dev site: run bin/dev-site.sh first (it writes .dev.env).' );
 	process.exit( 2 );
 }
-
-const wp = ( ...a ) => execFileSync( 'wp', [ `--path=${ WP_PATH }`, '--allow-root', '--quiet', ...a ], { encoding: 'utf8' } ).trim();
 
 // ── The fixture ──────────────────────────────────────────────────────────────
 
@@ -2324,7 +2309,7 @@ test( 'Dock editing: a marker is added with M, named, dragged, renamed and delet
 	// Double-click renames.
 	await page.locator( '.nm-dock__marker' ).dblclick();
 	await until( () => document.querySelector( '.nm-dock__marker-input' ), 'double-click opens the name' );
-	await page.keyboard.press( 'Control+a' );
+	await page.keyboard.press( 'ControlOrMeta+a' );
 	await page.keyboard.type( 'Beat' );
 	await page.keyboard.press( 'Enter' );
 	await until( ( i ) => /"name":"Beat"/.test( elementor.getContainer( i ).settings.get( 'nm_timeline_markers' ) ), 'renamed', DOCK );
@@ -2816,7 +2801,7 @@ function phpSpec( method, value ) {
 	try {
 		fs.writeFileSync( file, JSON.stringify( value ) );
 		const code = `echo wp_json_encode( NovaMotion\\Spec::${ method }( json_decode( file_get_contents( ${ JSON.stringify( file ) } ), true ) ) );`;
-		const out = execFileSync( 'wp', [ `--path=${ WP_PATH }`, '--allow-root', '--quiet', '--exec=define( "REST_REQUEST", true );', 'eval', code ], { encoding: 'utf8', stdio: [ 'ignore', 'pipe', 'ignore' ] } );
+		const out = wp( '--exec=define( "REST_REQUEST", true );', 'eval', code );
 		return JSON.parse( out.slice( out.indexOf( '{' ) ) );
 	} finally {
 		fs.rmSync( path.dirname( file ), { recursive: true, force: true } );
@@ -3265,29 +3250,93 @@ function probeOff() {
 	} catch ( e ) { /* none */ }
 }
 
-// Interrupted (Ctrl-C, a timeout): still leave the site as it was.
-for ( const signal of [ 'SIGINT', 'SIGTERM' ] ) {
-	process.on( signal, () => {
-		try {
-			if ( pageId ) wp( 'post', 'delete', String( pageId ), '--force' );
-			if ( parityId ) wp( 'post', 'delete', String( parityId ), '--force' );
-		} catch ( e ) { /* gone */ }
-		probeOff();
-		process.exit( 130 );
-	} );
+// ── Leave the site as it was ────────────────────────────────────────────────
+// Every test sets Elementor's UI theme (user meta `elementor_preferences`), and the run may
+// touch other per-user state. Before anything changes, user 1's meta and the options are
+// read; at the end every user-1 meta key the run changed or added goes back (added ones are
+// deleted; session_tokens is the harness's own and is left to it), and options that changed
+// are only REPORTED (the owner decides). Runs from the process exit hook, so it covers a
+// normal end, a failure, SIGINT/SIGTERM (the harness exits, which fires 'exit') and an
+// uncaught exception.
+const metaRows = () => JSON.parse( wp( 'user', 'meta', 'list', '1', '--format=json' ) ).filter( ( r ) => 'session_tokens' !== r.meta_key );
+const optionRows = () => JSON.parse( wp( 'option', 'list', '--no-transients', '--format=json' ) );
+const metaBefore = metaRows();
+const optionsBefore = optionRows();
+if ( process.env.NOVAMOTION_STATE_DUMP ) fs.writeFileSync( process.env.NOVAMOTION_STATE_DUMP, JSON.stringify( { metaBefore, optionsBefore } ) );
+
+function restoreMeta() {
+	const now = metaRows();
+	const group = ( rows ) => rows.reduce( ( m, r ) => m.set( r.meta_key, [ ...( m.get( r.meta_key ) || [] ), r.meta_value ] ), new Map() );
+	const was = group( metaBefore );
+	const is = group( now );
+	const fix = [];
+	for ( const [ key, values ] of is ) if ( ! was.has( key ) || JSON.stringify( was.get( key ) ) !== JSON.stringify( values ) ) fix.push( key );
+	for ( const key of was.keys() ) if ( ! is.has( key ) ) fix.push( key );
+	if ( ! fix.length ) return [];
+	const file = path.join( fs.mkdtempSync( path.join( os.tmpdir(), 'nm-meta-' ) ), 'meta.json' );
+	try {
+		fs.writeFileSync( file, JSON.stringify( fix.map( ( key ) => ( { key, values: was.get( key ) || [] } ) ) ) );
+		wp( 'eval', `global $wpdb; foreach ( json_decode( file_get_contents( ${ JSON.stringify( file ) } ), true ) as $m ) { $wpdb->delete( $wpdb->usermeta, array( 'user_id' => 1, 'meta_key' => $m['key'] ) ); foreach ( $m['values'] as $v ) { $wpdb->insert( $wpdb->usermeta, array( 'user_id' => 1, 'meta_key' => $m['key'], 'meta_value' => $v ) ); } } wp_cache_delete( 1, 'user_meta' ); echo 'ok';` );
+	} finally {
+		fs.rmSync( path.dirname( file ), { recursive: true, force: true } );
+	}
+	return fix;
 }
 
-probeOn();
-pageId = Number( wp( 'post', 'create', '--post_type=page', '--post_status=draft', '--post_title=NovaMotion editor tests (temporary)', '--porcelain' ) );
-wp( 'post', 'meta', 'update', String( pageId ), '_elementor_edit_mode', 'builder' );
-wp( 'post', 'meta', 'update', String( pageId ), '_elementor_template_type', 'wp-page' );
-wp( 'post', 'meta', 'update', String( pageId ), '_elementor_data', JSON.stringify( FIXTURE ) );
-parityId = Number( wp( 'post', 'create', '--post_type=page', '--post_status=draft', '--post_title=NovaMotion parity cases (temporary)', '--porcelain' ) );
-wp( 'post', 'meta', 'update', String( parityId ), '_elementor_edit_mode', 'builder' );
-wp( 'post', 'meta', 'update', String( parityId ), '_elementor_template_type', 'wp-page' );
-wp( 'post', 'meta', 'update', String( parityId ), '_elementor_data', JSON.stringify( PARITY ) );
+function optionDiff() {
+	const was = new Map( optionsBefore.map( ( o ) => [ o.option_name, o.option_value ] ) );
+	const is = new Map( optionRows().map( ( o ) => [ o.option_name, o.option_value ] ) );
+	const out = [];
+	for ( const [ k, v ] of is ) if ( ! was.has( k ) ) out.push( { option: k, change: 'added', after: String( v ).slice( 0, 300 ) } );
+	else if ( was.get( k ) !== v ) out.push( { option: k, change: 'changed', before: String( was.get( k ) ).slice( 0, 300 ), after: String( v ).slice( 0, 300 ) } );
+	for ( const [ k, v ] of was ) if ( ! is.has( k ) ) out.push( { option: k, change: 'removed', before: String( v ).slice( 0, 300 ) } );
+	return out;
+}
 
-const browser = await chromium.launch();
+let tidied = false;
+function tidy() {
+	if ( tidied ) return;
+	tidied = true;
+	const step = ( name, fn ) => { try { fn(); } catch ( e ) { console.error( `cleanup: ${ name }: ${ String( e.message ).split( '\n' )[ 0 ] }` ); } };
+	step( 'pages', () => {
+		for ( const id of [ pageId, parityId ] ) if ( id ) { try { wp( 'post', 'delete', String( id ), '--force' ); } catch ( e ) { /* gone */ } }
+	} );
+	step( 'probe', probeOff );
+	step( 'lib (session)', cleanup );
+	step( 'user 1 meta', () => {
+		const fixed = restoreMeta();
+		console.log( fixed.length ? `restored user 1 meta: ${ fixed.join( ', ' ) }` : 'user 1 meta: unchanged' );
+	} );
+	step( 'options report', () => {
+		const diff = optionDiff();
+		if ( ! diff.length ) return console.log( 'options: unchanged' );
+		const file = path.join( ROOT_OUT, 'editor-option-diff.json' );
+		fs.mkdirSync( ROOT_OUT, { recursive: true } );
+		fs.writeFileSync( file, JSON.stringify( diff, null, 1 ) );
+		console.log( `OPTIONS CHANGED (not restored; full diff in ${ file }):` );
+		diff.forEach( ( d ) => console.log( `  ${ d.change.padEnd( 7 ) } ${ d.option }` ) );
+	} );
+}
+process.on( 'exit', tidy );
+process.on( 'uncaughtException', ( e ) => { console.error( e && e.stack || e ); process.exit( 1 ); } );
+process.on( 'unhandledRejection', ( e ) => { console.error( e && e.stack || e ); process.exit( 1 ); } );
+
+try {
+	probeOn();
+	pageId = Number( wp( 'post', 'create', '--post_type=page', '--post_status=draft', '--post_title=NovaMotion editor tests (temporary)', '--porcelain' ) );
+	wp( 'post', 'meta', 'update', String( pageId ), '_elementor_edit_mode', 'builder' );
+	wp( 'post', 'meta', 'update', String( pageId ), '_elementor_template_type', 'wp-page' );
+	wp( 'post', 'meta', 'update', String( pageId ), '_elementor_data', JSON.stringify( FIXTURE ) );
+	parityId = Number( wp( 'post', 'create', '--post_type=page', '--post_status=draft', '--post_title=NovaMotion parity cases (temporary)', '--porcelain' ) );
+	wp( 'post', 'meta', 'update', String( parityId ), '_elementor_edit_mode', 'builder' );
+	wp( 'post', 'meta', 'update', String( parityId ), '_elementor_template_type', 'wp-page' );
+	wp( 'post', 'meta', 'update', String( parityId ), '_elementor_data', JSON.stringify( PARITY ) );
+} catch ( e ) {
+	console.error( e.stack || e );
+	process.exit( 1 );
+}
+
+const browser = await launch();
 // NOVAMOTION_DSF=2 for sharp screenshots (--shots); the tests themselves run at 1.
 ctx = await browser.newContext( { viewport: { width: 1600, height: 1000 }, deviceScaleFactor: Number( process.env.NOVAMOTION_DSF || 1 ) } );
 page = await ctx.newPage();
@@ -3303,11 +3352,7 @@ if ( SHOTS ) fs.mkdirSync( SHOTS, { recursive: true } );
 let failed = 0;
 let ran = 0;
 try {
-	await page.goto( SITE + '/wp-login.php', { waitUntil: 'domcontentloaded', timeout: 120000 } );
-	await page.fill( '#user_login', USER );
-	await page.fill( '#user_pass', PASS );
-	await page.click( '#wp-submit' );
-	await page.waitForURL( /wp-admin/, { timeout: 60000 } );
+	await login( ctx );
 
 	await openEditor();
 	await load();
@@ -3334,11 +3379,7 @@ try {
 	}
 } finally {
 	await browser.close();
-	try {
-		wp( 'post', 'delete', String( pageId ), '--force' );
-		if ( parityId ) wp( 'post', 'delete', String( parityId ), '--force' );
-	} catch ( e ) { /* gone */ }
-	probeOff();
+	tidy();
 }
 
 console.log( failed ? `\n${ failed } of ${ ran } failed` : `\nall ${ ran } passed` );
