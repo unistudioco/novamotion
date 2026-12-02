@@ -29,4 +29,10 @@ window.loadScrollEffects = () => import( '../../assets/src/js/engine/scroll-effe
 window.loadDraw = () => import( '../../assets/src/js/engine/draw.js' ).then( ( { parseDraw, selectShapes } ) => {
 	window.drawModule = { parseDraw, selectShapes };
 } );
+// The same for engine/animated-text.js: the tests that run its init() and destroy()
+// directly fetch it when they ask; the engine test (which checks that it loads
+// only on a page with the widget) never calls this.
+window.loadAnimatedText = () => import( '../../assets/src/js/engine/animated-text.js' ).then( ( m ) => {
+	window.animatedText = m;
+} );
 window.kitReady = true;

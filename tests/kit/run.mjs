@@ -14,7 +14,9 @@
  * of the kit itself. Tests of NovaMotion widgets stayed there; tests of the
  * Timeline, Interactions and Scroll runtimes return as those are ported.
  * The Mouse and Velocity Skew tests are new: the source had none; so are the
- * tests of the hold, smooth scrolling and smooth anchor links.
+ * tests of the hold, smooth scrolling and smooth anchor links. The Animated Text
+ * tests are the source's, plus new ones for hover, delay, Gradient Sweep, reduced
+ * motion, destroy() and the lazy chunk.
  */
 import { createRequire } from 'node:module';
 import { spawn, execSync, execFileSync } from 'node:child_process';
@@ -878,7 +880,7 @@ test( 'Engine registry: a registered type runs, a broken one does not stop the o
         console.error = original;
         return { types: window.novaMotion.engine.types(), ran: window.ran, errors, hold: document.documentElement.classList.contains( 'nm-motion-hold' ) };
     } );
-    ok( r.types.join() === 'timelines,sticky,probe-broken,entrances,draw,interactions,scroll-effects,loops,mouse,probe,velocity', 'run order: ' + r.types.join() );
+    ok( r.types.join() === 'timelines,sticky,probe-broken,entrances,draw,animated-text,interactions,scroll-effects,loops,mouse,probe,velocity', 'run order: ' + r.types.join() );
     ok( r.ran[ 0 ] === true, 'the probe type ran on the document' );
     ok( 1 === r.errors.length && /probe-broken/.test( r.errors[ 0 ] ), 'the broken type is reported: ' + r.errors.join( ' | ' ) );
     ok( ! r.hold, 'the first-paint hold is lifted' );
@@ -2191,6 +2193,386 @@ test( 'Smooth anchors ride Lenis when smooth scrolling is on', async () => {
     const calls = await page.evaluate( () => window.lenisCalls );
     ok( 1 === calls.length && Math.abs( calls[ 0 ][ 0 ] - dest ) < 1 && 1.2 === calls[ 0 ][ 1 ].duration, 'handed to Lenis: ' + JSON.stringify( calls ) );
     near( await page.evaluate( () => window.scrollY ), dest, 1, 'arrives 50 px above the target' );
+    return page;
+} );
+
+// ── Animated Text (engine/animated-text.js) ──────────────────────────────────
+// Ported from the source's kit tests (Typewriter, Rotating Words, Highlight
+// Shape, Split Reveal; ns-framework scripts/motion-parity/kit.mjs @62ac893),
+// with the markup the widget prints (Elementor\Widgets\AnimatedText::render()).
+// The tests of hover, delay, Gradient Sweep, reduced motion, destroy() and the
+// lazy chunk are new: the source had none. No stylesheet is loaded here, so the
+// few rules the markup relies on for layout (the grid of Rotating Words, the
+// positioned shape) come in a <style> next to it, copied from frontend.css, so
+// the markup itself carries no inline style and the destroy() test can demand
+// it back exactly as printed.
+const TEXT_CSS = '<style>'
+    + '.nm-animated-text__target--rotate{display:inline-grid;justify-items:start}'
+    + '.nm-animated-text__target--rotate .nm-animated-text__word{grid-area:1/1;white-space:pre}'
+    + '.nm-animated-text__word:not(.nm-animated-text__word--active){visibility:hidden;opacity:0}'
+    + '.nm-animated-text__target--highlight{position:relative;display:inline-block}'
+    + '.nm-animated-text__shape,.nm-animated-text__marker{position:absolute;inset:0;width:100%;height:100%}'
+    + '.nm-animated-text__shape path{fill:none;stroke:#000;vector-effect:non-scaling-stroke}'
+    + '</style>';
+
+/** The widget as render() prints it: wrapper, title, then (for the cycling effects) the spoken text and the visual copy. */
+function widget( effect, attr, target, { cycling = false, before = '', after = '' } = {} ) {
+    const open = cycling ? '<span class="nm-animated-text__sr">spoken</span><span class="nm-animated-text__visual" aria-hidden="true">' : '';
+    const pre = before ? `<span class="nm-animated-text__before">${ before }</span> ` : '';
+    const post = after ? ` <span class="nm-animated-text__after">${ after }</span>` : '';
+    return `${ TEXT_CSS }<div id="at" class="nm-animated-text nm-animated-text--${ effect }" data-nm-animated-text="${ attr }"><h2 class="nm-animated-text__title">${ open }${ pre }${ target }${ post }${ cycling ? '</span>' : '' }</h2></div>`;
+}
+
+const typewriterTarget = ( lines ) => '<span class="nm-animated-text__target nm-animated-text__target--typewriter">'
+    + `<span class="nm-animated-text__typed">${ lines[ 0 ] }</span>`
+    + '<span class="nm-animated-text__cursor nm-animated-text__cursor--bar nm-animated-text__cursor--blink"></span>'
+    + `<span class="nm-animated-text__words" hidden>${ lines.map( ( l ) => `<span class="nm-animated-text__word">${ l }</span>` ).join( '' ) }</span></span>`;
+
+const rotateTarget = ( words ) => '<span class="nm-animated-text__target nm-animated-text__target--rotate">'
+    + words.map( ( w, i ) => `<span class="nm-animated-text__word${ 0 === i ? ' nm-animated-text__word--active' : '' }">${ w }</span>` ).join( '' ) + '</span>';
+
+const splitTarget = ( text ) => `<span class="nm-animated-text__target nm-animated-text__split">${ text }</span>`;
+
+const gradientTarget = ( text ) => `<span class="nm-animated-text__target nm-animated-text__gradient">${ text }</span>`;
+
+const highlightTarget = ( text ) => `<span class="nm-animated-text__target nm-animated-text__target--highlight nm-animated-text__target--underline">${ text }`
+    + '<svg class="nm-animated-text__shape" viewBox="0 0 500 150" preserveAspectRatio="none" aria-hidden="true" focusable="false">'
+    + '<path d="M0 75 L500 75"></path></svg></span>';
+
+const markerTarget = ( text ) => `<span class="nm-animated-text__target nm-animated-text__target--highlight nm-animated-text__target--marker">${ text }`
+    + '<span class="nm-animated-text__marker" aria-hidden="true"></span></span>';
+
+/** Run the runtime's init() / destroy() on the stage directly (the engine path has its own test). */
+const startAt = async ( page ) => {
+    await page.evaluate( () => window.loadAnimatedText() );
+    await page.evaluate( () => window.animatedText.init( $( '#stage' ) ) );
+};
+const endAt = ( page ) => page.evaluate( () => window.animatedText.destroy( $( '#stage' ) ) );
+const typedText = ( page ) => page.evaluate( () => $( '.nm-animated-text__typed' ).textContent );
+const fire = ( page, type ) => page.evaluate( ( t ) => $( '#at' ).dispatchEvent( new MouseEvent( t ) ), type );
+
+test( 'Animated Text, Typewriter: types, clears and types the next — and again on the next loop', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'typewriter', 'effect: typewriter; trigger: load; loop: true; typeSpeed: 0.1; deleteSpeed: 0.05; hold: 0.5; gap: 0.2; clear: backspace;', typewriterTarget( [ 'abc', 'xy' ] ) ) );
+    await startAt( page );
+    ok( '' === await typedText( page ), 'blank while it waits to type' );
+    await frames( page, 1 );
+    await step( page, 0.25 );
+    ok( 'ab' === await typedText( page ), `typing the first line (${ await typedText( page ) })` );
+    await step( page, 0.1 + 0.5 + 0.15 + 0.2 + 0.1 );
+    ok( 'x' === await typedText( page ), `cleared it and typing the next (${ await typedText( page ) })` );
+    // One whole pass: 3×0.1 + 0.5 + 3×0.05 + 0.2 + 2×0.1 + 0.5 + 2×0.05 + 0.2 = 2.15 s
+    await step( page, 2.15 - 0.25 - 1.05 + 0.25 );
+    ok( 'ab' === await typedText( page ), `the loop types the first line again (${ await typedText( page ) })` );
+    return page;
+} );
+
+test( 'Animated Text, Typewriter: select-to-clear highlights the line, then empties it', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'typewriter', 'effect: typewriter; trigger: load; loop: true; typeSpeed: 0.1; hold: 0.5; gap: 0.2; clear: select;', typewriterTarget( [ 'ab', 'xy' ] ) ) );
+    await startAt( page );
+    await frames( page, 1 );
+    // 2×0.1 typed, then the 0.5 s hold: selected from 0.7 s for 0.45 s.
+    await step( page, 0.9 );
+    ok( await page.evaluate( () => $( '.nm-animated-text__typed' ).classList.contains( 'nm-animated-text__typed--selected' ) ), 'the typed line is selected' );
+    ok( 'ab' === await typedText( page ), 'and still readable while selected' );
+    await step( page, 0.4 );
+    ok( '' === await typedText( page ) || 'x' === await typedText( page ), `then cleared (${ await typedText( page ) })` );
+    ok( ! await page.evaluate( () => $( '.nm-animated-text__typed' ).classList.contains( 'nm-animated-text__typed--selected' ) ), 'selection gone' );
+    return page;
+} );
+
+test( 'Animated Text, Typewriter: loop off stops on the last line typed', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'typewriter', 'effect: typewriter; trigger: load; loop: false; typeSpeed: 0.1; deleteSpeed: 0.05; hold: 0.3; gap: 0.1;', typewriterTarget( [ 'ab', 'xy' ] ) ) );
+    await startAt( page );
+    await frames( page, 1 );
+    await step( page, 5 );
+    ok( 'xy' === await typedText( page ), `rests on the last line (${ await typedText( page ) })` );
+    return page;
+} );
+
+// How long one swap lasts at duration 0.4 (each style's own shape of it).
+const TEXT_SWAP_LENGTH = { 'slide-up': 0.4, 'slide-down': 0.4, fade: 0.4, blur: 0.52, flip: 0.4, zoom: 0.52, letters: 0.5, scramble: 0.7, clip: 0.4 };
+for ( const style of Object.keys( TEXT_SWAP_LENGTH ) ) {
+    test( `Animated Text, Rotating Words (${ style }): swaps to the next word, the old one gone`, async () => {
+        const page = await fresh();
+        await setup( page, widget( 'rotate', `effect: rotate; style: ${ style }; trigger: load; loop: true; duration: 0.4; hold: 0.3; width: longest;`, rotateTarget( [ 'alpha', 'beta' ] ), { cycling: true } ) );
+        await startAt( page );
+        const look = () => page.evaluate( () => [ ...document.querySelectorAll( '.nm-animated-text__word' ) ].map( ( w ) => ( { o: +getComputedStyle( w ).opacity, v: getComputedStyle( w ).visibility, t: w.textContent, active: w.classList.contains( 'nm-animated-text__word--active' ) } ) ) );
+        let s = await look();
+        ok( s[ 0 ].o === 1 && s[ 1 ].o === 0 && 'hidden' === s[ 1 ].v, `first word showing (${ JSON.stringify( s ) })` );
+        // A 0.3 s hold, then the swap; each style finishes within its length.
+        await frames( page, 1 );
+        await step( page, 0.3 + TEXT_SWAP_LENGTH[ style ] + 0.1 );
+        s = await look();
+        ok( s[ 1 ].active && 1 === s[ 1 ].o && 'visible' === s[ 1 ].v, `second word in (${ JSON.stringify( s ) })` );
+        // (A split word also holds a copy of its text for screen readers.)
+        ok( s[ 1 ].t.startsWith( 'beta' ), `its text settled (${ s[ 1 ].t })` );
+        ok( 0 === s[ 0 ].o || 'hidden' === s[ 0 ].v, `first word gone (${ JSON.stringify( s[ 0 ] ) })` );
+        await step( page, 0.3 + TEXT_SWAP_LENGTH[ style ] );
+        s = await look();
+        ok( s[ 0 ].active && 1 === s[ 0 ].o && s[ 0 ].t.startsWith( 'alpha' ), `and back to the first (${ JSON.stringify( s ) })` );
+        return page;
+    } );
+}
+
+test( 'Animated Text, Rotating Words: Resize to each word sets the width of the shown word; Fit the longest leaves it to CSS', async () => {
+    const page = await fresh();
+    const words = [ 'ab', 'a much longer word' ];
+    await setup( page, widget( 'rotate', 'effect: rotate; style: fade; trigger: load; loop: true; duration: 0.4; hold: 0.3; width: auto;', rotateTarget( words ), { cycling: true } ) );
+    const natural = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-animated-text__word' ) ].map( ( w ) => w.offsetWidth ) );
+    ok( natural[ 1 ] > natural[ 0 ] + 20, `the words differ in width (${ natural })` );
+    await startAt( page );
+    const width = () => page.evaluate( () => parseFloat( $( '.nm-animated-text__target' ).style.width ) );
+    near( await width(), natural[ 0 ], 1, 'starts as wide as the first word' );
+    await frames( page, 1 );
+    await step( page, 0.3 + 0.4 + 0.1 );
+    near( await width(), natural[ 1 ], 1, 'follows to the second word' );
+
+    const longest = await fresh();
+    await setup( longest, widget( 'rotate', 'effect: rotate; style: fade; trigger: load; loop: true; duration: 0.4; hold: 0.3; width: longest;', rotateTarget( words ), { cycling: true } ) );
+    await startAt( longest );
+    await frames( longest, 1 );
+    await step( longest, 1 );
+    ok( '' === await longest.evaluate( () => $( '.nm-animated-text__target' ).style.width ), 'Fit the longest word sets no width' );
+    await longest.ctx.close();
+    return page;
+} );
+
+test( 'Animated Text, Rotating Words: loop off rests on the last word', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'rotate', 'effect: rotate; style: fade; trigger: load; loop: false; duration: 0.4; hold: 0.3; width: longest;', rotateTarget( [ 'one', 'two', 'three' ] ), { cycling: true } ) );
+    await startAt( page );
+    await frames( page, 1 );
+    await step( page, 6 );
+    const active = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-animated-text__word--active' ) ].map( ( w ) => w.textContent ) );
+    ok( 1 === active.length && 'three' === active[ 0 ], `rests on the last (${ active })` );
+    return page;
+} );
+
+test( 'Animated Text, Highlight Shape: draws each stroke from nothing, stays drawn', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'highlight', 'effect: highlight; trigger: load; duration: 0.4;', highlightTarget( 'words' ) ) );
+    await startAt( page );
+    const off = () => page.evaluate( () => parseFloat( $( '.nm-animated-text__shape path' ).style.strokeDashoffset ) );
+    await frames( page, 2 );
+    ok( await off() > 5, `undrawn at the start (${ await off() })` );
+    await step( page, 0.6 );
+    near( await off(), 0, 0.01, 'drawn' );
+    return page;
+} );
+
+test( 'Animated Text, Highlight Shape: the marker wipes in from the start edge', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'highlight', 'effect: highlight; trigger: load; duration: 0.4; ease: linear;', markerTarget( 'words' ) ) );
+    await startAt( page );
+    const sx = () => page.evaluate( () => new DOMMatrixReadOnly( getComputedStyle( $( '.nm-animated-text__marker' ) ).transform ).a );
+    await frames( page, 2 );
+    ok( await sx() < 0.2, `wiped out at the start (${ await sx() })` );
+    await step( page, 0.6 );
+    near( await sx(), 1, 0.001, 'wiped in' );
+    return page;
+} );
+
+test( 'Animated Text, Split Reveal: pieces rise from their mask and hand back', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'split', 'effect: split; style: rise; by: words; trigger: load; duration: 0.4; stagger: 0.05;', splitTarget( 'one two three' ) ) );
+    await startAt( page );
+    await frames( page, 2 );
+    const ty = () => page.evaluate( () => [ ...document.querySelectorAll( '.nm-split-word' ) ].map( ( w ) => Math.round( new DOMMatrixReadOnly( getComputedStyle( w ).transform ).m42 ) ) );
+    const t0 = await ty();
+    ok( 3 === t0.length && t0[ 2 ] > 10, `waiting below their edge (${ t0 })` );
+    await step( page, 0.8 );
+    ok( ( await ty() ).every( ( v ) => 0 === v ), `risen (${ await ty() })` );
+    return page;
+} );
+
+test( 'Animated Text, Gradient Sweep: the gradient slides by its own width, and loops without a seam', async () => {
+    // The sweep moves background-position from 0% to -200% (200% to the right on RTL):
+    // linear, so at a fraction f of the duration it stands at f × -200%.
+    const pos = ( page ) => page.evaluate( () => parseFloat( $( '.nm-animated-text__gradient' ).style.backgroundPosition ) );
+    for ( const [ direction, sign ] of [ [ 'ltr', -1 ], [ 'rtl', 1 ] ] ) {
+        const page = await fresh();
+        await setup( page, widget( 'gradient', `effect: gradient; trigger: load; loop: true; duration: 1; direction: ${ direction };`, gradientTarget( 'Glow' ) ) );
+        await startAt( page );
+        await frames( page, 1 );
+        await step( page, 0.5 );
+        near( await pos( page ), sign * 100, 12, `${ direction }: half way after half the duration` );
+        await step( page, 0.5 ); // one whole pass, plus the frames above
+        await step( page, 0.5 );
+        const again = Math.abs( await pos( page ) );
+        ok( again < 160, `${ direction }: it came round again (${ again })` );
+        await page.ctx.close();
+    }
+    const page = await fresh();
+    await setup( page, widget( 'gradient', 'effect: gradient; trigger: load; loop: false; duration: 1;', gradientTarget( 'Glow' ) ) );
+    await startAt( page );
+    await frames( page, 1 );
+    await step( page, 2.5 );
+    near( await pos( page ), -200, 0.5, 'loop off: one pass, then it stays' );
+    return page;
+} );
+
+test( 'Animated Text, hover start: Typewriter starts from the line on the page, plays while pointed at, rests when not', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'typewriter', 'effect: typewriter; trigger: hover; loop: true; typeSpeed: 0.1; deleteSpeed: 0.05; hold: 0.5; gap: 0.2; clear: backspace;', typewriterTarget( [ 'abc', 'xy' ] ) ) );
+    await startAt( page );
+    await frames( page, 1 );
+    await step( page, 3 );
+    ok( 'abc' === await typedText( page ), `the line stays on the page, nothing plays (${ await typedText( page ) })` );
+    await fire( page, 'mouseenter' );
+    await step( page, 0.3 );
+    ok( 'abc' === await typedText( page ), `it is not retyped (${ await typedText( page ) })` );
+    // The first line is already typed: it holds 0.5 s, then backspaces (0.05 s a letter).
+    await step( page, 0.3 );
+    ok( 'ab' === await typedText( page ) || 'a' === await typedText( page ), `backspacing after the hold (${ await typedText( page ) })` );
+    await fire( page, 'mouseleave' );
+    const frozen = await typedText( page );
+    await step( page, 3 );
+    ok( frozen === await typedText( page ), `pointed away: it holds (${ frozen })` );
+    await fire( page, 'mouseenter' );
+    await step( page, 3 );
+    ok( frozen !== await typedText( page ), 'pointed at again: it carries on' );
+    return page;
+} );
+
+test( 'Animated Text, hover start: a one-shot effect is readable until pointed at, plays on each enter', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'split', 'effect: split; style: fade; by: words; trigger: hover; duration: 0.4; stagger: 0.1;', splitTarget( 'one two three' ) ) );
+    await startAt( page );
+    const opacity = () => page.evaluate( () => [ ...document.querySelectorAll( '.nm-split-word' ) ].map( ( w ) => +getComputedStyle( w ).opacity ) );
+    await frames( page, 2 );
+    await step( page, 2 );
+    ok( ( await opacity() ).every( ( v ) => 1 === v ), `readable while nobody points at it (${ await opacity() })` );
+    await fire( page, 'mouseenter' );
+    await frames( page, 1 );
+    ok( ( await opacity() )[ 2 ] < 0.5, `plays on enter, starting from nothing (${ await opacity() })` );
+    await step( page, 1.5 );
+    ok( ( await opacity() ).every( ( v ) => 1 === v ), `and ends shown (${ await opacity() })` );
+    await fire( page, 'mouseleave' );
+    await fire( page, 'mouseenter' );
+    await frames( page, 1 );
+    ok( ( await opacity() )[ 2 ] < 0.5, `plays again on the next enter (${ await opacity() })` );
+    return page;
+} );
+
+test( 'Animated Text, start delay: nothing types until the delay has passed', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'typewriter', 'effect: typewriter; trigger: load; delay: 0.5; loop: false; typeSpeed: 0.2;', typewriterTarget( [ 'abcd' ] ) ) );
+    await startAt( page );
+    await frames( page, 1 );
+    await step( page, 0.4 );
+    ok( '' === await typedText( page ), `still blank inside the delay (${ await typedText( page ) })` );
+    // The delay (0.5 s), then a letter every 0.2 s: one letter at 0.8 s, not the three it would have by now.
+    await step( page, 0.4 );
+    ok( 'a' === await typedText( page ), `the first letter after the delay (${ await typedText( page ) })` );
+    await step( page, 1 );
+    ok( 'abcd' === await typedText( page ), `then the whole line (${ await typedText( page ) })` );
+    return page;
+} );
+
+test( 'Animated Text, reduced motion: the printed text stays, nothing is written, nothing moves', async () => {
+    const cases = [
+        [ 'typewriter', 'effect: typewriter; trigger: load; loop: true; typeSpeed: 0.1;', typewriterTarget( [ 'abc', 'xy' ] ) ],
+        [ 'rotate', 'effect: rotate; style: slide-up; trigger: load; loop: true; duration: 0.4; hold: 0.3;', rotateTarget( [ 'alpha', 'beta' ] ) ],
+        [ 'split', 'effect: split; style: rise; by: chars; trigger: load; duration: 0.4;', splitTarget( 'one two' ) ],
+        [ 'highlight', 'effect: highlight; trigger: load; duration: 0.4;', highlightTarget( 'words' ) ],
+        [ 'gradient', 'effect: gradient; trigger: load; loop: true; duration: 1;', gradientTarget( 'Glow' ) ],
+    ];
+    for ( const [ effect, attr, target ] of cases ) {
+        const page = await fresh( { reduced: true } );
+        await setup( page, widget( effect, attr, target, { cycling: 'rotate' === effect } ) );
+        const before = await page.evaluate( () => $( '#stage' ).innerHTML );
+        await startAt( page );
+        await frames( page, 2 );
+        await step( page, 4 );
+        const after = await page.evaluate( () => $( '#stage' ).innerHTML );
+        ok( before === after, `${ effect }: the markup is exactly what PHP printed (${ after.slice( 0, 200 ) })` );
+        ok( 0 === ( await page.evaluate( () => window.kit.allScenes().length ) ), `${ effect }: no scroll watcher left running` );
+        await page.ctx.close();
+    }
+    return fresh();
+} );
+
+test( 'Animated Text: destroy() puts the markup back and leaves no timers, listeners or inline styles', async () => {
+    const cases = [
+        [ 'typewriter', 'effect: typewriter; trigger: viewport; loop: true; typeSpeed: 0.1; hold: 0.3;', typewriterTarget( [ 'abc', 'xy' ] ) ],
+        [ 'typewriter', 'effect: typewriter; trigger: hover; loop: true; typeSpeed: 0.1; hold: 0.3;', typewriterTarget( [ 'abc', 'xy' ] ) ],
+        [ 'rotate', 'effect: rotate; style: letters; trigger: load; loop: true; duration: 0.4; hold: 0.3; width: auto;', rotateTarget( [ 'alpha', 'beta' ] ) ],
+        [ 'rotate', 'effect: rotate; style: clip; trigger: load; loop: true; duration: 0.4; hold: 0.3; width: auto;', rotateTarget( [ 'alpha', 'beta' ] ) ],
+        [ 'split', 'effect: split; style: flip; by: chars; trigger: load; duration: 0.4;', splitTarget( 'one two' ) ],
+        [ 'split', 'effect: split; style: rise; by: words; trigger: hover; duration: 0.4;', splitTarget( 'one two' ) ],
+        [ 'highlight', 'effect: highlight; trigger: load; loop: true; duration: 0.4;', highlightTarget( 'words' ) ],
+        [ 'highlight', 'effect: highlight; trigger: load; loop: true; duration: 0.4;', markerTarget( 'words' ) ],
+        [ 'gradient', 'effect: gradient; trigger: load; loop: true; duration: 1;', gradientTarget( 'Glow' ) ],
+    ];
+    // An element whose style Anime emptied may keep an empty attribute: that is no style.
+    const plain = ( html ) => html.replace( / style=""/g, '' );
+    for ( const [ effect, attr, target ] of cases ) {
+        const label = `${ effect } (${ attr.match( /trigger: (\w+)/ )[ 1 ] }${ /style: (\S+);/.test( attr ) ? ', ' + attr.match( /style: ([\w-]+)/ )[ 1 ] : '' })`;
+        const page = await fresh();
+        await setup( page, widget( effect, attr, target, { cycling: 'rotate' === effect } ) );
+        await page.evaluate( () => {
+            // The kit's scroll module adds its own resize listener with the first scene and keeps it:
+            // let it, so the count below is the runtime's own.
+            window.kit.scene( { trigger: $( '#stage' ), start: 'top bottom' } ).kill();
+            window.resizeListeners = 0;
+            const add = window.addEventListener.bind( window );
+            const remove = window.removeEventListener.bind( window );
+            window.addEventListener = ( t, ...a ) => { if ( 'resize' === t ) window.resizeListeners++; return add( t, ...a ); };
+            window.removeEventListener = ( t, ...a ) => { if ( 'resize' === t ) window.resizeListeners--; return remove( t, ...a ); };
+        } );
+        const before = plain( await page.evaluate( () => $( '#stage' ).innerHTML ) );
+        await startAt( page );
+        await frames( page, 2 );
+        if ( /hover/.test( attr ) ) await fire( page, 'mouseenter' );
+        await step( page, 0.7 );
+        await endAt( page );
+        const after = plain( await page.evaluate( () => $( '#stage' ).innerHTML ) );
+        ok( before === after, `${ label }: the markup is back as PHP printed it\n${ before }\n${ after }` );
+        // Nothing carries on: no timer rewrites it, the pointer does nothing, no scroll watcher is left.
+        await step( page, 5 );
+        await fire( page, 'mouseenter' );
+        await step( page, 1 );
+        ok( before === plain( await page.evaluate( () => $( '#stage' ).innerHTML ) ), `${ label }: nothing writes to it afterwards` );
+        ok( 0 === ( await page.evaluate( () => window.kit.allScenes().length ) ), `${ label }: no scroll watcher left` );
+        ok( 0 === ( await page.evaluate( () => window.resizeListeners ) ), `${ label }: no resize listener left` );
+        await page.ctx.close();
+    }
+    return fresh();
+} );
+
+/** The Animated Text chunk, watched from here. */
+function animatedTextFetches( page ) {
+    if ( ! page.animatedTextFetches ) {
+        page.animatedTextFetches = [];
+        page.on( 'requestfinished', ( r ) => {
+            if ( /engine\/animated-text\.js/.test( r.url() ) ) page.animatedTextFetches.push( r.url() );
+        } );
+    }
+    return page.animatedTextFetches;
+}
+
+test( 'Engine: the Animated Text chunk loads only on a page that has the widget, and starts it', async () => {
+    const page = await fresh();
+    await setup( page, '<div class="box" id="e" data-nm-motion="from: {x: 100}; duration: 0.5; ease: \'linear\'"></div>' );
+    const loaded = animatedTextFetches( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await page.waitForTimeout( 300 );
+    ok( 0 === loaded.length, 'nothing fetched without the widget: ' + loaded.join( ', ' ) );
+    await page.evaluate( ( html ) => window.stage( html ), widget( 'typewriter', 'effect: typewriter; trigger: load; loop: true; typeSpeed: 0.1;', typewriterTarget( [ 'abc', 'xy' ] ) ) );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    for ( let i = 0; i < 100 && ! loaded.length; i++ ) await page.waitForTimeout( 50 );
+    await page.waitForTimeout( 100 ); // the import has resolved: let init() run
+    await frames( page, 1 );
+    ok( 1 === loaded.length, 'fetched once the widget is there: ' + loaded.join( ', ' ) );
+    ok( '' === await typedText( page ), 'and the widget started (blank, waiting to type)' );
+    await step( page, 0.25 );
+    ok( 'ab' === await typedText( page ), `typing (${ await typedText( page ) })` );
+    // The editor's way: a re-rendered element is torn down and started again, without stacking.
+    await page.evaluate( () => { window.novaMotion.engine.destroyScoped( $( '#stage' ) ); } );
+    ok( 'abc' === await typedText( page ), 'torn down: the printed line is back' );
     return page;
 } );
 

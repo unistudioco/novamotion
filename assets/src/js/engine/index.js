@@ -17,8 +17,9 @@
  *   data-nm-velocity-skew     Velocity Skew        engine/velocity.js
  *   data-nm-scroll            Scroll Effects       engine/scroll-effects.js
  *   data-nm-draw              SVG Draw             engine/draw.js
+ *   data-nm-animated-text     Animated Text widget engine/animated-text.js
  *
- * Mouse, Velocity Skew, Scroll Effects and SVG Draw are imported only when a page has their attribute
+ * Mouse, Velocity Skew, Scroll Effects, SVG Draw and Animated Text are imported only when a page has their attribute
  * (lazyType()): a separate chunk, so a page without them never downloads it.
  *
  * Extensions (NovaMotion Pro, other plugins) add their own types with
@@ -65,7 +66,7 @@ const types = [];
  *                                    entrances follow (40); SVG Draw (45, it only
  *                                    touches the shapes' strokes, no transform
  *                                    layer: Pro's scrubbed draw registers beside
- *                                    it); Scroll Effects (55),
+ *                                    it); Animated Text (46, its own inner spans); Scroll Effects (55),
  *                                    below Pro's scroll types (60, 70); loops (80),
  *                                    then Mouse (90) and Velocity Skew (95).
  * @param {boolean}  [type.scoped]    Also started inside a re-rendered subtree
@@ -159,6 +160,11 @@ registerType( 'velocity', { ...lazyType( '[data-nm-velocity-skew]', () => import
 // Scroll Effects: scoped by default for now; the canvas gate (Live Preview, D-45) is added with the panel work.
 // SVG Draw: strokes are held off the path until the first pass, so the hold waits for this chunk.
 registerType( 'draw', { ...lazyType( '[data-nm-draw]', () => import( './draw.js' ) ), order: 45, hold: true } );
+// Animated Text: acts only on the spans inside its own widget (never a transform
+// layer of the widget element), so it sits beside SVG Draw, after the entrances
+// (40) have posed the wrapper and before interactions (50). It keeps no hold: the
+// widget prints its finished text, which stays readable until the chunk runs.
+registerType( 'animated-text', { ...lazyType( '[data-nm-animated-text]', () => import( './animated-text.js' ) ), order: 46 } );
 registerType( 'scroll-effects', { ...lazyType( '[data-nm-scroll]', () => import( './scroll-effects.js' ) ), order: 55 } );
 
 /** Run one type, so one broken type never stops the others. */
