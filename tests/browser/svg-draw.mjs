@@ -56,8 +56,13 @@ async function run( browser, id, { wait = 4500, ctx = {}, before, scroll } = {} 
 	await p.waitForTimeout( 2200 );
 	if ( scroll ) await scroll( p );
 	await p.waitForTimeout( wait );
-	const fr = await p.evaluate( () => window.__f );
+	const all = await p.evaluate( () => window.__f );
 	await c.close();
+	// The recorder starts at document start: on a slow page its first frames
+	// come before the SVGs are parsed. Nothing of a drawing can show there, so
+	// the frames start once every one the page ends with exists.
+	const ids = Object.keys( all[ all.length - 1 ].e );
+	const fr = all.slice( Math.max( 0, all.findIndex( ( f ) => ids.every( ( id ) => f.e[ id ] ) ) ) );
 	return { fr, logs };
 }
 
