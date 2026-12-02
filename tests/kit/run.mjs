@@ -173,9 +173,14 @@ test( 'ease: NovaMotion words are the curves Motion always used', async () => {
 test( 'defaults: 0.4 s with out(4)', async () => {
     const page = await fresh();
     await setup( page, '<div class="box" id="b"></div>' );
-    await page.evaluate( () => void window.kit.to( '#b', { x: 100 } ) );
+    await page.evaluate( () => { window.anim = window.kit.to( '#b', { x: 100 } ); } );
     await step( page, 0.2 );
-    near( await page.evaluate( () => tx( '#b' ) ), 100 * ( 1 - Math.pow( 0.5, 4 ) ), 0.6, 'x at 0.2 s' );
+    // The animation starts on the next frame, so at "0.2 s" its own clock can be
+    // a few ms either side (Q-082): check the curve at the time it reports.
+    const at = await page.evaluate( () => ( { x: tx( '#b' ), t: window.anim.currentTime, d: window.anim.duration } ) );
+    near( at.d, 0.4, 1e-9, 'duration 0.4 s by default' );
+    near( at.t, 0.2, 0.034, 'about 0.2 s in (within two frames)' );
+    near( at.x, 100 * ( 1 - Math.pow( 1 - at.t / 0.4, 4 ) ), 0.6, `x follows out(4) at ${ at.t } s` );
     await step( page, 0.25 );
     near( await page.evaluate( () => tx( '#b' ) ), 100, 0.01, 'x at the end' );
     return page;
@@ -548,11 +553,22 @@ test( 'split: narrowing the element re-splits and re-runs the effect on fresh pi
         window.runs = 0;
         window.kit.splitText( $( '#p' ), { type: 'words', mask: 'lines' } ).effect( () => { window.runs++; } );
     } );
-    await frames( page, 3 );
-    const before = await page.evaluate( () => ( { runs: window.runs, lines: document.querySelectorAll( '#p .nm-split-line' ).length } ) );
+    // The first split waits for document.fonts.ready and a re-split for the
+    // browser's ResizeObserver, then Anime's 150 ms debounce: the observer is
+    // delivered on real frames, the debounce on the paused clock. So let real
+    // frames through and step the clock until each has happened (Q-057).
+    const read = () => page.evaluate( () => ( { runs: window.runs, lines: document.querySelectorAll( '#p .nm-split-line' ).length } ) );
+    const until = async ( done ) => {
+        for ( let i = 0; i < 20 && ! done( await read() ); i++ ) {
+            await realFrames( page );
+            await step( page, 0.2 );
+        }
+        return read();
+    };
+    const before = await until( ( r ) => r.runs > 0 && r.lines > 0 );
+    ok( before.runs > 0, 'the first split ran' );
     await page.evaluate( () => { $( '#p' ).style.width = '200px'; } );
-    await step( page, 1 );
-    const after = await page.evaluate( () => ( { runs: window.runs, lines: document.querySelectorAll( '#p .nm-split-line' ).length } ) );
+    const after = await until( ( r ) => r.runs > before.runs );
     ok( after.lines > before.lines, `more lines when narrower (${ before.lines } → ${ after.lines })` );
     ok( after.runs > before.runs, `effect re-ran (${ before.runs } → ${ after.runs })` );
     return page;
