@@ -81,11 +81,19 @@ export async function launch( options = {} ) {
 
 // ── cleanup registry ────────────────────────────────────────────────────────
 const pages = new Set();
+const restores = []; // [ name, original JSON | null ] of every option overrideOption() changed
 let session = null; // { token, logged, auth }
 let cleaned = false;
 
 /** Delete every throw-away page and destroy the session this run made (only that token). Idempotent. */
 export function cleanup() {
+	while ( restores.length ) {
+		const [ name, original ] = restores.pop();
+		try {
+			if ( null === original ) wp( 'option', 'delete', name );
+			else wp( 'option', 'update', name, original, '--format=json' );
+		} catch ( e ) { console.error( `cleanup: could not restore the option ${ name }: ${ e.message.split( '\n' )[ 0 ] }` ); }
+	}
 	for ( const id of [ ...pages ] ) {
 		try { wp( 'post', 'delete', id, '--force' ); pages.delete( id ); } catch ( e ) { console.error( `cleanup: could not delete page ${ id }: ${ e.message.split( '\n' )[ 0 ] }` ); }
 	}
@@ -97,8 +105,22 @@ export function cleanup() {
 	}
 	cleaned = true;
 }
-process.on( 'exit', () => { if ( pages.size || session ) cleanup(); } );
+process.on( 'exit', () => { if ( pages.size || session || restores.length ) cleanup(); } );
 for ( const sig of [ 'SIGINT', 'SIGTERM' ] ) process.on( sig, () => { cleanup(); process.exit( 130 ); } );
+
+/**
+ * Set a site option for this run only; cleanup() puts back what was there (or deletes the option
+ * if there was none). `change` is the new value, or a function of the current one (null when
+ * unset) that returns it. For a test that needs a setting the site owner may have changed, e.g. the
+ * site-wide smooth scrolling, which loads the frontend in <head> on every page.
+ */
+export function overrideOption( name, change ) {
+	let original = null;
+	try { original = wp( 'option', 'get', name, '--format=json' ); } catch ( e ) { /* not set */ }
+	restores.push( [ name, original ] );
+	const value = 'function' === typeof change ? change( null === original ? null : JSON.parse( original ) ) : change;
+	wp( 'option', 'update', name, JSON.stringify( value ), '--format=json' );
+}
 
 function makeSession() {
 	const out = wp( 'eval', '$exp = time() + 7200; $token = WP_Session_Tokens::get_instance( 1 )->create( $exp ); echo wp_json_encode( array( "token" => $token, "logged" => wp_generate_auth_cookie( 1, $exp, "logged_in", $token ), "auth" => wp_generate_auth_cookie( 1, $exp, "auth", $token ), "ln" => LOGGED_IN_COOKIE, "an" => AUTH_COOKIE ) );' );

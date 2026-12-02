@@ -16,9 +16,10 @@
  * Tests: entrances play (one preset per free group + Split Text); no flash for entrances and
  * Animated Text (each with a control run that must count flash frames); reduced motion; "Turn
  * off on mobile"; Timeline order; Scroll Effects (D-66: Vertical at speed 1 = 100 px per pass);
- * Sticky; Hover; Animated Text's five effects. Each: no console errors.
+ * Sticky; Hover; Animated Text's five effects; Animated Text never shown without its stylesheet
+ * (slow CSS, slowed CPU, with a control). Each: no console errors.
  */
-import { launch, login, tempPage, cleanup, watchFlash, readFlash } from './lib.mjs';
+import { wp, launch, login, tempPage, cleanup, overrideOption, watchFlash, readFlash } from './lib.mjs';
 
 let failed = 0;
 const ok = ( cond, what, extra = '' ) => {
@@ -482,6 +483,89 @@ test( '9. Animated Text: each of the five effects animates', async ( browser ) =
 	ok( /^0(,0)*$/.test( lastOf( sig[ 'a-h' ] )[ 1 ] ), 'highlight: the shape ends fully drawn (dash offset 0)', lastOf( sig[ 'a-h' ] )[ 1 ] );
 	noErrors( v.logs, 'Animated Text' );
 	await v.close();
+} );
+
+// ── Animated Text: never seen without its stylesheet ───────────────────────
+// What the widget's layout needs is in frontend.css. A stylesheet that reaches the page after the
+// widget (the footer, on a long page) leaves Rotating Words' words stacked, the Highlight shape
+// 400 px tall, until it arrives. --nm-animated-text-g1 is set on :root by that stylesheet only,
+// so a frame where an Animated Text exists and the variable is empty shows the widget unstyled.
+const STYLED_PROBE = `(()=>{window.__at=[];const t0=performance.now();const tick=()=>{
+	const el=document.querySelector('[data-nm-animated-text]');
+	if(el){const hl=document.querySelector('.nm-animated-text__shape');
+		window.__at.push({t:Math.round(performance.now()-t0),css:''!==getComputedStyle(document.documentElement).getPropertyValue('--nm-animated-text-g1').trim(),shapeH:hl?Math.round(hl.getBoundingClientRect().height):0});}
+	requestAnimationFrame(tick);};requestAnimationFrame(tick);})();`;
+
+// The control: take the stylesheet link out where the page prints it and add it back once the page is parsed,
+// so the stylesheet is requested where the old footer link was (after the widget), not before.
+const STYLE_AT_END = `(()=>{const hrefs=[];
+	new MutationObserver((ms)=>{for(const m of ms)for(const n of m.addedNodes)if('novamotion-frontend-css'===n.id){hrefs.push(n.href);n.remove();}}).observe(document,{childList:true,subtree:true});
+	document.addEventListener('DOMContentLoaded',()=>hrefs.forEach((h)=>{const l=document.createElement('link');l.rel='stylesheet';l.href=h;document.body.append(l);}));})();`;
+
+/**
+ * Load a page the way a slow visitor gets it (CPU slowed 6x, the stylesheet 1.5 s late) and count
+ * the frames that show an Animated Text without its stylesheet. `control` moves the stylesheet to
+ * the end of the page (STYLE_AT_END).
+ */
+async function slowLoad( browser, url, control = false ) {
+	const v = await visit( browser, url, { before: async ( p ) => {
+		await ( await p.context().newCDPSession( p ) ).send( 'Emulation.setCPUThrottlingRate', { rate: 6 } );
+		await p.route( /frontend[^/]*\.css/, async ( r ) => {
+			await new Promise( ( done ) => setTimeout( done, 1500 ) );
+			await r.continue();
+		} );
+		if ( control ) await p.addInitScript( STYLE_AT_END );
+		await p.addInitScript( STYLED_PROBE );
+	}, after: async ( p ) => {
+		await p.waitForTimeout( 5000 );
+	} } );
+	const frames = await v.p.evaluate( () => window.__at );
+	const bare = frames.filter( ( f ) => ! f.css );
+	await v.close();
+	return { logs: v.logs, frames: frames.length, bare: bare.length, tallest: Math.max( 0, ...bare.map( ( f ) => f.shapeH ) ) };
+}
+
+const STYLE_LINK = /<link[^>]*id=['"]novamotion-frontend-css['"][^>]*>/g;
+const styleLinks = ( html ) => ( { count: ( html.match( STYLE_LINK ) || [] ).length, inHead: ( html.split( '</head>' )[ 0 ].match( STYLE_LINK ) || [] ).length } );
+const WIDGET_MARKUP = /<div[^>]* data-nm-animated-text=/;
+
+test( '10. Animated Text is never shown without its stylesheet (slow CSS, slow CPU; control: stylesheet added after the page is parsed)', async ( browser ) => {
+	// A site-wide feature puts the stylesheet in <head> on every page, which would hide what is measured.
+	overrideOption( 'novamotion_settings', ( s ) => Object.assign( {}, s, { smooth_scroll: false, smooth_anchors: false } ) );
+	const T = { smart_trigger: 'load' };
+	const own = tempPage( [ 'typewriter', 'rotate', 'split', 'highlight', 'gradient' ].map( ( e ) => atext( 'u-' + e, e, T ) ), 'NM frontend animated text styled' );
+	// A widget the page's own data does not name, rendered while the body prints: what a template, a popup or a header shows.
+	// Elementor Free's [elementor-element] shortcode (its element cache) renders a widget from its data.
+	const key = wp( 'eval', 'echo apply_filters( "elementor/element_cache/unique_id", "" );' ).split( /\s+/ ).pop();
+	const embedded = ( e ) => `[elementor-element k="${ key }" data="${ Buffer.from( JSON.stringify( atext( 'v-' + e, e, T ) ) ).toString( 'base64' ) }"]`;
+	const host = tempPage( [ widget( 'host', 'text-editor', { editor: '<p>' + embedded( 'rotate' ) + '</p><p>' + embedded( 'highlight' ) + '</p>' } ) ], 'NM frontend animated text host' );
+	const plain = tempPage( [ heading( 'plain-h', reveal( 'fade-up' ) ) ], 'NM frontend animated text none' );
+
+	const c = await browser.newContext();
+	await login( c );
+	const html = {};
+	for ( const [ k, pg ] of Object.entries( { own, host, plain } ) ) html[ k ] = await ( await c.request.get( pg.url ) ).text();
+	await c.close();
+
+	const links = Object.fromEntries( Object.entries( html ).map( ( [ k, h ] ) => [ k, styleLinks( h ) ] ) );
+	ok( WIDGET_MARKUP.test( html.own ) && WIDGET_MARKUP.test( html.host ), 'both pages print the widget' );
+	ok( ! /"widgetType"\s*:\s*"nm-animated-text"/.test( JSON.stringify( wp( 'post', 'meta', 'get', host.id, '_elementor_data' ) ) ), 'the second page\'s own data does not name the widget' );
+	ok( 1 === links.own.count && 1 === links.own.inHead, 'a page with the widget in its own data: the stylesheet once, in <head>', JSON.stringify( links.own ) );
+	ok( 1 === links.host.count && 0 === links.host.inHead && html.host.search( STYLE_LINK ) < html.host.search( WIDGET_MARKUP ), 'a widget from a template: the stylesheet once, in the body, before the widget', JSON.stringify( links.host ) );
+	ok( 0 === links.plain.inHead, 'a page with motion but no Animated Text: nothing added to <head>', JSON.stringify( links.plain ) );
+
+	const res = {};
+	res.own = await slowLoad( browser, own.url );
+	res.ownControl = await slowLoad( browser, own.url, true );
+	res.host = await slowLoad( browser, host.url );
+	res.hostControl = await slowLoad( browser, host.url, true );
+	for ( const [ k, r ] of Object.entries( res ) ) info( `${ k }: ${ r.bare }/${ r.frames } frames with the widget and no stylesheet (tallest unstyled Highlight shape ${ r.tallest } px)` );
+	for ( const k of [ 'own', 'host' ] ) {
+		ok( res[ k ].frames > 30, `${ k }: the probe saw the widget on ${ res[ k ].frames } frames`, JSON.stringify( res[ k ] ) );
+		ok( 0 === res[ k ].bare, `${ k }: no frame shows the widget without its stylesheet (${ res[ k ].bare })`, JSON.stringify( res[ k ] ) );
+		ok( res[ k + 'Control' ].bare > 0, `${ k }: control (stylesheet added after parsing) counts unstyled frames (${ res[ k + 'Control' ].bare })`, JSON.stringify( res[ k + 'Control' ] ) );
+		noErrors( res[ k ].logs, k );
+	}
 } );
 
 // ── run ─────────────────────────────────────────────────────────────────────

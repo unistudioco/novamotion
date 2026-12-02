@@ -13,12 +13,16 @@
  *     value, with the defaults and with edited values;
  *   - every text control is escaped; a typed <br> and a new line are one break;
  *   - html_tag is a whitelist; a link is escaped and never carries javascript:;
- *   - no name from the source plugin reaches the output.
+ *   - no name from the source plugin reaches the output;
+ *   - the stylesheet is in <head> on a page whose data holds the widget and nowhere else, and is
+ *     printed in place, once, for a widget that renders after <head> without it.
  *
  * @package NovaMotion
  */
 
+use NovaMotion\Elementor\Module;
 use NovaMotion\Elementor\Widgets\AnimatedText;
+use NovaMotion\Support\Assets;
 use NovaMotion\Elementor\Widgets\Registrar;
 
 defined( 'ABSPATH' ) || exit;
@@ -447,6 +451,77 @@ foreach ( array( 'typewriter', 'split', 'highlight', 'rotate', 'gradient' ) as $
 		novamotion_at_has( novamotion_at_config( $written ), 'effect: ' . $effect . '; trigger: ' . $trigger . ';', "$effect on $trigger: the config starts with the canonical text the hold matches" );
 	}
 }
+
+
+// The stylesheet: the widget's layout is in it, so it must not arrive after the widget (Q-085).
+$novamotion_reset_style = static function (): void {
+	wp_dequeue_style( Assets::FRONTEND );
+	wp_dequeue_script( Assets::FRONTEND );
+	wp_styles()->done = array_values( array_diff( wp_styles()->done, array( Assets::FRONTEND ) ) );
+};
+
+// In place: a page whose <head> is already printed, and a widget the page's data does not name.
+$novamotion_reset_style();
+$html = novamotion_at_render( array( 'effect' => 'rotate' ) );
+novamotion_at_has( $html, 'novamotion-frontend-css', 'before wp_head ran (a feed, REST, the editor\'s AJAX render): no stylesheet link in the output', false );
+
+// As if the page's <head> had printed (running wp_head itself would print the whole head).
+$novamotion_head_ran              = $GLOBALS['wp_actions']['wp_head'] ?? 0;
+$GLOBALS['wp_actions']['wp_head'] = 1;
+$novamotion_reset_style();
+
+$html = novamotion_at_render( array( 'effect' => 'rotate' ) );
+novamotion_at_eq( substr_count( $html, "id='novamotion-frontend-css'" ), 1, 'after wp_head, the stylesheet is printed once, in the widget\'s output' );
+novamotion_at_eq( strpos( $html, "id='novamotion-frontend-css'" ) < strpos( $html, 'data-nm-animated-text' ), true, 'and before the widget\'s markup' );
+novamotion_at_eq( wp_style_is( Assets::FRONTEND, 'done' ), true, 'WordPress counts it printed, so the footer does not print it again' );
+novamotion_at_has( novamotion_at_render( array( 'effect' => 'highlight' ) ), 'novamotion-frontend-css', 'a second widget does not print it again', false );
+$novamotion_reset_style();
+
+// The page's own data: the stylesheet is enqueued at wp_enqueue_scripts only when the data names the widget.
+$novamotion_data = '';
+add_filter(
+	'get_post_metadata',
+	static function ( $value, $post_id, $key ) use ( &$novamotion_data ) {
+		return ( 987654 === (int) $post_id && '_elementor_data' === $key ) ? array( $novamotion_data ) : $value;
+	},
+	10,
+	3
+);
+$novamotion_main = $GLOBALS['wp_query'];
+$GLOBALS['wp_query']                     = new WP_Query();
+$GLOBALS['wp_query']->is_page           = true;
+$GLOBALS['wp_query']->is_singular        = true;
+$GLOBALS['wp_query']->queried_object_id  = 987654;
+$GLOBALS['wp_query']->queried_object     = new WP_Post( (object) array( 'ID' => 987654 ) );
+
+foreach (
+	array(
+		'the widget in the page\'s data'         => array( '[{"id":"a1","elType":"widget","widgetType":"nm-animated-text","settings":[]}]', true ),
+		'the widget inside a container'          => array( '[{"id":"c1","elType":"container","elements":[{"id":"a1","elType":"widget", "widgetType" : "nm-animated-text","settings":[]}]}]', true ),
+		'another widget'                         => array( '[{"id":"a1","elType":"widget","widgetType":"heading","settings":{"title":"nm-animated-text"}}]', false ),
+		'no Elementor data'                      => array( '', false ),
+	) as $what => list( $novamotion_data, $want )
+) {
+	$novamotion_reset_style();
+	Module::enqueue_widget_style();
+	novamotion_at_eq( wp_style_is( Assets::FRONTEND, 'enqueued' ), $want, "$what: the stylesheet is " . ( $want ? '' : 'not ' ) . 'enqueued' );
+	novamotion_at_eq( wp_script_is( Assets::FRONTEND, 'enqueued' ), false, "$what: the script is never enqueued here (it stays a footer module)" );
+}
+
+$GLOBALS['wp_query']->is_singular = false;
+$novamotion_data                  = '[{"id":"a1","elType":"widget","widgetType":"nm-animated-text","settings":[]}]';
+$novamotion_reset_style();
+Module::enqueue_widget_style();
+novamotion_at_eq( wp_style_is( Assets::FRONTEND, 'enqueued' ), false, 'an archive or the home page: nothing enqueued' );
+
+$GLOBALS['wp_query'] = $novamotion_main;
+if ( 0 === $novamotion_head_ran ) {
+	unset( $GLOBALS['wp_actions']['wp_head'] );
+} else {
+	$GLOBALS['wp_actions']['wp_head'] = $novamotion_head_ran;
+}
+$novamotion_reset_style();
+novamotion_at_eq( false !== has_action( 'wp_enqueue_scripts', array( Module::class, 'enqueue_widget_style' ) ), true, 'enqueue_widget_style runs at wp_enqueue_scripts' );
 
 echo "Animated Text: {$GLOBALS['novamotion_ran']} checks, {$GLOBALS['novamotion_failed']} failed\n";
 

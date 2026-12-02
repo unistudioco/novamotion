@@ -31,6 +31,7 @@ namespace NovaMotion\Elementor\Widgets;
 use Elementor\Controls_Manager;
 use Elementor\Group_Control_Text_Shadow;
 use Elementor\Group_Control_Typography;
+use NovaMotion\Elementor\Module;
 use NovaMotion\Support\ElementorContext;
 
 defined( 'ABSPATH' ) || exit;
@@ -1216,6 +1217,9 @@ final class AnimatedText extends \Elementor\Widget_Base {
 			}
 			return;
 		}
+
+		// Its layout is in the frontend stylesheet: see Module::print_style_in_place().
+		Module::print_style_in_place();
 
 		$tag   = $this->safe_tag( (string) ( $settings['html_tag'] ?? 'h2' ) );
 		$whole = 'all' === ( $settings['apply_to'] ?? 'animated' ) && in_array( $effect, array( 'split', 'gradient' ), true );

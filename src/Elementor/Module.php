@@ -98,6 +98,7 @@ final class Module {
 		add_action( 'elementor/element/container/section_layout/after_section_end', array( self::class, 'register_controls' ) );
 		add_action( 'elementor/frontend/before_render', array( self::class, 'apply_attributes' ) );
 		add_action( 'wp_enqueue_scripts', array( self::class, 'register_frontend' ) );
+		add_action( 'wp_enqueue_scripts', array( self::class, 'enqueue_widget_style' ), 20 );
 		add_filter( 'elementor/frontend/the_content', array( self::class, 'scan_content' ) );
 
 		Registrar::register();
@@ -486,6 +487,68 @@ final class Module {
 		 * enqueues its own runtime here, depending on `novamotion-frontend`.
 		 */
 		do_action( 'novamotion_enqueue_frontend' );
+	}
+
+	/**
+	 * Put the frontend stylesheet in <head> on a page that has an Animated
+	 * Text widget.
+	 *
+	 * The widget's own layout lives in that stylesheet (Rotating Words' stacked
+	 * words, the Highlight shape's box, the Typewriter's cursor), and the
+	 * widget prints its words complete. A stylesheet enqueued while the widget
+	 * renders is printed in the footer, so on a long page or a slow connection
+	 * the raw markup showed first and then jumped. Elementor's own way
+	 * (`get_style_depends()`) does not help here: it saves the handles into the
+	 * page's meta when the page is saved or first viewed, so a page saved before
+	 * this plugin knew the handle would keep the footer link until it was saved
+	 * again.
+	 *
+	 * So the page's stored data says it: at `wp_enqueue_scripts`, on a single
+	 * Elementor page whose data holds the widget, only the stylesheet is
+	 * enqueued (the script stays a footer module and loads when the widget
+	 * renders). A page without the widget loads nothing here. The widget
+	 * markup that is not in the page's own data (a template, a popup, a
+	 * header) is covered by print_style_in_place().
+	 */
+	public static function enqueue_widget_style(): void {
+		if ( is_admin() || ! is_singular() || ElementorContext::is_editor_canvas() ) {
+			return;
+		}
+
+		$data = get_post_meta( get_queried_object_id(), '_elementor_data', true );
+
+		if ( ! is_string( $data ) || 1 !== preg_match( '/"widgetType"\\s*:\\s*"nm-animated-text"/', $data ) ) {
+			return;
+		}
+
+		self::register_frontend();
+		wp_enqueue_style( Assets::FRONTEND );
+	}
+
+	/**
+	 * Print the frontend stylesheet right before an Animated Text widget when
+	 * it is not on the page yet.
+	 *
+	 * The fallback for what enqueue_widget_style() cannot see: the widget in a
+	 * template, a popup or a header and footer, or a page whose first render
+	 * ran after `wp_head`. A stylesheet link inside the body holds back
+	 * everything after it until it is loaded, so the widget never shows
+	 * without its layout; WordPress marks the handle printed, so the footer
+	 * does not print it a second time. Nothing happens once the stylesheet is
+	 * in <head>, outside a page (a feed, a REST response, the editor's own
+	 * AJAX render: `wp_head` never ran) and in the editor canvas, where the
+	 * canvas enqueues it itself (EditorAssets).
+	 */
+	public static function print_style_in_place(): void {
+		if ( ! did_action( 'wp_head' ) || did_action( 'wp_footer' ) || ElementorContext::is_editor_canvas() ) {
+			return;
+		}
+
+		self::register_frontend();
+
+		if ( ! wp_style_is( Assets::FRONTEND, 'done' ) ) {
+			wp_print_styles( Assets::FRONTEND );
+		}
 	}
 
 	/**
