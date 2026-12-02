@@ -65,10 +65,9 @@
 
 /* Header: the mark, the name and what this is; Get Pro and Save on the right. */
 .nm-admin .nm-shead { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 8px 0 22px; }
-.nm-admin .nm-shead-t { display: flex; gap: 14px; min-width: 0; }
+.nm-admin .nm-shead-t { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .nm-admin .nm-shead h2 { font-size: 22px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; }
-.nm-admin .nm-shead p { color: var(--nm-admin-muted); font-size: 13.5px; margin-top: 2px; max-width: 52ch; }
-.nm-admin .nm-smark { width: 48px; height: 48px; display: block; flex: none; line-height: 0; }
+.nm-admin .nm-smark { width: 34px; height: 34px; display: block; flex: none; line-height: 0; }
 .nm-admin .nm-smark .nm-logo { display: block; width: 100%; height: 100%; }
 .nm-admin .nm-shead-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 @media ( min-width: 783px ) { .nm-admin .nm-shead-acts { flex: none; flex-wrap: nowrap; } }
@@ -123,7 +122,7 @@
 .nm-admin .nm-pro-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 .nm-admin .nm-admin-wrap .nm-pro-btn { border: 1.5px solid transparent; background: linear-gradient(var(--nm-admin-surface), var(--nm-admin-surface)) padding-box, linear-gradient(100deg, #f08a3c, #e0559a 40%, #8b6cf0 72%, #2065f5) border-box; box-shadow: 0 1px 2px rgb(29 25 25 / .06), 0 4px 14px -8px rgb(224 85 154 / .55); transition: box-shadow .15s ease; }
 .nm-admin .nm-admin-wrap .nm-pro-btn:hover { box-shadow: 0 1px 2px rgb(29 25 25 / .06), 0 6px 18px -8px rgb(139 108 240 / .7); filter: none; }
-.nm-admin .nm-pro-spark .nm-ic { fill: url(#nm-pro-grad); }
+.nm-admin .nm-pro-crown .nm-ic { fill: url(#nm-pro-grad); }
 
 /* The notice: a toast at the bottom of the window, in a live region. */
 .nm-admin .nm-toasts { position: fixed; z-index: 100000; inset-inline: 16px; bottom: 24px; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }

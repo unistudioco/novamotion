@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-02T03:24:17+00:00\n"
+"POT-Creation-Date: 2026-12-02T05:35:50+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: novamotion\n"
@@ -60,14 +60,14 @@ msgid "Settings"
 msgstr ""
 
 #: src/Admin/ProLink.php:84
-#: assets/src/js/admin/view.js:47
+#: assets/src/js/admin/view.js:48
 #: assets/src/js/editor/panel.js:160
 msgid "Get Pro"
 msgstr ""
 
 #. translators: Accessibility text after a link that opens in a new browser tab.
 #: src/Admin/ProLink.php:86
-#: assets/src/js/admin/view.js:47
+#: assets/src/js/admin/view.js:48
 msgid "(opens in a new tab)"
 msgstr ""
 
@@ -1974,91 +1974,87 @@ msgstr ""
 msgid "The settings were not saved."
 msgstr ""
 
-#: assets/src/js/admin/view.js:85
+#: assets/src/js/admin/view.js:86
 msgid "Reset to defaults"
 msgstr ""
 
-#: assets/src/js/admin/view.js:97
-msgid "Site-wide options for smooth scrolling, anchor links and your data."
-msgstr ""
-
-#: assets/src/js/admin/view.js:102
+#: assets/src/js/admin/view.js:100
 msgid "Save changes"
 msgstr ""
 
-#: assets/src/js/admin/view.js:102
+#: assets/src/js/admin/view.js:100
 msgid "Saving…"
 msgstr ""
 
-#: assets/src/js/admin/view.js:117
+#: assets/src/js/admin/view.js:115
 msgid "Dismiss"
 msgstr ""
 
-#: assets/src/js/admin/view.js:123
+#: assets/src/js/admin/view.js:121
 msgid "Smooth scroll"
 msgstr ""
 
-#: assets/src/js/admin/view.js:124
+#: assets/src/js/admin/view.js:122
 msgid "Glide the page when visitors scroll with the wheel or trackpad, on every page of the site."
 msgstr ""
 
-#: assets/src/js/admin/view.js:125
+#: assets/src/js/admin/view.js:123
 msgid "Smooth scrolling"
 msgstr ""
 
-#: assets/src/js/admin/view.js:125
+#: assets/src/js/admin/view.js:123
 msgid "Off by default. Visitors who ask their device for reduced motion always get the normal scroll."
 msgstr ""
 
-#: assets/src/js/admin/view.js:126
+#: assets/src/js/admin/view.js:124
 msgid "Smoothness"
 msgstr ""
 
-#: assets/src/js/admin/view.js:126
+#: assets/src/js/admin/view.js:124
 msgid "From 1 (glides the longest) to 10 (most immediate). 5 is a good start."
 msgstr ""
 
-#: assets/src/js/admin/view.js:130
+#: assets/src/js/admin/view.js:128
 msgid "Smooth anchors"
 msgstr ""
 
-#: assets/src/js/admin/view.js:131
+#: assets/src/js/admin/view.js:129
 msgid "Links to a section of the same page (like #contact) glide there instead of jumping."
 msgstr ""
 
-#: assets/src/js/admin/view.js:132
+#: assets/src/js/admin/view.js:130
 msgid "Smooth anchor links"
 msgstr ""
 
-#: assets/src/js/admin/view.js:132
+#: assets/src/js/admin/view.js:130
 msgid "Off by default: it changes how every in-page link behaves."
 msgstr ""
 
-#: assets/src/js/admin/view.js:133
+#: assets/src/js/admin/view.js:131
 msgid "Stop offset"
 msgstr ""
 
-#: assets/src/js/admin/view.js:133
+#: assets/src/js/admin/view.js:131
 msgid "How far below the top of the window the page stops, so a sticky header does not cover the section. Leave empty to measure the header when the link is clicked. From 0 to 400."
 msgstr ""
 
-#: assets/src/js/admin/view.js:133
+#: assets/src/js/admin/view.js:131
 msgid "px"
 msgstr ""
 
-#: assets/src/js/admin/view.js:137
+#: assets/src/js/admin/view.js:135
 msgid "Data"
 msgstr ""
 
-#: assets/src/js/admin/view.js:138
+#: assets/src/js/admin/view.js:136
 msgid "What happens to NovaMotion’s data when you delete the plugin."
 msgstr ""
 
-#: assets/src/js/admin/view.js:139
+#: assets/src/js/admin/view.js:137
 msgid "Delete data on uninstall"
 msgstr ""
 
-#: assets/src/js/admin/view.js:139
+#: assets/src/js/admin/view.js:137
 msgid "Remove these settings when the plugin is deleted. The motion you added to your pages stays in Elementor either way."
 msgstr ""
 
