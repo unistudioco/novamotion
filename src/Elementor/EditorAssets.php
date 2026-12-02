@@ -14,6 +14,7 @@ use NovaMotion\Admin\ProLink;
 use NovaMotion\Spec;
 use NovaMotion\Support\Assets;
 use NovaMotion\Support\Easing;
+use NovaMotion\Support\Json;
 use NovaMotion\Support\Translations;
 
 defined( 'ABSPATH' ) || exit;
@@ -107,7 +108,7 @@ final class EditorAssets {
 		wp_set_script_translations( self::HANDLE, 'novamotion', NOVAMOTION_PATH . 'languages' );
 		wp_add_inline_script(
 			self::HANDLE,
-			'window.novaMotion=Object.assign(window.novaMotion||{},{config:' . self::config_json() . '});',
+			'window.novaMotion=Object.assign(window.novaMotion||{},{config:' . Json::object_for_script( self::config() ) . '});',
 			'before'
 		);
 	}
@@ -126,11 +127,9 @@ final class EditorAssets {
 		Assets::register( 'canvas', array( Assets::FRONTEND ) );
 		wp_enqueue_script( self::CANVAS );
 
-		$json = wp_json_encode( (object) self::canvas_config(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES );
-
 		wp_add_inline_script(
 			self::CANVAS,
-			'window.novaMotion=window.novaMotion||{};window.novaMotion.config=Object.assign(window.novaMotion.config||{},{canvas:' . ( is_string( $json ) ? $json : '{}' ) . '});',
+			'window.novaMotion=window.novaMotion||{};window.novaMotion.config=Object.assign(window.novaMotion.config||{},{canvas:' . Json::object_for_script( self::canvas_config() ) . '});',
 			'before'
 		);
 	}
@@ -313,14 +312,5 @@ final class EditorAssets {
 	 */
 	private static function array_or( mixed $filtered, array $fallback ): array {
 		return is_array( $filtered ) ? $filtered : $fallback;
-	}
-
-	/**
-	 * The config as a JSON object.
-	 */
-	private static function config_json(): string {
-		$json = wp_json_encode( (object) self::config(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES );
-
-		return is_string( $json ) ? $json : '{}';
 	}
 }

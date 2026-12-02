@@ -93,6 +93,29 @@ function novamotion_at_render( array $settings ): string {
 }
 
 /**
+ * The plain-text copy Elementor saves in post_content for a widget.
+ *
+ * @param array<string, mixed> $settings What the editor would have saved.
+ * @return string What render_plain_content() prints.
+ */
+function novamotion_at_plain( array $settings ): string {
+	$widget = new AnimatedText(
+		array(
+			'id'         => 'abc1236',
+			'elType'     => 'widget',
+			'widgetType' => 'nm-animated-text',
+			'settings'   => $settings,
+		),
+		array()
+	);
+
+	ob_start();
+	$widget->render_plain_content();
+
+	return (string) ob_get_clean();
+}
+
+/**
  * The value of the data-nm-animated-text attribute, decoded.
  *
  * @param string $html The widget's output.
@@ -340,6 +363,20 @@ novamotion_at_has( novamotion_at_render( array( 'effect' => 'highlight', 'highli
 novamotion_at_has( $novamotion_plain, 'Plainword', 'plain copy: keeps the words' );
 novamotion_at_has( $novamotion_plain, '<svg', 'plain copy: drops the inline svg', false );
 novamotion_at_has( $novamotion_plain, '<path', 'plain copy: and its paths', false );
+novamotion_at_eq( $novamotion_plain, '<h2>We build Plainword that grow.</h2>', 'plain copy: the sentence once (Before and After Text are the defaults), in the title tag, no classes' );
+
+// The cycling effects print the sentence twice in their markup (screen reader
+// copy, visual copy) and every word again: the plain copy holds it once.
+$novamotion_plain_in = array( 'before_text' => 'We build', 'rotating_text' => "websites\nmobile apps", 'after_text' => 'that grow.', 'html_tag' => 'p' );
+foreach ( array( 'typewriter', 'rotate' ) as $novamotion_plain_effect ) {
+	$novamotion_plain = novamotion_at_plain( array( 'effect' => $novamotion_plain_effect ) + $novamotion_plain_in );
+	novamotion_at_eq( $novamotion_plain, '<p>We build websites, mobile apps that grow.</p>', "plain copy ($novamotion_plain_effect): the sentence once, readable" );
+	novamotion_at_eq( substr_count( $novamotion_plain, 'websites' ), 1, "plain copy ($novamotion_plain_effect): each word once" );
+	novamotion_at_has( $novamotion_plain, 'nm-', "plain copy ($novamotion_plain_effect): none of NovaMotion's markup", false );
+}
+novamotion_at_eq( novamotion_at_plain( array( 'effect' => 'split', 'before_text' => 'a', 'animated_text' => "b<br>c", 'after_text' => '!', 'html_tag' => 'bogus' ) ), '<h2>a b c !</h2>', 'plain copy (split): one line, an unknown tag is h2' );
+novamotion_at_eq( novamotion_at_plain( array( 'effect' => 'split', 'before_text' => '', 'after_text' => '', 'animated_text' => '<b>x</b> & y' ) ), '<h2>&lt;b&gt;x&lt;/b&gt; &amp; y</h2>', 'plain copy: the text is escaped' );
+novamotion_at_eq( novamotion_at_plain( array( 'effect' => 'typewriter', 'before_text' => '', 'after_text' => '', 'rotating_text' => '' ) ), '', 'plain copy: an empty widget stores nothing' );
 novamotion_at_has( $html, '<span class="nm-animated-text__marker" aria-hidden="true"></span>', 'highlight: the marker is a plain element' );
 novamotion_at_has( $html, '<svg', 'highlight: and no svg', false );
 novamotion_at_has( $html, 'nm-animated-text__target--marker nm-animated-text__target--front', 'highlight: the marker in front when asked' );

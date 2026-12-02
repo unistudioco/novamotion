@@ -13,6 +13,7 @@ use Elementor\Controls_Manager;
 use NovaMotion\Elementor\Widgets\Registrar;
 use NovaMotion\Support\Assets;
 use NovaMotion\Support\ElementorContext;
+use NovaMotion\Support\Json;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -431,7 +432,7 @@ final class Module {
 
 		wp_add_inline_script(
 			$handle,
-			'window.novaMotion=Object.assign(window.novaMotion||{},{config:' . self::config_json( $config ) . '});',
+			'window.novaMotion=Object.assign(window.novaMotion||{},{config:' . Json::object_for_script( $config ) . '});',
 			'before'
 		);
 	}
@@ -549,18 +550,6 @@ final class Module {
 		if ( ! wp_style_is( Assets::FRONTEND, 'done' ) ) {
 			wp_print_styles( Assets::FRONTEND );
 		}
-	}
-
-	/**
-	 * The filtered config as a JSON object; '{}' if an extension returned
-	 * something that is not an array or cannot be encoded.
-	 *
-	 * @param mixed $config What the filter returned.
-	 */
-	private static function config_json( mixed $config ): string {
-		$json = is_array( $config ) ? wp_json_encode( (object) $config ) : false;
-
-		return is_string( $json ) ? $json : '{}';
 	}
 
 	/**

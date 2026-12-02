@@ -169,8 +169,9 @@ novamotion_hold_eq( novamotion_hold_class( array( 'nm_interaction_hidden_touch' 
 
 $css = SiteMotion::critical_css();
 novamotion_hold_eq( str_starts_with( $css, '@layer novamotion{' ), true, 'the critical rules stay in the novamotion layer' );
-novamotion_hold_eq( str_contains( $css, '@media (hover:hover){.nm-reveal-hidden:not(.nm-reveal-gated){opacity:0}' ), true, 'a plain hidden element hides where it can hover' );
-novamotion_hold_eq( str_contains( $css, '.nm-reveal-hidden.nm-reveal-touch:not(.nm-reveal-gated){opacity:0}' ), true, 'and on touch screens when asked' );
+novamotion_hold_eq( str_contains( $css, '@media (hover:hover){:is(.nm-motion-hold,[data-nm-started]) .nm-reveal-hidden:not(.nm-reveal-gated){opacity:0}' ), true, 'a plain hidden element hides where it can hover, while held or once the engine has started' );
+novamotion_hold_eq( str_contains( $css, ':is(.nm-motion-hold,[data-nm-started]) .nm-reveal-hidden.nm-reveal-touch:not(.nm-reveal-gated){opacity:0}' ), true, 'and on touch screens when asked' );
+novamotion_hold_eq( preg_match( '/(?:^|[{}])\.nm-reveal-hidden(?:\.nm-reveal-touch)?:not\(\.nm-reveal-gated\)\{/', $css ), 0, 'no plain hidden element hides unconditionally: with the engine never run it must show' );
 novamotion_hold_eq( str_contains( $css, '.nm-motion-hold .nm-reveal-gated,.nm-reveal-gated.nm-reveal-live{opacity:0}' ), true, 'a gated element hides while held and while live' );
 novamotion_hold_eq( str_contains( $css, '.nm-motion-hold .nm-reveal-gated.nm-reveal-touch,.nm-reveal-gated.nm-reveal-touch.nm-reveal-live{opacity:0}' ), true, 'a gated touch element likewise' );
 novamotion_hold_eq( str_contains( $css, '.nm-reveal-hidden:focus-within{opacity:1!important}' ), true, 'keyboard focus still shows it' );

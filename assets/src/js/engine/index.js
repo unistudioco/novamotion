@@ -189,6 +189,10 @@ function run( type, fn, root ) {
 export function initMotionEngine() {
     // data-nm-started: a hold script that runs late (delayed by an optimisation
     // plugin) must not hide the page again (Site\SiteMotion::hold_script()).
+    // It is also what keeps a Hidden Until Triggered element hidden once the
+    // hold is off (Site\SiteMotion::critical_css()), so it is set in the same
+    // synchronous step as the class comes off: no frame shows the element
+    // between the two.
     const lift = () => {
         document.documentElement.classList.remove( 'nm-motion-hold' );
         document.documentElement.setAttribute( 'data-nm-started', '' );

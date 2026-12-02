@@ -82,16 +82,35 @@ final class Assets {
 	}
 
 	/**
-	 * Vite builds ES modules.
+	 * Vite builds ES modules, so a handle's own `<script src>` becomes
+	 * `type="module"`.
+	 *
+	 * WordPress hands this filter everything it prints for the handle in one
+	 * string: the translations and `before` inline scripts, the `src` tag, then
+	 * the `after` inline scripts. Only the `src` tag is patched. The inline
+	 * ones (the config in `window.novaMotion`, the translations) stay classic
+	 * scripts: they run the moment the parser reaches them, so a classic
+	 * script that reads the config, NovaMotion Pro's among them, finds it
+	 * there. A module script, inline ones too, waits until the page is parsed.
 	 *
 	 * @param string $tag    Script tag.
 	 * @param string $handle Handle.
 	 */
 	public static function as_module( string $tag, string $handle ): string {
-		if ( ! isset( self::$handles[ $handle ] ) || str_contains( $tag, 'type="module"' ) ) {
+		if ( ! isset( self::$handles[ $handle ] ) ) {
 			return $tag;
 		}
-		return str_replace( '<script ', '<script type="module" ', $tag );
+
+		return (string) preg_replace_callback(
+			'/<script\b[^>]*\ssrc=[^>]*>/i',
+			static function ( array $found ): string {
+				// A `type` WordPress wrote (`text/javascript`, in a theme without HTML5 script support) gives way to the module.
+				$open = (string) preg_replace( '/\stype=(?:"[^"]*"|\'[^\']*\'|[^\s>]*)/i', '', $found[0] );
+
+				return '<script type="module"' . substr( $open, strlen( '<script' ) );
+			},
+			$tag
+		);
 	}
 
 	/**

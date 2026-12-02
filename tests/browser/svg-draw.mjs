@@ -31,7 +31,7 @@ const spacer = ( id ) => ( { id, elType: 'container', isInner: false, settings: 
 const page = ( title, data ) => tempPage( data, title );
 
 // Recorder from document start: per frame, the visible fraction of each path (pathLength 1000 once drawn; the hold's 100000 dash is "hidden").
-const REC = `(()=>{window.__f=[];const t0=performance.now();const vis=(p)=>{const cs=getComputedStyle(p);const off=parseFloat(cs.strokeDashoffset)||0;if(p.hasAttribute('pathLength')){const d0=+(p.getAttribute('stroke-dasharray')||'0').split(/[ ,]+/)[0];const a=Math.max(0,-off),b=Math.min(1000,d0-off);return[a/1000,Math.max(a,b)/1000];}const d=parseFloat(cs.strokeDasharray);return d>=100000&&off>=100000?[0,0]:[0,1];};
+const REC = `(()=>{window.__f=[];const t0=performance.now();window.__t0=t0;const vis=(p)=>{const cs=getComputedStyle(p);const off=parseFloat(cs.strokeDashoffset)||0;if(p.hasAttribute('pathLength')){const d0=+(p.getAttribute('stroke-dasharray')||'0').split(/[ ,]+/)[0];const a=Math.max(0,-off),b=Math.min(1000,d0-off);return[a/1000,Math.max(a,b)/1000];}const d=parseFloat(cs.strokeDasharray);return d>=100000&&off>=100000?[0,0]:[0,1];};
 const tick=()=>{const e={};document.querySelectorAll('[data-nm-draw]').forEach(el=>{e[el.id]=[...el.querySelectorAll('path')].map(vis)});const f0=document.querySelector('#pf');const h=document.querySelector('[data-nm-timeline]');const tl=h&&h._nmTimeline?h._nmTimeline.time():null;window.__f.push({t:performance.now()-t0,e,tl,fo:f0?+getComputedStyle(f0).fillOpacity:null});requestAnimationFrame(tick)};requestAnimationFrame(tick)})();`;
 
 let failed = 0;
@@ -57,13 +57,15 @@ async function run( browser, id, { wait = 4500, ctx = {}, before, scroll } = {} 
 	if ( scroll ) await scroll( p );
 	await p.waitForTimeout( wait );
 	const all = await p.evaluate( () => window.__f );
+	// When the test scrolled, on the recorder's clock (null when it did not).
+	const scrolledAt = await p.evaluate( () => ( window.__scrollAt ? window.__scrollAt - window.__t0 : null ) );
 	await c.close();
 	// The recorder starts at document start: on a slow page its first frames
 	// come before the SVGs are parsed. Nothing of a drawing can show there, so
 	// the frames start once every one the page ends with exists.
 	const ids = Object.keys( all[ all.length - 1 ].e );
 	const fr = all.slice( Math.max( 0, all.findIndex( ( f ) => ids.every( ( id ) => f.e[ id ] ) ) ) );
-	return { fr, logs };
+	return { fr, logs, scrolledAt };
 }
 
 const browser = await launch();
@@ -104,9 +106,14 @@ try {
 	ok( fd.fr[ fd.fr.length - 1 ].fo > 0.99, 'fade: the fill ends fully visible', String( fd.fr[ fd.fr.length - 1 ].fo ) );
 
 	const view = page( 'QA draw view', [ spacer( 's1' ), html( 'bview', draw( { nm_draw_start: 'view' } ) ), spacer( 's2' ) ] );
-	const v = await run( browser, view, { wait: 2500, scroll: ( p ) => p.evaluate( () => scrollTo( 0, 1200 ) ) } );
+	const v = await run( browser, view, { wait: 2500, scroll: ( p ) => p.evaluate( () => {
+		window.__scrollAt = performance.now();
+		scrollTo( 0, 1200 );
+	} ) } );
 	const t = v.fr.findIndex( ( f ) => f.e[ 't-bview' ][ 0 ][ 1 ] > 0 );
-	ok( v.fr.slice( 0, t ).every( ( f ) => gone( f.e[ 't-bview' ][ 0 ] ) ) && t > 100, 'view: nothing drawn until scrolled in', 'start frame ' + t );
+	// By time, not frame count: a slow page records fewer frames before the scroll.
+	ok( t > 0 && v.fr.slice( 0, t ).every( ( f ) => gone( f.e[ 't-bview' ][ 0 ] ) ) && v.fr[ t ].t >= v.scrolledAt, 'view: nothing drawn until scrolled in',
+		`first drawn at ${ t >= 0 ? Math.round( v.fr[ t ].t ) : '-' } ms, scrolled at ${ Math.round( v.scrolledAt ) } ms` );
 	ok( last( v.fr, 't-bview' ).every( full ), 'view: drawn after the scroll', JSON.stringify( [ v.fr.length, last( v.fr, 't-bview' ), v.logs ] ) );
 
 	const rm = await run( browser, page( 'QA draw rm', [ html( 'brm', draw() ) ] ), { wait: 800, ctx: { reducedMotion: 'reduce' } } );

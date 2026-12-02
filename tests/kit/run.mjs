@@ -2181,6 +2181,57 @@ test( 'Hidden Until Triggered + Turn off on mobile: the failsafe shows it when t
     return page;
 } );
 
+// "Hidden Until Triggered" without "Turn off on mobile": hidden while the page is held and once the
+// engine has started (html[data-nm-started], set with the hold coming off), never hidden for good.
+const PLAIN_HIDDEN = '<div class="box nm-reveal-hidden" id="u" data-nm-trigger="hover" data-nm-trigger-anim="to: {opacity: 1}; from: {opacity: 0}; duration: 0.3; ease: \'linear\';"></div>'
+    + '<div class="box nm-reveal-hidden nm-reveal-touch" id="ut" data-nm-trigger="hover" data-nm-trigger-anim="to: {opacity: 1}; from: {opacity: 0}; duration: 0.3; ease: \'linear\';"></div>';
+const started = ( page ) => page.evaluate( () => document.documentElement.hasAttribute( 'data-nm-started' ) );
+
+test( 'Hidden Until Triggered: the failsafe shows it when the engine never runs', async () => {
+    const page = await freshHold( PLAIN_HIDDEN );
+    ok( '0' === ( await page.evaluate( () => window.atParse ) ).opacity.u, 'held at first: not seen before the engine runs' );
+    await step( page, 1.4 );
+    ok( await holding( page ) && 0 === await opacity( page, '#u' ), 'still hidden at 1.4 s' );
+    await step( page, 0.2 );
+    ok( ! await holding( page ) && ! await started( page ), 'at 1.6 s the failsafe has lifted the hold and the engine never ran' );
+    ok( 1 === await opacity( page, '#u' ) && 1 === await opacity( page, '#ut' ), 'so it shows, touch or not: nothing would ever reveal it' );
+    return page;
+} );
+
+test( 'Hidden Until Triggered: engine runs, it stays hidden with no frame between, and the hover shows it', async () => {
+    const page = await freshHold( PLAIN_HIDDEN );
+    // The hold coming off and data-nm-started going on must reach the page in one batch (one task, so no
+    // frame between): the opacity read when that batch arrives is what the next frame would paint.
+    const batch = await page.evaluate( async () => {
+        const seen = [];
+        const observer = new MutationObserver( ( records ) => seen.push( { names: records.map( ( r ) => r.attributeName ), opacity: getComputedStyle( document.getElementById( 'u' ) ).opacity } ) );
+        observer.observe( document.documentElement, { attributes: true } );
+        window.novaMotion.engine.init();
+        await new Promise( ( resolve ) => queueMicrotask( resolve ) );
+        await new Promise( ( resolve ) => queueMicrotask( resolve ) );
+        observer.disconnect();
+        return seen;
+    } );
+    ok( 1 === batch.length && batch[ 0 ].names.includes( 'class' ) && batch[ 0 ].names.includes( 'data-nm-started' ), 'the hold comes off and data-nm-started goes on in one step: ' + JSON.stringify( batch ) );
+    ok( '0' === batch[ 0 ].opacity, 'and the element is still invisible at that moment' );
+    ok( ! await holding( page ) && await started( page ), 'the hold is lifted, the engine has started' );
+    ok( 0 === await opacity( page, '#u' ), 'hidden after the hold goes (no frame of it)' );
+    await page.evaluate( () => document.getElementById( 'u' ).dispatchEvent( new MouseEvent( 'mouseenter' ) ) );
+    await realFrames( page );
+    await step( page, 0.5 );
+    near( await opacity( page, '#u' ), 1, 0.01, 'the hover shows it' );
+    return page;
+} );
+
+test( 'Hidden Until Triggered: on a phone it shows unless Hidden on Touch Screens is on, before and after the engine starts', async () => {
+    // Bare elements: the engine poses nothing here, so what is measured is the page's rules alone.
+    const page = await freshHold( '<div class="box nm-reveal-hidden" id="u"></div><div class="box nm-reveal-hidden nm-reveal-touch" id="ut"></div>', { touch: true } );
+    ok( 1 === await opacity( page, '#u' ) && 0 === await opacity( page, '#ut' ), 'held: only the touch one is hidden' );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    ok( await started( page ) && 1 === await opacity( page, '#u' ) && 0 === await opacity( page, '#ut' ), 'engine started: the same' );
+    return page;
+} );
+
 test( 'Hold under reduced motion: an entrance is not held, a Timeline set to Fade only or Play as designed holds its children', async () => {
     const body = '<div class="box" id="e" data-nm-motion="from: {opacity: 0}; duration: 0.5;"></div>'
         + '<div class="box" id="s" data-nm-split="type: words"></div>'
@@ -2267,6 +2318,45 @@ test( 'Smooth anchors: glide to the target, the set offset above it, and the has
     await step( page, 0.7 );
     near( await page.evaluate( () => window.scrollY ), dest, 1, 'stops 50 px above the target' );
     ok( '#target' === await page.evaluate( () => location.hash ), 'the hash is in the address' );
+    return page;
+} );
+
+test( 'Smooth anchors: leave alone what the browser should do (new tab, other window, download, another page)', async () => {
+    const page = await fresh();
+    await setup( page, ANCHOR_PAGE
+        + '<a id="blank" href="#target" target="_blank">b</a> <a id="named" href="#target" target="other">n</a> <a id="self" href="#target" target="_self">s</a>'
+        + '<a id="dl" href="#target" download>d</a> <a id="same" href="#target">q</a>'
+        + '<svg width="10" height="10"><a id="svg" href="#target"><rect width="10" height="10"/></a></svg>' );
+    await page.evaluate( () => {
+        history.replaceState( null, '', '?a=1' );
+        const here = location.pathname;
+        const add  = ( id, href ) => { const a = document.createElement( 'a' ); a.id = id; a.href = href; a.textContent = id; document.body.append( a ); };
+        add( 'sameq', here + '?a=1#target' );
+        add( 'otherq', here + '?b=2#target' );
+        add( 'noq', here + '#target' );
+        add( 'otherpath', here + 'elsewhere/?a=1#target' );
+        add( 'otherorigin', 'https://example.test' + here + '?a=1#target' );
+        window.motionSite.initAnchors( { enabled: true, offset: 50 } );
+        // A click nothing stops navigates: record what the anchors left open, then stop the page leaving.
+        window.__left = [];
+        window.addEventListener( 'click', ( e ) => { window.__left.push( ! e.defaultPrevented ); e.preventDefault(); } );
+    } );
+    const click = ( sel, init = {} ) => page.evaluate( ( [ s, i ] ) => {
+        window.__left.length = 0;
+        document.querySelector( s ).dispatchEvent( new MouseEvent( 'click', { bubbles: true, cancelable: true, button: 0, ...i } ) );
+        return window.__left[ 0 ];
+    }, [ sel, init ] );
+    // true = the browser keeps the click; false = the anchors took it.
+    const kept = {
+        'ctrl': await click( '#go', { ctrlKey: true } ), 'cmd': await click( '#go', { metaKey: true } ),
+        'shift': await click( '#go', { shiftKey: true } ), 'alt': await click( '#go', { altKey: true } ),
+        'middle': await click( '#go', { button: 1 } ),
+        'blank': await click( '#blank' ), 'named': await click( '#named' ), 'download': await click( '#dl' ),
+        'otherQuery': await click( '#otherq' ), 'noQuery': await click( '#noq' ), 'otherPath': await click( '#otherpath' ), 'otherOrigin': await click( '#otherorigin' ),
+    };
+    ok( Object.values( kept ).every( Boolean ), 'modifier and middle clicks, another window, a download and another page all go to the browser: ' + JSON.stringify( kept ) );
+    const taken = { 'plain': await click( '#go' ), 'self': await click( '#self' ), 'sameQuery': await click( '#sameq' ), 'svg': await click( '#svg' ) };
+    ok( Object.values( taken ).every( ( left ) => false === left ), 'a plain link, target=_self, the same page with its query string and an SVG link glide: ' + JSON.stringify( taken ) );
     return page;
 } );
 

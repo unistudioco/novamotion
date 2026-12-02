@@ -10,6 +10,7 @@ declare( strict_types = 1 );
 namespace NovaMotion\Admin;
 
 use NovaMotion\Support\Assets;
+use NovaMotion\Support\Json;
 use NovaMotion\Support\Translations;
 
 defined( 'ABSPATH' ) || exit;
@@ -115,7 +116,7 @@ final class SettingsPage {
 
 		wp_add_inline_script(
 			$handle,
-			'window.novaMotionSettings = ' . wp_json_encode( self::boot_data() ) . ';',
+			'window.novaMotionSettings = ' . Json::object_for_script( self::boot_data() ) . ';',
 			'before'
 		);
 		wp_enqueue_script( $handle );

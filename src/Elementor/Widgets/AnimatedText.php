@@ -1175,27 +1175,35 @@ final class AnimatedText extends \Elementor\Widget_Base {
 	}
 
 	/**
-	 * The plain-text copy Elementor saves in post_content, without inline SVG.
+	 * The plain-text copy Elementor saves in post_content: the sentence, once.
 	 *
 	 * Elementor renders each widget into a "plain text" copy of the page, for
 	 * search, excerpts and as the fallback should Elementor be deactivated. It
-	 * strips divs, spans and scripts but keeps inline <svg> and <style>.
-	 * Highlight Shape prints its shape as inline SVG: path data nobody reads,
-	 * stored again in every revision.
-	 *
-	 * Ported from ns-framework src/Abstracts/WidgetBasics.php (@62ac893).
+	 * strips divs and spans but keeps their text, so the widget's own markup
+	 * would put the sentence there twice for the cycling effects (the copy for
+	 * screen readers and the visual one) and again as every typed or rotating
+	 * word, and the Highlight Shape's inline SVG would store path data nobody
+	 * reads in every revision. So the markup is not used: the sentence a screen
+	 * reader hears goes into the title's own tag, once, and nothing else.
 	 */
 	public function render_plain_content(): void {
-		ob_start();
-		parent::render_plain_content();
-		$html = (string) ob_get_clean();
+		$settings = $this->get_settings_for_display();
+		$effect   = $this->effect( $settings );
+		$before   = $this->breaks( (string) ( $settings['before_text'] ?? '' ) );
+		$after    = $this->breaks( (string) ( $settings['after_text'] ?? '' ) );
+		$lines    = in_array( $effect, self::CYCLING, true )
+			? $this->lines( (string) ( $settings['rotating_text'] ?? '' ) )
+			: $this->phrase( (string) ( $settings['animated_text'] ?? '' ) );
+		$spoken   = $this->spoken( $before, $lines, $after );
 
-		$html = (string) preg_replace( '#<(svg|style)\b[^>]*>.*?</\1>#is', '', $html );
-		// What a nested or self-closing <svg> leaves behind.
-		$html = (string) preg_replace( '#</?svg\b[^>]*>#i', '', $html );
+		if ( '' === $spoken ) {
+			return;
+		}
 
-		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the widget's own render output, already escaped; only whole elements were removed.
-		echo $html;
+		$tag = tag_escape( $this->safe_tag( (string) ( $settings['html_tag'] ?? 'h2' ) ) );
+
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- $tag is a whitelisted tag name through tag_escape(); the text is escaped here.
+		echo '<' . $tag . '>' . esc_html( $spoken ) . '</' . $tag . '>';
 	}
 
 	/**
@@ -1246,8 +1254,7 @@ final class AnimatedText extends \Elementor\Widget_Base {
 		}
 
 		if ( $cycling ) {
-			$spoken = preg_replace( '/\s*\n\s*/', ' ', implode( ' ', array_filter( array( $before, implode( ', ', $lines ), $after ), static fn( string $line ): bool => '' !== $line ) ) );
-			echo '<span class="nm-animated-text__sr">' . esc_html( $spoken ) . '</span>';
+			echo '<span class="nm-animated-text__sr">' . esc_html( $this->spoken( $before, $lines, $after ) ) . '</span>';
 			echo '<span class="nm-animated-text__visual" aria-hidden="true">';
 		}
 
@@ -1282,6 +1289,21 @@ final class AnimatedText extends \Elementor\Widget_Base {
 
 		printf( '</%s>', tag_escape( $tag ) );
 		echo '</div>';
+	}
+
+	/**
+	 * The whole text as one sentence on one line: Before Text, the animated
+	 * lines (one phrase, or the words of a cycling effect, comma separated) and
+	 * After Text, joined by spaces.
+	 *
+	 * @param string             $before Before Text, as breaks() leaves it.
+	 * @param array<int, string> $lines  Non-empty lines of animated text.
+	 * @param string             $after  After Text, as breaks() leaves it.
+	 */
+	private function spoken( string $before, array $lines, string $after ): string {
+		$parts = array_filter( array( $before, implode( ', ', $lines ), $after ), static fn( string $part ): bool => '' !== $part );
+
+		return (string) preg_replace( '/\s*\n\s*/', ' ', implode( ' ', $parts ) );
 	}
 
 	/**

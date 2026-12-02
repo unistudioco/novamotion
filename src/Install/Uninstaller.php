@@ -15,8 +15,8 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * Deleting the plugin removes its settings only when the administrator turned
- * on "Delete NovaMotion's data when the plugin is deleted" (setting
- * `delete_data`, off by default). Deactivating never removes anything.
+ * on "Delete data on uninstall" (setting `delete_data`, off by default).
+ * Deactivating never removes anything.
  *
  * Motion added to Elementor elements is part of each page's own content and is
  * never touched here: it stays in the page, inert, and works again if

@@ -12,13 +12,14 @@ namespace NovaMotion\Admin;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * The only places NovaMotion mentions Pro outside the editor are its own
+ * Outside the editor panel, the only places NovaMotion mentions Pro are its own
  * settings screen and its own row in Plugins (WordPress.org guideline 11:
  * an upgrade prompt where it belongs, used sparingly). No notices, no popups,
  * nothing sent anywhere: the link is a plain address that opens in a new tab.
  *
- * The same Pro address serves both places. NovaMotion Pro, or anyone else,
- * changes it, or removes the link by returning an empty string, through the
+ * The same Pro address serves those two places and the Pro links in the
+ * editor panel (EditorAssets). NovaMotion Pro, or anyone else, changes it, or
+ * removes the links by returning an empty string, through the
  * `novamotion_pro_url` filter.
  *
  * The row also gets a "Settings" link, first, as plugins conventionally do.
@@ -26,7 +27,7 @@ defined( 'ABSPATH' ) || exit;
 final class ProLink {
 
 	/**
-	 * The Pro page on NovaMotion's website (until Pro ships, the waitlist).
+	 * The Pro page on NovaMotion's website.
 	 */
 	public const DEFAULT_URL = 'https://novamotion.unistudio.co/pro/';
 
@@ -42,9 +43,9 @@ final class ProLink {
 	 */
 	public static function url(): string {
 		/**
-		 * Filters the address of NovaMotion's Pro links (Plugins row and settings
-		 * screen). Return an empty string to remove them, for example once
-		 * NovaMotion Pro is active.
+		 * Filters the address of NovaMotion's Pro links (Plugins row, settings
+		 * screen and editor panel). Return an empty string to remove them, for
+		 * example once NovaMotion Pro is active.
 		 *
 		 * @since 1.0.0
 		 *

@@ -309,24 +309,34 @@ final class SiteMotion {
 	 * never show it. Keyboard focus inside it always shows it, over the
 	 * engine's inline opacity, so a link is never focused while invisible.
 	 *
+	 * It is hidden only while `nm-motion-hold` is on <html> (from the first
+	 * paint, so there is no flash before the engine runs) and once the engine
+	 * has started (`data-nm-started` on <html>, which the engine sets in the
+	 * same step that takes the hold off, so no frame shows the element in
+	 * between). If the engine never runs, the 1.5 s failsafe takes the hold off
+	 * and the element shows: nothing would ever reveal it. Without JavaScript
+	 * the hold is never added and the element is never hidden.
+	 *
 	 * With "Turn off on mobile" the element also carries `nm-reveal-gated`: the
 	 * interaction exists only where its media query matches, and on a narrow
 	 * window or a zoomed page nothing would ever show the element. So it is
-	 * hidden only while `nm-motion-hold` is on <html> (no flash before the
-	 * engine runs; the 1.5 s failsafe frees it if the engine never does) and
-	 * while the interaction is live (engine/interactions.js adds
-	 * `nm-reveal-live` and takes it off again when the query stops matching).
+	 * hidden only while the hold is on and while the interaction is live
+	 * (engine/interactions.js adds `nm-reveal-live` and takes it off again when
+	 * the query stops matching).
 	 *
 	 * In the same `novamotion` layer as frontend.css, so a theme's own rules
 	 * win over it just the same.
 	 */
 	public static function critical_css(): string {
+		// Held, or the engine has started: see above.
+		$armed = ':is(.nm-motion-hold,[data-nm-started])';
+
 		return '@layer novamotion{'
 			. '@media (hover:hover){'
-			. '.nm-reveal-hidden:not(.nm-reveal-gated){opacity:0}'
+			. $armed . ' .nm-reveal-hidden:not(.nm-reveal-gated){opacity:0}'
 			. '.nm-motion-hold .nm-reveal-gated,.nm-reveal-gated.nm-reveal-live{opacity:0}'
 			. '}'
-			. '.nm-reveal-hidden.nm-reveal-touch:not(.nm-reveal-gated){opacity:0}'
+			. $armed . ' .nm-reveal-hidden.nm-reveal-touch:not(.nm-reveal-gated){opacity:0}'
 			. '.nm-motion-hold .nm-reveal-gated.nm-reveal-touch,.nm-reveal-gated.nm-reveal-touch.nm-reveal-live{opacity:0}'
 			. '.nm-reveal-hidden:focus-within{opacity:1!important}'
 			. '}';
