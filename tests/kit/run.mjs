@@ -1076,7 +1076,7 @@ test( 'Mouse and Velocity Skew stay still for visitors who prefer less motion', 
 // New code, not a port. Expected numbers are worked out here from the
 // definitions (the constants are written out again on purpose, so changing
 // the module's constants fails these tests until the owner re-decides them):
-// speed 1 = 10 % of vh of travel, 36 deg, 0.05 scale, 1 px blur, 0.1 opacity.
+// speed 1 = 100 px of travel (not relative to vh), 100 deg, 0.1 scale swing, 1 px blur, 0.1 opacity.
 // Stage: 1000 px of space, the 200 px element (document top 1000), then 4000 px
 // of page, in a 1200 x 800 viewport: the pass runs from scrollY 200 (top at the
 // viewport's bottom) to 1200 (bottom at its top), rest at 700.
@@ -1145,14 +1145,14 @@ test( 'Scroll Effects parseRows: clamps, drops what it does not know, reads rela
 test( 'Scroll Effects valueAt: every row and direction at p = 0, 0.5, 1', async () => {
     const page = await fresh();
     await page.evaluate( () => window.loadScrollEffects() );
-    // speed 5, vh 800: travel 5 x 10 % x 800 = 400 px (+-200), rotation 180 deg (+-90),
-    // scale a = 0.25, fade d = 0.5, blur b = 5 px.
+    // speed 5: travel 5 x 100 = 500 px (+-250), rotation 500 deg (+-250),
+    // scale a = 0.5 (up/down 1 -+ a/2, up-down/down-up 1 -+ a), fade d = 0.5, blur b = 5 px.
     const table = [
-        [ 'y', 'up', [ 200, 0, -200 ] ], [ 'y', 'down', [ -200, 0, 200 ] ],
-        [ 'x', 'left', [ 200, 0, -200 ] ], [ 'x', 'right', [ -200, 0, 200 ] ],
-        [ 'rot', 'cw', [ -90, 0, 90 ] ], [ 'rot', 'ccw', [ 90, 0, -90 ] ],
+        [ 'y', 'up', [ 250, 0, -250 ] ], [ 'y', 'down', [ -250, 0, 250 ] ],
+        [ 'x', 'left', [ 250, 0, -250 ] ], [ 'x', 'right', [ -250, 0, 250 ] ],
+        [ 'rot', 'cw', [ -250, 0, 250 ] ], [ 'rot', 'ccw', [ 250, 0, -250 ] ],
         [ 'scale', 'up', [ 0.75, 1, 1.25 ] ], [ 'scale', 'down', [ 1.25, 1, 0.75 ] ],
-        [ 'scale', 'up-down', [ 0.75, 1, 0.75 ] ], [ 'scale', 'down-up', [ 1.25, 1, 1.25 ] ],
+        [ 'scale', 'up-down', [ 0.5, 1, 0.5 ] ], [ 'scale', 'down-up', [ 1.5, 1, 1.5 ] ],
         [ 'fade', 'in', [ 0.5, 0.75, 1 ] ], [ 'fade', 'out', [ 1, 0.75, 0.5 ] ],
         [ 'fade', 'in-out', [ 0.5, 1, 0.5 ] ], [ 'fade', 'out-in', [ 1, 0.5, 1 ] ],
         [ 'blur', 'in', [ 5, 2.5, 0 ] ], [ 'blur', 'out', [ 0, 2.5, 5 ] ],
@@ -1160,15 +1160,19 @@ test( 'Scroll Effects valueAt: every row and direction at p = 0, 0.5, 1', async 
     ];
     const got = await page.evaluate( ( rows ) => rows.map( ( [ row, dir ] ) => [ 0, 0.5, 1 ].map( ( p ) => window.scrollEffects.valueAt( row, dir, 5, p, 800 ) ) ), table );
     table.forEach( ( [ row, dir, want ], i ) => want.forEach( ( v, k ) => near( got[ i ][ k ], v, 1e-9, `${ row } ${ dir } at p=${ [ 0, 0.5, 1 ][ k ] }` ) ) );
-    // Speed 0 is rest everywhere; the viewport height scales the travel; the middle quarter is linear.
+    // Speed 0 is rest everywhere; the travel does not depend on the viewport height; the middle quarter is linear.
     const more = await page.evaluate( () => ( {
         still: [ 'y', 'x', 'rot' ].map( ( r ) => window.scrollEffects.valueAt( r, r === 'y' ? 'up' : r === 'x' ? 'left' : 'cw', 0, 0, 800 ) ),
         tall: window.scrollEffects.valueAt( 'y', 'down', 1, 1, 1000 ),
         quarter: window.scrollEffects.valueAt( 'y', 'up', 5, 0.25, 800 ),
     } ) );
     ok( more.still.every( ( v ) => 0 === Math.abs( v ) ), 'speed 0: no movement' );
-    near( more.tall, 50, 1e-9, 'speed 1 on a 1000 px viewport: 100 px travel, +50 at the end' );
-    near( more.quarter, 100, 1e-9, 'a quarter in: half-way to the first pose' );
+    near( more.tall, 50, 1e-9, 'speed 1: 100 px travel, +50 at the end' );
+    near( more.quarter, 125, 1e-9, 'a quarter in: half-way to the first pose' );
+    // Same y travel on an 800 px and a 1000 px viewport (px per step, not a share of vh).
+    const vhs = await page.evaluate( () => [ 800, 1000 ].map( ( vh ) => [ 0, 0.5, 1 ].map( ( q ) => window.scrollEffects.valueAt( 'y', 'up', 3, q, vh ) ) ) );
+    vhs[ 0 ].forEach( ( v, k ) => near( v, [ 150, 0, -150 ][ k ], 1e-9, `y up 3, 800 px viewport, q index ${ k }` ) );
+    vhs[ 1 ].forEach( ( v, k ) => near( v, vhs[ 0 ][ k ], 1e-9, `y up 3: 1000 px viewport equals 800 px, q index ${ k }` ) );
     return page;
 } );
 
@@ -1211,12 +1215,12 @@ test( 'Engine: Scroll Effects load only on a page that uses them', async () => {
 
 test( 'Scroll Effects: range start = first pose, middle = rest, end = last pose', async () => {
     const page = await fresh();
-    // Every row at once, on shapes that are at rest in the middle (speed 4: travel 320 px, 144 deg, a 0.2, d 0.4, b 4 px).
-    await setup( page, SFX_PAGE( 'y: up 4 0 100; x: left 4 0 100; rot: cw 4 0 100; scale: up-down 4 0 100; fade: in-out 4 0 100; blur: in-out 4 0 100;' ) );
+    // Every row at once, on shapes that are at rest in the middle (speed 4: travel 400 px; rot speed 1: 100 deg so atan2 does not wrap; a 0.4, d 0.4, b 4 px).
+    await setup( page, SFX_PAGE( 'y: up 4 0 100; x: left 4 0 100; rot: cw 1 0 100; scale: up-down 4 0 100; fade: in-out 4 0 100; blur: in-out 4 0 100;' ) );
     await startScrollEffects( page );
     let p = await poseOf( page );
-    near( p.y, 160, 0.01, 'start: y' ); near( p.x, 160, 0.01, 'start: x' ); near( p.rot, -72, 0.01, 'start: rot' );
-    near( p.scale, 0.8, 0.001, 'start: scale' ); near( p.opacity, 0.6, 0.001, 'start: opacity' ); near( p.blur, 4, 0.001, 'start: blur' );
+    near( p.y, 200, 0.01, 'start: y' ); near( p.x, 200, 0.01, 'start: x' ); near( p.rot, -50, 0.01, 'start: rot' );
+    near( p.scale, 0.6, 0.001, 'start: scale' ); near( p.opacity, 0.6, 0.001, 'start: opacity' ); near( p.blur, 4, 0.001, 'start: blur' );
     await scrollTo( page, 700 );
     await settle( page );
     p = await poseOf( page );
@@ -1225,28 +1229,28 @@ test( 'Scroll Effects: range start = first pose, middle = rest, end = last pose'
     await scrollTo( page, 1200 );
     await settle( page );
     p = await poseOf( page );
-    near( p.y, -160, 0.01, 'end: y' ); near( p.x, -160, 0.01, 'end: x' ); near( p.rot, 72, 0.01, 'end: rot' );
-    near( p.scale, 0.8, 0.001, 'end: scale' ); near( p.opacity, 0.6, 0.001, 'end: opacity' ); near( p.blur, 4, 0.001, 'end: blur' );
+    near( p.y, -200, 0.01, 'end: y' ); near( p.x, -200, 0.01, 'end: x' ); near( p.rot, 50, 0.01, 'end: rot' );
+    near( p.scale, 0.6, 0.001, 'end: scale' ); near( p.opacity, 0.6, 0.001, 'end: opacity' ); near( p.blur, 4, 0.001, 'end: blur' );
     // Past the pass it holds the last pose.
     await scrollTo( page, 2000 );
     await settle( page );
-    near( ( await poseOf( page ) ).y, -160, 0.01, 'past the end: holds' );
+    near( ( await poseOf( page ) ).y, -200, 0.01, 'past the end: holds' );
     ok( 1 === await sfxScenes( page ), 'all six rows in one scene' );
     return page;
 } );
 
 test( 'Scroll Effects: y, fade and scale together, one-way shapes, a row\'s own range', async () => {
     const page = await fresh();
-    // y up 4 (+-160), fade in 4 (0.6 -> 1), scale down 2 (1.1 -> 0.9), all over 20..80 % of the viewport.
+    // y up 4 (+-200), fade in 4 (0.6 -> 1), scale down 2 (1.1 -> 0.9), all over 20..80 % of the viewport.
     // Range in progress: starts 0.2 x 800 / 1000 = 0.16, ends 1 - 0.2 x 800 / 1000 = 0.84 (scrollY 360 .. 1040).
     await setup( page, SFX_PAGE( 'y: up 4 20 80; fade: in 4 20 80; scale: down 2 20 80;' ) );
     await startScrollEffects( page );
     let p = await poseOf( page );
-    near( p.y, 160, 0.01, 'before the range: first pose, y' ); near( p.opacity, 0.6, 0.001, 'opacity' ); near( p.scale, 1.1, 0.001, 'scale' );
+    near( p.y, 200, 0.01, 'before the range: first pose, y' ); near( p.opacity, 0.6, 0.001, 'opacity' ); near( p.scale, 1.1, 0.001, 'scale' );
     await scrollTo( page, 360 );
     await settle( page );
     p = await poseOf( page );
-    near( p.y, 160, 0.01, 'at its start: y' ); near( p.opacity, 0.6, 0.001, 'opacity' ); near( p.scale, 1.1, 0.001, 'scale' );
+    near( p.y, 200, 0.01, 'at its start: y' ); near( p.opacity, 0.6, 0.001, 'opacity' ); near( p.scale, 1.1, 0.001, 'scale' );
     await scrollTo( page, 700 );
     await settle( page );
     p = await poseOf( page );
@@ -1254,11 +1258,11 @@ test( 'Scroll Effects: y, fade and scale together, one-way shapes, a row\'s own 
     await scrollTo( page, 1040 );
     await settle( page );
     p = await poseOf( page );
-    near( p.y, -160, 0.01, 'at its end: y' ); near( p.opacity, 1, 0.001, 'opacity' ); near( p.scale, 0.9, 0.001, 'scale' );
+    near( p.y, -200, 0.01, 'at its end: y' ); near( p.opacity, 1, 0.001, 'opacity' ); near( p.scale, 0.9, 0.001, 'scale' );
     await scrollTo( page, 530 ); // a quarter into the range: 360 + 170
     await settle( page );
     p = await poseOf( page );
-    near( p.y, 80, 0.01, 'a quarter in: y' ); near( p.opacity, 0.7, 0.001, 'a quarter in: opacity' ); near( p.scale, 1.05, 0.001, 'a quarter in: scale' );
+    near( p.y, 100, 0.01, 'a quarter in: y' ); near( p.opacity, 0.7, 0.001, 'a quarter in: opacity' ); near( p.scale, 1.05, 0.001, 'a quarter in: scale' );
     return page;
 } );
 
@@ -1272,7 +1276,7 @@ test( 'Scroll Effects: a page opened already scrolled starts at the right pose, 
     await page.waitForTimeout( 100 );
     await frames( page, 1 ); // one frame: nothing has had time to glide
     const p = await poseOf( page );
-    near( p.y, 64, 0.01, 'y for p = 0.3: 160 x 0.4' );
+    near( p.y, 80, 0.01, 'y for p = 0.3: 200 x 0.4' );
     near( p.opacity, 0.72, 0.001, 'opacity for p = 0.3: 0.6 + 0.4 x 0.3' );
     return page;
 } );
@@ -1318,13 +1322,13 @@ test( 'Scroll Effects: relative to the page measures the whole document', async 
     // The page is 5200 px high: scrollY runs 0 .. 4400.
     await setup( page, SFX_PAGE( 'y: up 4 0 100; relative: page;' ) );
     await startScrollEffects( page );
-    near( ( await poseOf( page ) ).y, 160, 0.01, 'top of the page: first pose' );
+    near( ( await poseOf( page ) ).y, 200, 0.01, 'top of the page: first pose' );
     await scrollTo( page, 2200 );
     await settle( page );
     near( ( await poseOf( page ) ).y, 0, 0.01, 'half-way down the page: rest' );
     await scrollTo( page, 4400 );
     await settle( page );
-    near( ( await poseOf( page ) ).y, -160, 0.01, 'bottom of the page: last pose' );
+    near( ( await poseOf( page ) ).y, -200, 0.01, 'bottom of the page: last pose' );
     return page;
 } );
 
@@ -1332,12 +1336,12 @@ test( 'Scroll Effects: the viewport height is read again when the page is measur
     const page = await fresh( { height: 800 } );
     await setup( page, SFX_PAGE( 'y: up 5 0 100;' ) );
     await startScrollEffects( page );
-    near( ( await poseOf( page ) ).y, 200, 0.01, '800 px viewport: travel 400 px, +200' );
+    near( ( await poseOf( page ) ).y, 250, 0.01, '800 px viewport: travel 500 px, +250' );
     await page.setViewportSize( { width: 1200, height: 600 } );
     await realFrames( page );
     await step( page, 1 );
-    // Still at the first pose (scrollY 0, pass now starts at 1000 - 600), travel 5 x 10 % x 600 = 300 px.
-    near( ( await poseOf( page ) ).y, 150, 0.01, '600 px viewport: +150' );
+    // Still at the first pose (scrollY 0, pass now starts at 1000 - 600); the travel is in px, so the same 500 px, +250.
+    near( ( await poseOf( page ) ).y, 250, 0.01, '600 px viewport: still +250' );
     return page;
 } );
 
@@ -1361,7 +1365,7 @@ test( 'Scroll Effects: media gate builds while the query matches and takes it al
     await setup( page, SFX_PAGE( 'y: up 4 0 100; fade: in 4 0 100; media: (min-width: 1000px);' ) );
     await startScrollEffects( page );
     ok( 1 === await sfxScenes( page ), 'built on a wide viewport' );
-    near( ( await poseOf( page ) ).y, 160, 0.01, 'at its first pose' );
+    near( ( await poseOf( page ) ).y, 200, 0.01, 'at its first pose' );
     await page.setViewportSize( { width: 800, height: 800 } );
     await realFrames( page );
     ok( 0 === await sfxScenes( page ), 'no scene on a narrow one' );

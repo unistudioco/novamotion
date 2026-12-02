@@ -33,15 +33,17 @@
  * shape is piecewise linear with its break at q = 0.5 (rest), so the timeline
  * is built from valueAt() at q = 0, 0.5 and 1.
  *
- *   y, x     total travel speed x PX_PER_STEP_VH % of vh, centred on rest
- *            (q = 0.5 is where layout puts the element). up/left: the element
- *            drifts up/left faster than the page: +T/2 -> -T/2. down/right: -T/2 -> +T/2.
- *   rot      speed x DEG_PER_STEP degrees in total, centred. cw: -D/2 -> +D/2.
+ *   y, x     total travel T = speed x PX_PER_STEP px (not relative to the
+ *            viewport), centred on rest (q = 0.5 is where layout puts the
+ *            element). up/left: the element drifts up/left faster than the
+ *            page: +T/2 -> -T/2. down/right: -T/2 -> +T/2.
+ *   rot      D = speed x DEG_PER_STEP degrees in total, centred. cw: -D/2 -> +D/2.
  *   scale    a = speed x SCALE_PER_STEP.
- *            up      1 - a -> 1 + a (grows through the pass, 1 at rest)
- *            down    1 + a -> 1 - a
+ *            up      1 - a/2 -> 1 + a/2 (grows through the pass, 1 at rest)
+ *            down    1 + a/2 -> 1 - a/2
  *            up-down 1 - a -> 1 -> 1 - a  (grows to rest, then shrinks: like fade in-out)
  *            down-up 1 + a -> 1 -> 1 + a
+ *            (the value swings by a in every shape)
  *   fade     level = speed (0-10), d = level x FADE_PER_LEVEL, opacity:
  *            in      1 - d -> 1        out     1 -> 1 - d
  *            in-out  1 - d -> 1 -> 1 - d (fully visible at rest)
@@ -53,12 +55,13 @@
  * Transforms go through the kit (translateX/Y, rotate, scale on the element's
  * one transform), opacity and filter are their own properties.
  *
- * NOT matched to Elementor Pro: starting values (D-47 pending reference
- * measurements). The constants mean: speed 1 moves an element PX_PER_STEP_VH %
- * of the viewport height in total; one step of rotation is DEG_PER_STEP deg;
- * one step of scale is SCALE_PER_STEP; one fade level is FADE_PER_LEVEL of
- * opacity; one blur level is BLUR_PX_PER_LEVEL px. They are to be tuned
- * against measurements of Elementor Pro's Scrolling Effects.
+ * The strengths match Elementor Pro 4.2.0's Scrolling Effects, per speed step
+ * over the element's whole pass through the viewport (D-47): 100 px of travel,
+ * 100 deg of rotation, 0.1 of scale, 0.1 of opacity per fade level and 1 px
+ * per blur level. Two differences remain on purpose: a row's own Range
+ * Start/End runs the full strength inside that range (Elementor Pro clamps the
+ * pass, so a narrower range moves less), and Blur's level stops at 10
+ * (Elementor Pro allows 15).
  *
  * Frontend and Preview only (the editor canvas runs it only under Live
  * Preview, D-45, decided where the engine registers it). Off for visitors who
@@ -72,9 +75,9 @@ import { parseModuleAttr } from './dsl.js';
 import { killTransition } from './dom.js';
 
 // ── constants (one block: the strength of every row) ────────────────────────
-export const PX_PER_STEP_VH = 10; // speed 1 = 10 % of the viewport height of travel in total
-export const DEG_PER_STEP = 36;   // degrees of rotation in total per speed step
-export const SCALE_PER_STEP = 0.05; // scale distance from 1 at the far ends, per speed step
+export const PX_PER_STEP = 100;   // px of travel in total per speed step (x and y)
+export const DEG_PER_STEP = 100;  // degrees of rotation in total per speed step
+export const SCALE_PER_STEP = 0.1; // scale swing per speed step, the same in every shape
 export const BLUR_PX_PER_LEVEL = 1; // blur px per level
 export const FADE_PER_LEVEL = 0.1;  // opacity lost per level
 const SCRUB = 0.4; // the scene's smoothing seconds
@@ -133,7 +136,7 @@ export function parseRows( cfg ) {
  * @param {string} dir   One of the row's directions.
  * @param {number} speed 0-10 (the level for fade and blur).
  * @param {number} q     0..1
- * @param {number} vh    Viewport height in px.
+ * @param {number} vh    Viewport height in px (no row's value depends on it now; kept for the signature).
  * @return {number}
  */
 export function valueAt( row, dir, speed, q, vh ) {
@@ -144,15 +147,15 @@ export function valueAt( row, dir, speed, q, vh ) {
     const ends = Math.abs( c );
     switch ( row ) {
         case 'y':
-            return ( 'up' === dir ? -1 : 1 ) * c * ( speed * PX_PER_STEP_VH * vh / 100 ) / 2;
+            return ( 'up' === dir ? -1 : 1 ) * c * ( speed * PX_PER_STEP ) / 2;
         case 'x':
-            return ( 'left' === dir ? -1 : 1 ) * c * ( speed * PX_PER_STEP_VH * vh / 100 ) / 2;
+            return ( 'left' === dir ? -1 : 1 ) * c * ( speed * PX_PER_STEP ) / 2;
         case 'rot':
             return ( 'cw' === dir ? 1 : -1 ) * c * ( speed * DEG_PER_STEP ) / 2;
         case 'scale': {
             const a = speed * SCALE_PER_STEP;
-            if ( 'up' === dir ) return 1 + c * a;
-            if ( 'down' === dir ) return 1 - c * a;
+            if ( 'up' === dir ) return 1 + c * a / 2;
+            if ( 'down' === dir ) return 1 - c * a / 2;
             return 'up-down' === dir ? 1 - ends * a : 1 + ends * a;
         }
         case 'fade': {
