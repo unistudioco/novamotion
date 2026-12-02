@@ -12,7 +12,7 @@
  * circle) and a container with a Target Selector, and deletes them at the end.
  * Checks: draw in / out / in-out end states, in-view start (nothing before the
  * scroll), no frame of a finished outline before the draw, reduced motion,
- * "Turn off on mobile", the 1.5 s failsafe (lazy chunk blocked), a bad selector,
+ * "Turn off on mobile", the 1.5 s failsafe (lazy chunk blocked), a bad selector (one warning),
  * and the hold fixes: draw-out never has its stroke hidden before the erase,
  * and `fill: fade` has fill-opacity 0 on every frame until the stroke is drawn.
  * And a Draw inside a Timeline (Q-077): its stroke on the Timeline's clock (a
@@ -164,7 +164,8 @@ try {
 	}
 
 	const bad = await run( browser, page( 'QA draw bad', [ box( 'cbad', draw( { nm_draw_target: 'path[[ ::bad' } ) ) ] ), { wait: 2000 } );
-	ok( last( bad.fr, 't-cbad' ).every( full ) && ! bad.logs.length, 'bad selector: drawn, no console error', JSON.stringify( bad.logs ) );
+	// The one thing it may say: a single warning that names the selector (engine/dom.js).
+	ok( last( bad.fr, 't-cbad' ).every( full ) && 1 === bad.logs.length && /"path\[\[ ::bad" is not a valid CSS selector; ignored\.$/.test( bad.logs[ 0 ] ), 'bad selector: drawn, one warning, no console error', JSON.stringify( bad.logs ) );
 } finally {
 	await browser.close();
 	cleanup();

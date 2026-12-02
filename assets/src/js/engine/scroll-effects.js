@@ -72,7 +72,7 @@
  */
 import { timeline, scene, whenMedia, clamp } from '../kit/index.js';
 import { parseModuleAttr } from './dsl.js';
-import { killTransition } from './dom.js';
+import { killTransition, eachSafely } from './dom.js';
 
 // ── constants (one block: the strength of every row) ────────────────────────
 export const PX_PER_STEP = 100;   // px of travel in total per speed step (x and y)
@@ -225,7 +225,7 @@ export function init( root = document ) {
     const nodes = Array.from( root.querySelectorAll( '[data-nm-scroll]' ) );
     if ( root !== document && root.matches?.( '[data-nm-scroll]' ) ) nodes.unshift( root );
 
-    nodes.forEach( ( el ) => {
+    eachSafely( nodes, 'scroll effects', ( el ) => {
         if ( registry.has( el ) ) return;
 
         const cfg = parseModuleAttr( el.getAttribute( 'data-nm-scroll' ) );

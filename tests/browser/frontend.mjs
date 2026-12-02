@@ -17,7 +17,8 @@
  * Animated Text (each with a control run that must count flash frames); reduced motion; "Turn
  * off on mobile"; Timeline order; Scroll Effects (D-66: Vertical at speed 1 = 100 px per pass);
  * Sticky; Hover; Animated Text's five effects; Animated Text never shown without its stylesheet
- * (slow CSS, slowed CPU, with a control). Each: no console errors.
+ * (slow CSS, slowed CPU, with a control); a Target Selector and a Sticky boundary that are not CSS
+ * (the motion after them still runs). Each: no console errors.
  */
 import { wp, launch, login, tempPage, cleanup, overrideOption, watchFlash, readFlash } from './lib.mjs';
 
@@ -566,6 +567,48 @@ test( '10. Animated Text is never shown without its stylesheet (slow CSS, slow C
 		ok( res[ k + 'Control' ].bare > 0, `${ k }: control (stylesheet added after parsing) counts unstyled frames (${ res[ k + 'Control' ].bare })`, JSON.stringify( res[ k + 'Control' ] ) );
 		noErrors( res[ k ].logs, k );
 	}
+} );
+
+test( '11. selectors typed in the panel that are not CSS: the motion after them still runs, nothing stays hidden', async ( browser ) => {
+	// Target Selector of an entrance and the Sticky boundary, both free text. A bad one used to throw out of the
+	// start loop, so every later entrance / sticky on the page got nothing (and an entrance could stay hidden).
+	const EBAD = '.card >';
+	const SBAD = '#1abc';
+	const pg = tempPage( [
+		heading( 'ba', reveal( 'fade-up', { nm_selector: EBAD } ), 'Bad Target' ),
+		heading( 'bb', reveal( 'fade-up' ), 'Valid, after it' ),
+		box( 'wa', { min_height: { unit: 'px', size: 2000, sizes: [] } }, [
+			spacer( 'pa', 300 ),
+			heading( 'sa', { nm_sticky: 'yes', nm_sticky_offset: 20, nm_sticky_boundary: 'selector', nm_sticky_boundary_selector: SBAD }, 'Bad boundary' ),
+		] ),
+		box( 'wb', { min_height: { unit: 'px', size: 2000, sizes: [] } }, [
+			spacer( 'pb', 300 ),
+			heading( 'sb', { nm_sticky: 'yes', nm_sticky_offset: 20 }, 'Sticks after it' ),
+		] ),
+	], 'NM frontend bad selectors' );
+	const v = await visit( browser, pg.url, { ids: [ 't-ba', 't-bb' ], wait: 4000 } );
+	await mustAttr( v.p, 't-ba', 'data-nm-motion', new RegExp( 'selector: \'' + EBAD + '\'' ) );
+	await mustAttr( v.p, 't-sa', 'data-nm-sticky', new RegExp( 'boundary: \'' + SBAD + '\'' ) );
+	for ( const id of [ 't-ba', 't-bb' ] ) {
+		const fr = v.rec[ id ];
+		ok( !! fr.length, `${ id }: recorded` );
+		ok( lastOf( fr ).fin, `${ id }: ends visible in its final pose`, JSON.stringify( lastOf( fr ) ) );
+	}
+	const bar = await v.p.evaluate( () => { const b = document.getElementById( 'wpadminbar' ); return b && 'fixed' === getComputedStyle( b ).position ? b.offsetHeight : 0; } );
+	const pinned = ( wrap, id ) => v.p.evaluate( async ( [ w, i ] ) => {
+		window.scrollTo( 0, document.getElementById( w ).getBoundingClientRect().top + scrollY + 700 );
+		await new Promise( ( r ) => setTimeout( r, 900 ) );
+		return Math.round( document.getElementById( i ).getBoundingClientRect().top );
+	}, [ wrap, id ] );
+	const a = await pinned( 't-wa', 't-sa' );
+	const b = await pinned( 't-wb', 't-sb' );
+	info( `pinned tops: bad boundary ${ a }, the Sticky after it ${ b } (admin bar ${ bar })` );
+	ok( Math.abs( b - 20 - bar ) <= 3, 'the Sticky after the bad boundary pins', String( b ) );
+	ok( Math.abs( a - 20 - bar ) <= 3, 'the one with the bad boundary pins within its parent', String( a ) );
+	const ours = v.logs.filter( ( t ) => /is not a valid CSS selector; ignored\.$/.test( t ) );
+	ok( 2 === ours.length && ours.some( ( t ) => t.includes( EBAD ) ) && ours.some( ( t ) => t.includes( SBAD ) ), 'one warning for each bad selector, naming it', JSON.stringify( v.logs ) );
+	ok( 0 === v.logs.length - ours.length, 'and no other console error or warning, no page error', JSON.stringify( v.logs ) );
+	await v.close();
 } );
 
 // ── run ─────────────────────────────────────────────────────────────────────

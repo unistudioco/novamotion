@@ -19,6 +19,95 @@ export function queryScoped( root, selector ) {
     return nodes.filter( outsideCopies( root ) );
 }
 
+// Selectors a buyer types into the panel (Target Selector, Triggered By, "stick
+// within", 3D Tilt depth, SVG Draw target) reach the page as free text, and the
+// browser throws a SyntaxError for one that is not valid CSS (`.card >`,
+// `#1abc`, `[data-x`). Left alone that throw escapes the per-type start loop,
+// so every LATER element of the type never started (an entrance among them
+// could stay hidden). These helpers read a bad selector as one that matched
+// nothing — the case every caller already handles — and say so once, so the
+// buyer can find the typo, instead of throwing. Only a SyntaxError is read
+// that way: any other error is a real bug and must stay loud.
+//
+// Fixed selectors the code writes itself never need these.
+const warned = new Set();
+
+function guarded( selector, run, none ) {
+    const text = String( selector );
+    try {
+        return run( text );
+    } catch ( error ) {
+        if ( 'SyntaxError' !== error?.name ) throw error;
+        if ( ! warned.has( text ) ) {
+            warned.add( text );
+            // eslint-disable-next-line no-console
+            console.warn( `NovaMotion: "${ text }" is not a valid CSS selector; ignored.` );
+        }
+        return none;
+    }
+}
+
+/**
+ * Descendants of `root` matching a selector typed by a user; none when it is
+ * not valid CSS.
+ *
+ * @param {Document|Element} root
+ * @param {string}           selector
+ * @param {string}           [shown]  What the warning names, when `selector` was reworded
+ *                                    (`> .card` is queried as `:scope > .card`).
+ * @return {Element[]}
+ */
+export function queryAll( root, selector, shown = selector ) {
+    return guarded( shown, () => Array.from( root.querySelectorAll( selector ) ), [] );
+}
+
+/**
+ * The first descendant of `root` matching a selector typed by a user; null when
+ * nothing matches or it is not valid CSS.
+ *
+ * @param {Document|Element} root
+ * @param {string}           selector
+ * @return {Element|null}
+ */
+export function queryOne( root, selector ) {
+    return guarded( selector, ( s ) => root.querySelector( s ), null );
+}
+
+/**
+ * `el` or its nearest ancestor matching a selector typed by a user; null when
+ * none does, when `el` is missing, or when it is not valid CSS.
+ *
+ * @param {Element|null|undefined} el
+ * @param {string}                 selector
+ * @return {Element|null}
+ */
+export function closestOne( el, selector ) {
+    return el ? guarded( selector, ( s ) => el.closest( s ), null ) : null;
+}
+
+/**
+ * Start `nodes` one by one so that one that throws never stops the ones after
+ * it: the page is then as if that element had no motion. What it printed and
+ * the reason stay in the console. `rescue` puts the failed element back to how
+ * the page has it (an entrance must never be left in its start pose).
+ *
+ * @param {Element[]}                 nodes
+ * @param {string}                    label   The motion's name, for the console.
+ * @param {(el: Element) => void}     start
+ * @param {(el: Element) => void}     [rescue]
+ */
+export function eachSafely( nodes, label, start, rescue ) {
+    nodes.forEach( ( el ) => {
+        try {
+            start( el );
+        } catch ( error ) {
+            // eslint-disable-next-line no-console
+            console.error( `NovaMotion: the "${ label }" motion failed`, error );
+            rescue?.( el );
+        }
+    } );
+}
+
 // A loop carousel's copies of its slides (`.splide__slide--clone`) are started
 // by the carousel that makes them — initMotionEngineCopy(), through the carousel —
 // never by a scan from outside them. Splide clones a slide as it stands, so a
@@ -67,13 +156,12 @@ export function resolveTarget( el, config, isSplit ) {
     if ( config.selector ) {
         let sel = config.selector;
         if ( sel.startsWith( '>' ) ) sel = `:scope ${ sel }`;
-        const found = el.querySelectorAll( sel );
-        return found.length > 0 ? Array.from( found ) : el;
+        // A bad selector matches nothing, so the element itself moves, as it
+        // does for one that matches nothing.
+        const found = queryAll( el, sel, config.selector );
+        return found.length > 0 ? found : el;
     }
-    if ( config.closest ) {
-        const parent = el.closest( config.closest );
-        return parent ? parent : el;
-    }
+    if ( config.closest ) return closestOne( el, config.closest ) || el;
     const hasStagger = config.stagger !== undefined || config.to?.stagger !== undefined || config.from?.stagger !== undefined;
     if ( hasStagger && ! isSplit ) return childrenOf( el );
     return el;

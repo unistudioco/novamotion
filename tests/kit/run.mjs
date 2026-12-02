@@ -2925,6 +2925,165 @@ test( 'Scroll: refreshScenes() announces nm:scenes-refreshed with the page heigh
     return page;
 } );
 
+// ── Selectors typed in the panel that are not valid CSS (engine/dom.js) ──────
+// A buyer's free text (Target Selector, Triggered By, "stick within", 3D Tilt
+// depth, SVG Draw target) can be anything. One that is not CSS used to throw out
+// of the per-type start loop, so every later element of the type got no motion.
+// Each field: element A with the bad selector, then element B with a good one.
+// B moves, A reads the selector as one that matched nothing, the console has
+// one warning per distinct selector, and nothing throws.
+
+/** Console warnings and errors of a page, as text. */
+function consoleOf( page ) {
+    const seen = { warn: [], error: [] };
+    page.on( 'console', ( m ) => {
+        if ( 'warning' === m.type() ) seen.warn.push( m.text() );
+        if ( 'error' === m.type() ) seen.error.push( m.text() );
+    } );
+    return seen;
+}
+const invalid = ( seen ) => seen.warn.filter( ( t ) => /is not a valid CSS selector; ignored\.$/.test( t ) );
+const startAll = ( page ) => page.evaluate( () => window.novaMotion.engine.init() );
+const settled = ( page, sel ) => page.evaluate( ( q ) => {
+    const c = getComputedStyle( $( q ) );
+    return { opacity: +c.opacity, x: new DOMMatrixReadOnly( c.transform ).m41, visibility: c.visibility };
+}, sel );
+
+test( 'Bad selector: an entrance Target Selector that is not CSS animates the element itself, and the entrances after it still play', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    await setup( page, [
+        child( "from: {opacity: 0, x: 100}; duration: 1; ease: 'linear'; selector: '.card >'", 'a' ),
+        child( "from: {opacity: 0, x: 100}; duration: 1; ease: 'linear'; selector: '.card >'", 'a2' ),
+        child( "from: {x: 100}; duration: 1; ease: 'linear'; selector: '#1abc'", 'a3' ),
+        child( "from: {x: 100}; duration: 1; ease: 'linear'", 'b' ),
+    ].join( '' ) );
+    await startAll( page );
+    await step( page, 0.5 );
+    near( await txOf( page, '#b' ), 50, 3, 'the valid entrance after the bad ones plays' );
+    near( await txOf( page, '#a' ), 50, 3, 'a bad Target: the element itself moves, as for a selector that matches nothing' );
+    await step( page, 1 );
+    for ( const id of [ 'a', 'a2', 'a3', 'b' ] ) {
+        const end = await settled( page, '#' + id );
+        ok( 1 === end.opacity && 0 === end.x && 'visible' === end.visibility, `${ id } ends visible and at rest: ${ JSON.stringify( end ) }` );
+    }
+    ok( 2 === invalid( seen ).length, 'one warning per distinct selector, not per element: ' + seen.warn.join( ' | ' ) );
+    ok( seen.warn.some( ( t ) => t.includes( '"#1abc"' ) ), 'and it names the selector: ' + seen.warn.join( ' | ' ) );
+    ok( ! seen.error.length, 'no console error: ' + seen.error.join( ' | ' ) );
+    return page;
+} );
+
+test( 'Bad selector: an entrance trigger element that is not CSS is its own trigger, the entrances after it still play', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    await setup( page, child( "from: {x: 100}; duration: 1; ease: 'linear'; scroll: true; trigger: '#1abc'", 'a' )
+        + child( "from: {x: 100}; duration: 1; ease: 'linear'; scroll: true", 'b' ) );
+    await startAll( page );
+    await step( page, 1.5 );
+    near( await txOf( page, '#b' ), 0, 0.5, 'the later scroll entrance played' );
+    near( await txOf( page, '#a' ), 0, 0.5, 'and the one with the bad trigger played on its own position' );
+    ok( 1 === invalid( seen ).length, 'one warning: ' + seen.warn.join( ' | ' ) );
+    ok( ! seen.error.length, 'no console error: ' + seen.error.join( ' | ' ) );
+    return page;
+} );
+
+test( 'Bad selector: a Timeline child Target Selector that is not CSS moves the child itself, the Timelines after it still play', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    await setup( page, `<div data-nm-timeline="delay: 0">${ child( "from: {x: 100}; duration: 1; ease: 'linear'; selector: '.card >'", 'a' ) }</div>`
+        + `<div data-nm-timeline="delay: 0">${ child( "from: {x: 100}; duration: 1; ease: 'linear'", 'b' ) }</div>` );
+    await startTimelines( page );
+    await step( page, 0.5 );
+    near( await txOf( page, '#b' ), 50, 3, 'the next Timeline plays' );
+    near( await txOf( page, '#a' ), 50, 3, 'the child with the bad Target moves itself' );
+    await step( page, 1 );
+    near( await txOf( page, '#a' ), 0, 0.5, 'and lands' );
+    ok( 1 === invalid( seen ).length, 'one warning: ' + seen.warn.join( ' | ' ) );
+    ok( ! seen.error.length, 'no console error: ' + seen.error.join( ' | ' ) );
+    return page;
+} );
+
+test( 'Bad selector: an Interaction Target and a Triggered By that are not CSS fall back to the element, the interactions after them still play', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    const hover = ( id, anim ) => `<div class="box" id="${ id }" data-nm-trigger="hover" data-nm-trigger-anim="to: {x: 100}; duration: 1; ease: 'linear'; ${ anim }"></div>`;
+    await setup( page, hover( 'a', "selector: '.card >'" ) + hover( 'a2', "trigger: ':hover('" ) + hover( 'b', '' ) );
+    await page.evaluate( () => window.motionInteractions.initInteractions( document.getElementById( 'stage' ) ) );
+    await page.evaluate( () => [ 'a', 'a2', 'b' ].forEach( ( id ) => $( '#' + id ).dispatchEvent( new MouseEvent( 'mouseenter' ) ) ) );
+    await step( page, 0.5 );
+    near( await txOf( page, '#b' ), 50, 3, 'the interaction after the bad ones plays' );
+    near( await txOf( page, '#a' ), 50, 3, 'a bad Target moves the element itself' );
+    near( await txOf( page, '#a2' ), 50, 3, 'a bad Triggered By is the element itself' );
+    ok( 2 === invalid( seen ).length, 'one warning per bad selector: ' + seen.warn.join( ' | ' ) );
+    ok( ! seen.error.length, 'no console error: ' + seen.error.join( ' | ' ) );
+    return page;
+} );
+
+test( 'Bad selector: a Sticky boundary that is not CSS sticks within the parent, the Sticky after it still pins', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    const sticky = ( id, boundary ) => `<div id="w${ id }" style="height:1500px"><div class="box" id="${ id }" data-nm-sticky="offset: 0; boundary: '${ boundary }'"></div></div>`;
+    await setup( page, sticky( 'a', '.card >' ) + sticky( 'b', '#wb' ) );
+    await startAll( page );
+    const scenes = await page.evaluate( () => window.kit.allScenes().length );
+    ok( 2 === scenes, 'a pin for each: ' + scenes );
+    await scrollTo( page, 1700 );
+    near( await page.evaluate( () => top_( '#b' ) ), 0, 1, 'the later Sticky pins at its line' );
+    await scrollTo( page, 300 );
+    near( await page.evaluate( () => top_( '#a' ) ), 0, 1, 'the one with the bad boundary pins too, in its parent' );
+    ok( 1 === invalid( seen ).length, 'one warning: ' + seen.warn.join( ' | ' ) );
+    ok( ! seen.error.length, 'no console error: ' + seen.error.join( ' | ' ) );
+    return page;
+} );
+
+test( 'Bad selector: a 3D Tilt depth selector that is not CSS tilts without depth layers, the tilts after it still run', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    const tilt = ( id, depth ) => `<div class="box" id="${ id }" style="position:relative;width:200px;height:200px" data-nm-mouse="tilt: true; tiltGlare: false; tiltMax: 10; tiltScale: 1; tiltSpeed: 0.2; tiltDepth: ${ depth };"><i class="layer" id="${ id }l" style="display:block;width:20px;height:20px"></i></div>`;
+    await setup( page, tilt( 'a', '.card >' ) + tilt( 'b', '.layer' ) );
+    await startEngine( page, 1 );
+    await pointer( page, '#a', 'pointermove', 1, 0.5 );
+    await pointer( page, '#b', 'pointermove', 1, 0.5 );
+    await step( page, 0.5 );
+    const lean = ( id ) => page.evaluate( ( i ) => $( '#' + i ).style.transform, id );
+    ok( /rotateY\(10(\.0+)?deg\)/.test( await lean( 'a' ) ), 'the tilt with the bad depth still leans: ' + await lean( 'a' ) );
+    ok( /rotateY\(10(\.0+)?deg\)/.test( await lean( 'b' ) ), 'the tilt after it leans: ' + await lean( 'b' ) );
+    near( await txOf( page, '#bl' ), -10, 0.5, 'and its depth layer drifts the other way' );
+    ok( 1 === invalid( seen ).length, 'one warning: ' + seen.warn.join( ' | ' ) );
+    ok( ! seen.error.length, 'no console error: ' + seen.error.join( ' | ' ) );
+    return page;
+} );
+
+test( 'Bad selector: an SVG Draw target that is not CSS draws nothing, the draws after it still run', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    const draw = ( id, target ) => `<div id="${ id }" data-nm-draw="start: load; dir: in; dur: 1; ease: linear; target: ${ target };" style="width:200px"><svg viewBox="0 0 100 100" width="200" height="200"><path id="${ id }p" d="M0 10 L100 10" fill="none" stroke="#000" stroke-width="4"/></svg></div>`;
+    await setup( page, draw( 'a', '[[[' ) + draw( 'b', 'path' ) );
+    await startDraw( page );
+    await step( page, 0.5 );
+    await sameDrawn( page, '#bp', [ 0, 0.5 ], 0.03, 'the draw after the bad one runs' );
+    ok( await untouched( page, '#ap' ), 'the bad target draws nothing' );
+    ok( 1 === invalid( seen ).length, 'one warning: ' + seen.warn.join( ' | ' ) );
+    ok( ! seen.error.length, 'no console error: ' + seen.error.join( ' | ' ) );
+    return page;
+} );
+
+test( 'Start loop: an entrance that throws is reported and left as the page has it, and the entrances after it still play', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    // A Target Selector that is a number is a real bug, not a typo: it must stay loud.
+    await setup( page, child( "from: {opacity: 0, x: 100}; duration: 1; ease: 'linear'; selector: 5", 'a' ) + child( "from: {x: 100}; duration: 1; ease: 'linear'", 'b' ) );
+    await startAll( page );
+    await step( page, 0.5 );
+    near( await txOf( page, '#b' ), 50, 3, 'the entrance after it plays' );
+    const a = await page.evaluate( () => ( { style: $( '#a' ).getAttribute( 'style' ) || '', held: document.documentElement.classList.contains( 'nm-motion-hold' ) } ) );
+    ok( ! /opacity|transform/.test( a.style ), 'the failed one is not left in its start pose: ' + a.style );
+    ok( ! a.held, 'and the first-paint hold is lifted' );
+    ok( 1 === seen.error.filter( ( t ) => /the "entrance" motion failed/.test( t ) ).length, 'reported once: ' + seen.error.join( ' | ' ) );
+    ok( ! invalid( seen ).length, 'not mistaken for a bad selector' );
+    return page;
+} );
+
 // ── run ──────────────────────────────────────────────────────────────────────
 
 const server = await startServer();

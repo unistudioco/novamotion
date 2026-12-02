@@ -11,6 +11,7 @@
  * written up at the top of engine/draw.js.
  */
 import { drawable, drawSegment, hasStroke, clamp } from '../kit/index.js';
+import { queryAll } from './dom.js';
 
 /** Seconds the fill takes to fade in (or out), after (before) the stroke. */
 export const FILL_FADE = 0.5;
@@ -59,12 +60,8 @@ const isShape = ( node ) => 1 === node?.nodeType && 'function' === typeof node.g
  * @return {SVGGeometryElement[]}
  */
 export function selectShapes( el, target ) {
-    let found = [];
-    try {
-        found = Array.from( el.querySelectorAll( target || SHAPES ) );
-    } catch ( error ) {
-        return []; // a bad selector matches nothing
-    }
+    // A bad selector matches nothing (queryAll says so once).
+    const found = queryAll( el, target || SHAPES );
     // A target may name a group: its shapes are meant.
     const shapes = new Set();
     found.forEach( ( node ) => {

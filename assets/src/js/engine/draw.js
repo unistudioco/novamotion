@@ -60,7 +60,7 @@
  */
 import { timeline, scene, whenMedia, whenIntro, introPending } from '../kit/index.js';
 import { parseModuleAttr } from './dsl.js';
-import { queryScoped } from './dom.js';
+import { queryScoped, eachSafely } from './dom.js';
 import { addDraw, parseDraw } from './draw-build.js';
 
 // The pieces shared with a Timeline's draw (engine/draw-build.js), as before.
@@ -111,7 +111,7 @@ const registry = new Map();
 export function init( root = document ) {
     if ( window.matchMedia?.( '(prefers-reduced-motion: reduce)' ).matches ) return;
 
-    queryScoped( root, '[data-nm-draw]' ).forEach( ( el ) => {
+    eachSafely( queryScoped( root, '[data-nm-draw]' ), 'svg draw', ( el ) => {
         if ( registry.has( el ) || inTimeline( el ) ) return;
 
         const cfg = parseModuleAttr( el.getAttribute( 'data-nm-draw' ) );

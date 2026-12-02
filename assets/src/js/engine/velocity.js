@@ -17,6 +17,7 @@
  */
 import { follower, onFrame, whenMedia, clamp } from '../kit/index.js';
 import { parseModuleAttr } from './dsl.js';
+import { eachSafely } from './dom.js';
 
 /** The page's scroll speed, shared by every speed-driven effect. */
 export const speed = { v: 0, s: 0 };
@@ -89,7 +90,7 @@ export function init( root = document ) {
     const nodes = Array.from( scope.querySelectorAll( '[data-nm-velocity-skew]' ) );
     if ( root !== document && root.matches?.( '[data-nm-velocity-skew]' ) ) nodes.unshift( root );
 
-    nodes.forEach( ( el ) => {
+    eachSafely( nodes, 'velocity skew', ( el ) => {
         if ( registry.has( el ) ) return;
 
         const cfg = parseModuleAttr( el.getAttribute( 'data-nm-velocity-skew' ) );

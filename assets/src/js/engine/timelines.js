@@ -54,7 +54,7 @@
  */
 import { timeline, set, scene, splitText, whenMedia, whenIntro, prefersReducedMotion, atOwnSpeed, timelineHandle } from '../kit/index.js';
 import { parseMotionAttr } from './dsl.js';
-import { queryScoped, resolveTarget, killTransition, splitTarget } from './dom.js';
+import { queryScoped, resolveTarget, killTransition, splitTarget, eachSafely } from './dom.js';
 import { entranceParams, clearPose, handBackNone } from './props.js';
 import { watchShown } from './shown.js';
 import { addLoopToTimeline } from './loop.js';
@@ -201,9 +201,22 @@ function layout( timelineEl, children, splits, o ) {
         delay: o.delay,
         onRender: renders.length ? ( self ) => renders.forEach( ( render ) => render( self ) ) : undefined,
     } );
+    const undo = [];
+    // A layout that fails part way has already posed some children: put them
+    // back, so a broken Timeline leaves its content as the page has it.
+    try {
+        return layoutOnto( tl, undo, timelineEl, children, splits, o );
+    } catch ( error ) {
+        tl.revert();
+        undo.forEach( ( fn ) => fn() );
+        throw error;
+    }
+}
+
+/** The three passes of layout(), onto the kit timeline it made. */
+function layoutOnto( tl, undo, timelineEl, children, splits, o ) {
     const rows = [];
     const loops = [];
-    const undo = [];
     let anchor = 0; // where the last thing laid out ends (as before: '>')
     let content = 0;
     const reach = ( end ) => {
@@ -402,7 +415,12 @@ function build( timelineEl, base ) {
         built.tl.revert();
         built.undo.forEach( ( fn ) => fn() );
     };
-    make();
+    try {
+        make();
+    } catch ( error ) {
+        splits.forEach( ( split ) => split.release() );
+        throw error;
+    }
 
     // A re-split (fonts arriving, a width change) lays the Timeline out again
     // on the fresh pieces, from where it was.
@@ -496,7 +514,7 @@ function build( timelineEl, base ) {
  * @param {Document|Element} [root]
  */
 export function initTimelines( root = document ) {
-    queryScoped( root, TIMELINE ).forEach( ( timelineEl ) => {
+    eachSafely( queryScoped( root, TIMELINE ), 'timeline', ( timelineEl ) => {
         if ( timelineEl._nmTimelineStop ) return;
         const base = parseMotionAttr( timelineEl.getAttribute( 'data-nm-timeline' ) );
         timelineEl._nmTimelineStop = base.media
