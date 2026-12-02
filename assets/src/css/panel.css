@@ -1651,14 +1651,39 @@ body.nm-panel-moving #elementor-panel {
  * The NovaMotion widgets' icons in Elementor's widget list (the "NovaMotion"
  * category). The SVG is a mask over currentColor, so the icon takes the colour
  * of Elementor's own eicons in the light and the dark UI theme, and on hover.
- * The class is the widget's get_icon(); this is the only rule that is not
- * scoped under .nm-panel, as Elementor draws the list outside it.
+ * The class is the widget's get_icon(); these are the only rules not scoped
+ * under .nm-panel, as Elementor draws the list outside it.
+ *
+ * Each icon is drawn on a 40x40 artboard inside a 32x32 live area. The mask is
+ * drawn at 125% so the live area fills the 1em box, which is how Elementor's
+ * own glyphs fill theirs. forced-color-adjust keeps the icon visible in
+ * Windows high-contrast mode, which would otherwise paint over the background.
+ * Vite inlines the SVG as a data URI: a mask image is fetched in CORS mode, so
+ * a file served from a CDN domain would be refused.
+ *
+ * Ported from ns-framework scripts/build-widget-icons.py (@62ac893), the rules
+ * it writes.
  */
-.nm-widget-icon-animated-text {
+[class^="nm-widget-icon-"],
+[class*=" nm-widget-icon-"] {
+	display: inline-block;
+	font-style: normal;
+	line-height: 1;
+}
+
+[class^="nm-widget-icon-"]::before,
+[class*=" nm-widget-icon-"]::before {
+	content: "";
 	display: inline-block;
 	width: 1em;
 	height: 1em;
+	vertical-align: top;
 	background-color: currentColor;
-	-webkit-mask: url('../widget-icons/animated-text.svg') center / contain no-repeat;
-	mask: url('../widget-icons/animated-text.svg') center / contain no-repeat;
+	forced-color-adjust: none;
+	-webkit-mask: var(--nm-widget-icon) center / 125% no-repeat;
+	mask: var(--nm-widget-icon) center / 125% no-repeat;
+}
+
+.nm-widget-icon-animated-text {
+	--nm-widget-icon: url('../widget-icons/animated-text.svg');
 }

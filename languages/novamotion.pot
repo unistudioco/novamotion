@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-01T06:03:38+00:00\n"
+"POT-Creation-Date: 2026-12-02T00:10:57+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: novamotion\n"
@@ -17,7 +17,8 @@ msgstr ""
 #. Plugin Name of the plugin
 #: novamotion.php
 #: src/Admin/Menu.php:53
-#: src/Elementor/Module.php:128
+#: src/Elementor/Module.php:130
+#: src/Elementor/Widgets/Registrar.php:44
 #: assets/src/js/admin/view.js:96
 #: assets/src/js/editor/panel.js:656
 #: assets/src/js/spec/index.js:216
@@ -87,6 +88,8 @@ msgid "Draw the outlines of an inline SVG in or out, on page load or when it scr
 msgstr ""
 
 #: src/Elementor/Draw.php:146
+#: src/Elementor/Widgets/AnimatedText.php:431
+#: src/Elementor/Widgets/AnimatedText.php:685
 msgid "Start"
 msgstr ""
 
@@ -101,6 +104,7 @@ msgstr ""
 #: src/Elementor/Draw.php:160
 #: src/Elementor/InteractionTab.php:212
 #: src/Elementor/ScrollEffects.php:129
+#: src/Elementor/Widgets/AnimatedText.php:570
 msgid "Direction"
 msgstr ""
 
@@ -288,12 +292,13 @@ msgid "Fade the page background to a colour while this container fills the scree
 msgstr ""
 
 #: src/Elementor/EntranceTab.php:59
-#: src/Elementor/Module.php:139
+#: src/Elementor/Module.php:141
 msgid "Entrance"
 msgstr ""
 
 #: src/Elementor/EntranceTab.php:79
 #: src/Elementor/InteractionTab.php:63
+#: src/Elementor/Widgets/AnimatedText.php:830
 #: assets/src/js/editor/ui.js:71
 msgid "None"
 msgstr ""
@@ -313,6 +318,7 @@ msgstr ""
 
 #: src/Elementor/EntranceTab.php:140
 #: src/Elementor/InteractionTab.php:91
+#: src/Elementor/Widgets/AnimatedText.php:141
 msgid "Effect"
 msgstr ""
 
@@ -347,10 +353,12 @@ msgid "Off"
 msgstr ""
 
 #: src/Elementor/EntranceTab.php:173
+#: src/Elementor/Widgets/AnimatedText.php:492
 msgid "Line"
 msgstr ""
 
 #: src/Elementor/EntranceTab.php:174
+#: src/Elementor/Widgets/AnimatedText.php:491
 msgid "Word"
 msgstr ""
 
@@ -374,6 +382,7 @@ msgstr ""
 
 #: src/Elementor/EntranceTab.php:222
 #: src/Elementor/InteractionTab.php:150
+#: src/Elementor/Widgets/AnimatedText.php:628
 #: assets/src/js/editor/dock/ease.js:89
 #: assets/src/js/editor/dock/ease.js:90
 #: assets/src/js/editor/dock/ease.js:120
@@ -397,6 +406,7 @@ msgid "Plays"
 msgstr ""
 
 #: src/Elementor/EntranceTab.php:237
+#: src/Elementor/Widgets/AnimatedText.php:724
 #: assets/src/js/editor/fields.js:60
 #: assets/src/js/editor/fields.js:73
 msgid "Once"
@@ -444,6 +454,7 @@ msgid "Open Timeline Editor"
 msgstr ""
 
 #: src/Elementor/EntranceTab.php:362
+#: src/Elementor/Widgets/AnimatedText.php:679
 #: assets/src/js/editor/fields.js:27
 msgid "Trigger"
 msgstr ""
@@ -541,6 +552,7 @@ msgid "In View"
 msgstr ""
 
 #: src/Elementor/EntranceTab.php:569
+#: src/Elementor/Widgets/AnimatedText.php:646
 #: assets/src/js/editor/conflicts.js:67
 #: assets/src/js/editor/effects.js:42
 #: assets/src/js/editor/effects.js:95
@@ -624,6 +636,7 @@ msgid "Each cycle comes out a little different in size and pace, like something 
 msgstr ""
 
 #: src/Elementor/EntranceTab.php:732
+#: src/Elementor/Widgets/AnimatedText.php:723
 msgid "Always"
 msgstr ""
 
@@ -676,6 +689,7 @@ msgstr ""
 #: src/Elementor/EntranceTab.php:814
 #: src/Elementor/InteractionTab.php:297
 #: src/Elementor/ScrollEffects.php:192
+#: src/Elementor/Widgets/AnimatedText.php:510
 msgid "Scale"
 msgstr ""
 
@@ -756,16 +770,20 @@ msgstr ""
 
 #: src/Elementor/EntranceTab.php:865
 #: src/Elementor/ScrollEffects.php:209
+#: src/Elementor/Widgets/AnimatedText.php:765
 msgid "Left"
 msgstr ""
 
 #: src/Elementor/EntranceTab.php:869
 #: src/Elementor/EntranceTab.php:893
+#: src/Elementor/Widgets/AnimatedText.php:432
+#: src/Elementor/Widgets/AnimatedText.php:769
 msgid "Center"
 msgstr ""
 
 #: src/Elementor/EntranceTab.php:873
 #: src/Elementor/ScrollEffects.php:210
+#: src/Elementor/Widgets/AnimatedText.php:773
 msgid "Right"
 msgstr ""
 
@@ -786,7 +804,7 @@ msgid "Where it turns and grows from. Empty keeps the motion's own: Swing hangs 
 msgstr ""
 
 #: src/Elementor/InteractionTab.php:59
-#: src/Elementor/Module.php:149
+#: src/Elementor/Module.php:151
 #: assets/src/js/editor/effects.js:44
 #: assets/src/js/editor/presets.js:18
 msgid "Interaction"
@@ -957,39 +975,39 @@ msgstr ""
 msgid "How far beyond its edges the pointer starts pulling it."
 msgstr ""
 
-#: src/Elementor/Module.php:158
+#: src/Elementor/Module.php:160
 #: assets/src/js/editor/effects.js:45
 #: assets/src/js/editor/presets.js:19
 msgid "Scroll"
 msgstr ""
 
-#: src/Elementor/Module.php:191
+#: src/Elementor/Module.php:193
 msgid "Open the Motion panel"
 msgstr ""
 
 #. translators: the keyboard shortcut that opens the Motion panel: Option (Alt) + M.
-#: src/Elementor/Module.php:193
+#: src/Elementor/Module.php:195
 msgid "⌥M"
 msgstr ""
 
-#: src/Elementor/Module.php:194
+#: src/Elementor/Module.php:196
 #: assets/src/js/editor/summary.js:53
 msgid "Hide the controls"
 msgstr ""
 
-#: src/Elementor/Module.php:273
+#: src/Elementor/Module.php:275
 msgid "Turn off on mobile"
 msgstr ""
 
-#: src/Elementor/Module.php:278
+#: src/Elementor/Module.php:280
 msgid "Applies to everything in all three tabs. On phones the element simply shows, without motion."
 msgstr ""
 
-#: src/Elementor/Module.php:286
+#: src/Elementor/Module.php:288
 msgid "Live Preview in Editor"
 msgstr ""
 
-#: src/Elementor/Module.php:290
+#: src/Elementor/Module.php:292
 msgid "Play the Entrance, SVG Draw, Hover/Click, Mouse and Scroll Effects in the editor canvas. Turn off if the editor feels slow — the frontend and Preview always play them."
 msgstr ""
 
@@ -1049,6 +1067,8 @@ msgstr ""
 
 #: src/Elementor/ScrollEffects.php:190
 #: src/Elementor/Vocabulary.php:506
+#: src/Elementor/Widgets/AnimatedText.php:382
+#: src/Elementor/Widgets/AnimatedText.php:508
 msgid "Blur"
 msgstr ""
 
@@ -1207,6 +1227,8 @@ msgstr ""
 
 #: src/Elementor/Vocabulary.php:469
 #: src/Elementor/Vocabulary.php:504
+#: src/Elementor/Widgets/AnimatedText.php:381
+#: src/Elementor/Widgets/AnimatedText.php:507
 #: assets/src/js/editor/dock/rows.js:206
 msgid "Fade"
 msgstr ""
@@ -1277,6 +1299,7 @@ msgid "Skew Up"
 msgstr ""
 
 #: src/Elementor/Vocabulary.php:486
+#: src/Elementor/Widgets/AnimatedText.php:505
 msgid "Rise"
 msgstr ""
 
@@ -1305,6 +1328,7 @@ msgid "Diagonal Wipe"
 msgstr ""
 
 #: src/Elementor/Vocabulary.php:505
+#: src/Elementor/Widgets/AnimatedText.php:384
 msgid "Zoom"
 msgstr ""
 
@@ -1318,6 +1342,503 @@ msgstr ""
 
 #: src/Elementor/Vocabulary.php:509
 msgid "Clip & Mask"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:87
+#: src/Elementor/Widgets/AnimatedText.php:169
+#: src/Elementor/Widgets/AnimatedText.php:184
+#: src/Elementor/Widgets/AnimatedText.php:849
+msgid "Animated Text"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:135
+#: src/Elementor/Widgets/AnimatedText.php:753
+msgid "Text"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:145
+msgid "Typewriter"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:146
+msgid "Rotating Words"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:147
+msgid "Split Reveal"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:148
+msgid "Highlight Shape"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:149
+msgid "Gradient Sweep"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:157
+msgid "Before Text"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:160
+msgid "We build"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:161
+#: src/Elementor/Widgets/AnimatedText.php:188
+#: src/Elementor/Widgets/AnimatedText.php:201
+msgid "A new line, or <br>, breaks the line here."
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:172
+msgid ""
+"websites\n"
+"mobile apps\n"
+"brands"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:173
+msgid "One per line, shown one after another."
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:175
+msgid "Type <br> inside one to break that line."
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:187
+msgid "amazing websites"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:197
+msgid "After Text"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:200
+msgid "that grow."
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:209
+msgid "HTML Tag"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:230
+msgid "Link"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:245
+#: assets/src/js/editor/dock/menu.js:177
+msgid "Animation"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:254
+msgid "Typing Speed (ms)"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:267
+msgid "Clear Line By"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:271
+msgid "Deleting letter by letter"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:272
+msgid "Selecting it, then clearing"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:281
+msgid "Deleting Speed (ms)"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:294
+msgid "Pause When Typed (ms)"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:306
+msgid "Pause When Cleared (ms)"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:318
+#: src/Elementor/Widgets/AnimatedText.php:927
+msgid "Cursor"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:330
+msgid "Cursor Shape"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:334
+msgid "Bar"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:335
+msgid "Underscore"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:336
+msgid "Block"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:345
+msgid "Blink"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:356
+msgid "Reserve Room for the Longest Line"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:360
+msgid "Keeps the text round the line where it is while it types and clears,"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:362
+msgid "and its height from jumping when a line wraps."
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:364
+msgid "Where the line sits in that room is Word Position."
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:375
+msgid "Transition"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:379
+msgid "Slide Up"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:380
+msgid "Slide Down"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:383
+#: src/Elementor/Widgets/AnimatedText.php:509
+msgid "Flip"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:385
+msgid "Letter by Letter"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:386
+msgid "Scramble"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:387
+msgid "Wipe"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:396
+msgid "Time on Each Word (ms)"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:408
+msgid "Width"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:412
+msgid "Resize to each word"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:413
+msgid "Fit the longest word"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:415
+msgid "Fit the longest word keeps the text after it from moving."
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:426
+msgid "Word Position"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:430
+msgid "Follow Alignment"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:433
+msgid "End"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:486
+msgid "Reveal By"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:490
+msgid "Letter"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:501
+msgid "Reveal Style"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:506
+msgid "Drop"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:519
+msgid "Stagger (ms)"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:535
+#: src/Elementor/Widgets/AnimatedText.php:1024
+msgid "Shape"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:539
+msgid "Circle"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:540
+#: src/Elementor/Widgets/AnimatedText.php:831
+msgid "Underline"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:541
+msgid "Curly"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:542
+msgid "Double Underline"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:543
+msgid "Zigzag"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:544
+#: assets/src/js/editor/dock/markers.js:73
+#: assets/src/js/editor/dock/markers.js:140
+msgid "Marker"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:545
+msgid "Strikethrough"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:546
+msgid "Diagonal"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:547
+msgid "Cross"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:558
+msgid "In Front of the Text"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:574
+msgid "Left to right"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:575
+msgid "Right to left"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:585
+msgid "Apply To"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:589
+msgid "Animated text only"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:590
+msgid "The whole text"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:599
+msgid "Duration (ms)"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:615
+msgid "Sweep Duration (ms)"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:632
+#: src/Support/Easing.php:111
+msgid "Smooth"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:633
+#: src/Support/Easing.php:115
+msgid "Sharp"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:634
+#: src/Support/Easing.php:113
+msgid "Ease In Out"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:635
+#: src/Support/Easing.php:117
+msgid "Overshoot"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:636
+#: src/Support/Easing.php:119
+msgid "Elastic"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:637
+#: src/Support/Easing.php:125
+msgid "Linear"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:650
+msgid "Off plays it through once and stops."
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:658
+msgid "Pause Between Loops (ms)"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:689
+msgid "On Viewport (scrolled into view)"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:690
+msgid "On Page Load"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:691
+msgid "On Hover"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:693
+msgid "A looping animation pauses while it is scrolled out of view."
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:694
+msgid "On Hover, it plays while the pointer is over it."
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:701
+msgid "Viewport Offset"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:714
+msgid "0% starts as soon as it touches the viewport; 100% waits until it reaches the top."
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:721
+msgid "Replay"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:727
+msgid "Every Time replays it on each re-entry. A looping animation just keeps going."
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:735
+msgid "Delay (ms)"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:761
+msgid "Alignment"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:777
+msgid "Justify"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:805
+#: src/Elementor/Widgets/AnimatedText.php:939
+#: src/Elementor/Widgets/AnimatedText.php:1036
+msgid "Color"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:826
+msgid "Underline on Hover"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:865
+msgid "Text Color"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:874
+msgid "Background"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:882
+msgid "Selection Color"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:895
+msgid "Padding"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:908
+msgid "Border Radius"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:948
+msgid "Thickness"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:971
+msgid "Height"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:986
+msgid "Empty = the height of the text (1em)."
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:996
+#: assets/src/js/editor/fields.js:38
+msgid "Gap"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:1048
+msgid "Line Width"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:1065
+msgid "Line Ends"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:1069
+msgid "Round"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:1070
+msgid "Flat"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:1071
+msgid "Square"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:1082
+msgid "Marker Height"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:1106
+msgid "Marker Offset"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:1124
+msgid "Marker Radius"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:1148
+msgid "Gradient"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:1155
+msgid "First Color"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:1156
+msgid "Second Color"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:1157
+msgid "Third Color"
+msgstr ""
+
+#: src/Elementor/Widgets/AnimatedText.php:1213
+msgid "Add some text in the Content tab."
 msgstr ""
 
 #: src/Rest/SettingsController.php:78
@@ -1390,40 +1911,20 @@ msgstr ""
 msgid "Not a valid value: left out."
 msgstr ""
 
-#: src/Support/Easing.php:111
-msgid "Smooth"
-msgstr ""
-
 #: src/Support/Easing.php:112
 msgid "Smooth In"
-msgstr ""
-
-#: src/Support/Easing.php:113
-msgid "Ease In Out"
 msgstr ""
 
 #: src/Support/Easing.php:114
 msgid "Expo In Out"
 msgstr ""
 
-#: src/Support/Easing.php:115
-msgid "Sharp"
-msgstr ""
-
 #: src/Support/Easing.php:116
 msgid "Sharp In"
 msgstr ""
 
-#: src/Support/Easing.php:117
-msgid "Overshoot"
-msgstr ""
-
 #: src/Support/Easing.php:118
 msgid "Anticipate"
-msgstr ""
-
-#: src/Support/Easing.php:119
-msgid "Elastic"
 msgstr ""
 
 #: src/Support/Easing.php:121
@@ -1440,10 +1941,6 @@ msgstr ""
 
 #: src/Support/Easing.php:124
 msgid "Spring: Wobbly"
-msgstr ""
-
-#: src/Support/Easing.php:125
-msgid "Linear"
 msgstr ""
 
 #: assets/src/js/admin.js:79
@@ -1910,11 +2407,6 @@ msgstr ""
 msgid "Snap to %s"
 msgstr ""
 
-#: assets/src/js/editor/dock/markers.js:73
-#: assets/src/js/editor/dock/markers.js:140
-msgid "Marker"
-msgstr ""
-
 #: assets/src/js/editor/dock/markers.js:85
 #, js-format
 msgid "Marker %s"
@@ -1966,10 +2458,6 @@ msgstr ""
 #: assets/src/js/editor/dock/menu.js:172
 #, js-format
 msgid "Delete %s"
-msgstr ""
-
-#: assets/src/js/editor/dock/menu.js:177
-msgid "Animation"
 msgstr ""
 
 #: assets/src/js/editor/dock/menu.js:180
@@ -2150,10 +2638,6 @@ msgstr ""
 
 #: assets/src/js/editor/fields.js:36
 msgid "Z-index"
-msgstr ""
-
-#: assets/src/js/editor/fields.js:38
-msgid "Gap"
 msgstr ""
 
 #: assets/src/js/editor/fields.js:39
