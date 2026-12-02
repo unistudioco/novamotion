@@ -480,13 +480,17 @@ function highlight( el, cfg ) {
         tl.play();
     };
 
-    // On Hover the shape stays drawn until it is pointed at.
-    const drawn = () => {
+    // On Hover the shape stays drawn until it is pointed at. Otherwise it waits
+    // undrawn: posed now, not when the run starts, so a widget still out of view
+    // (or in its start delay) never shows the finished shape the first-paint
+    // hold (D-63) has just let go of.
+    const pose = ( finished ) => {
         tl?.cancel();
         tl = build();
-        tl.seek( drawnAt );
+        tl.seek( finished ? drawnAt : 0 );
     };
-    if ( hover ) drawn();
+    const drawn = () => pose( true );
+    pose( hover );
 
     const run = () => {
         gap?.cancel();

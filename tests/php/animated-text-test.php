@@ -416,6 +416,38 @@ novamotion_at_has( $html, '"onmouseover=', 'an attribute cannot be injected thro
 novamotion_at_eq( novamotion_at_has_nk( $all_output ), false, 'no source-plugin name in any output' );
 novamotion_at_has( $all_output, 'data-nm-animated-text="', 'the config attribute is data-nm-animated-text' );
 
+// The no-flash hold (D-63): the animated parts, for Page Load and In View only, under .nm-motion-hold and outside reduced motion.
+$hold = \NovaMotion\Site\SiteMotion::animated_text_hold_css();
+$at   = '.nm-motion-hold [data-nm-animated-text^="effect: ';
+novamotion_at_has( $hold, '@media (prefers-reduced-motion:no-preference){', 'the hold sits outside reduced motion' );
+novamotion_at_has( \NovaMotion\Site\SiteMotion::hold_css(), $hold, 'hold_css() carries it' );
+novamotion_at_has( $hold, '{visibility:hidden}}', 'it hides with visibility' );
+foreach ( array( 'load', 'viewport' ) as $trigger ) {
+	novamotion_at_has( $hold, $at . 'typewriter; trigger: ' . $trigger . ';"] .nm-animated-text__typed', "typewriter: the typed line is held on $trigger" );
+	novamotion_at_has( $hold, $at . 'split; trigger: ' . $trigger . ';"] .nm-animated-text__split', "split: the split text is held on $trigger" );
+	novamotion_at_has( $hold, $at . 'highlight; trigger: ' . $trigger . ';"] .nm-animated-text__shape', "highlight: the shape is held on $trigger" );
+	novamotion_at_has( $hold, $at . 'highlight; trigger: ' . $trigger . ';"] .nm-animated-text__marker', "highlight: the marker is held on $trigger" );
+}
+novamotion_at_eq( substr_count( $hold, '.nm-motion-hold ' ), 8, 'exactly those eight selectors, every one under .nm-motion-hold' );
+novamotion_at_has( $hold, 'trigger: hover', 'nothing is held for hover', false );
+novamotion_at_has( $hold, 'rotate', 'Rotating Words is not held', false );
+novamotion_at_has( $hold, 'gradient', 'Gradient Sweep is not held', false );
+
+// The selectors match what the widget really writes.
+foreach ( array( 'typewriter', 'split', 'highlight', 'rotate', 'gradient' ) as $effect ) {
+	foreach ( array( 'load', 'viewport', 'hover' ) as $trigger ) {
+		$written = novamotion_at_render(
+			array(
+				'effect'        => $effect,
+				'smart_trigger' => $trigger,
+			)
+		);
+		$held    = in_array( $effect, array( 'typewriter', 'split', 'highlight' ), true ) && 'hover' !== $trigger;
+		novamotion_at_eq( str_contains( $hold, '[data-nm-animated-text^="effect: ' . $effect . '; trigger: ' . $trigger . ';"]' ), $held, "$effect on $trigger: the hold " . ( $held ? 'matches' : 'skips' ) . ' it' );
+		novamotion_at_has( novamotion_at_config( $written ), 'effect: ' . $effect . '; trigger: ' . $trigger . ';', "$effect on $trigger: the config starts with the canonical text the hold matches" );
+	}
+}
+
 echo "Animated Text: {$GLOBALS['novamotion_ran']} checks, {$GLOBALS['novamotion_failed']} failed\n";
 
 if ( $GLOBALS['novamotion_failed'] > 0 ) {

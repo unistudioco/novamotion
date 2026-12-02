@@ -162,9 +162,10 @@ registerType( 'velocity', { ...lazyType( '[data-nm-velocity-skew]', () => import
 registerType( 'draw', { ...lazyType( '[data-nm-draw]', () => import( './draw.js' ) ), order: 45, hold: true } );
 // Animated Text: acts only on the spans inside its own widget (never a transform
 // layer of the widget element), so it sits beside SVG Draw, after the entrances
-// (40) have posed the wrapper and before interactions (50). It keeps no hold: the
-// widget prints its finished text, which stays readable until the chunk runs.
-registerType( 'animated-text', { ...lazyType( '[data-nm-animated-text]', () => import( './animated-text.js' ) ), order: 46 } );
+// (40) have posed the wrapper and before interactions (50). The widget prints its
+// finished text, so the parts it animates are held (Site\SiteMotion, D-63) until
+// the chunk has run init() and posed them.
+registerType( 'animated-text', { ...lazyType( '[data-nm-animated-text]', () => import( './animated-text.js' ) ), order: 46, hold: true } );
 registerType( 'scroll-effects', { ...lazyType( '[data-nm-scroll]', () => import( './scroll-effects.js' ) ), order: 55 } );
 
 /** Run one type, so one broken type never stops the others. */

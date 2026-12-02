@@ -2576,6 +2576,101 @@ test( 'Engine: the Animated Text chunk loads only on a page that has the widget,
     return page;
 } );
 
+// ── Animated Text: the no-flash hold (D-63), on the real PHP rules ───────────
+
+const PARTS = {
+    typewriter: [ '.nm-animated-text__typed' ],
+    split:      [ '.nm-animated-text__split' ],
+    highlight:  [ '.nm-animated-text__shape' ],
+    marker:     [ '.nm-animated-text__marker' ],
+};
+const heldPage = ( effect, trigger, target, extra = '' ) => freshHold(
+    widget( effect.replace( 'marker', 'highlight' ), `effect: ${ effect.replace( 'marker', 'highlight' ) }; trigger: ${ trigger }; ${ 'viewport' === trigger ? 'offset: 10; repeat: false; ' : '' }delay: 0; loop: false; duration: 1; ease: linear; typeSpeed: 0.1; by: chars; style: fade; stagger: 0.1;${ extra }`, target ),
+);
+const TARGETS = {
+    typewriter: () => typewriterTarget( [ 'abc', 'xy' ] ),
+    split:      () => splitTarget( 'Split me' ),
+    highlight:  () => highlightTarget( 'Mark me' ),
+    marker:     () => markerTarget( 'Mark me' ),
+};
+const partVisibility = ( page, effect ) => page.evaluate( ( sels ) => sels.map( ( s ) => getComputedStyle( document.querySelector( s ) ).visibility ), PARTS[ effect ] );
+const lifted = async ( page ) => {
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    for ( let i = 0; i < 100 && await holding( page ); i++ ) await page.waitForTimeout( 50 );
+};
+
+test( 'Animated Text hold (real PHP rules): the animated part is invisible from the first paint for load and viewport, visible for hover', async () => {
+    let last = null;
+    for ( const effect of Object.keys( PARTS ) ) {
+        for ( const trigger of [ 'load', 'viewport', 'hover' ] ) {
+            const page = await heldPage( effect, trigger, TARGETS[ effect ]() );
+            const want = 'hover' === trigger ? 'visible' : 'hidden';
+            ok( await holding( page ) && [ want ].join() === ( await partVisibility( page, effect ) ).join(), `${ effect } on ${ trigger }: ${ want } while held` );
+            if ( 'hover' !== trigger && 'typewriter' === effect ) ok( 'visible' === await visibility( page, '.nm-animated-text__target' ), 'the widget itself and the rest of the line (the cursor) stay' );
+            await last?.ctx.close();
+            last = page;
+        }
+    }
+    return last;
+} );
+
+test( 'Animated Text hold (real PHP rules): Rotating Words and Gradient Sweep are never held', async () => {
+    const rot = await freshHold( widget( 'rotate', 'effect: rotate; trigger: load; style: fade; duration: 0.4; hold: 1; width: longest; loop: true;', rotateTarget( [ 'alpha', 'beta' ] ), { cycling: true } ) );
+    ok( 'visible' === await visibility( rot, '.nm-animated-text__word--active' ), 'Rotating Words: its word shows at first paint' );
+    await rot.ctx.close();
+    const grad = await freshHold( widget( 'gradient', 'effect: gradient; trigger: load; duration: 3; loop: true;', gradientTarget( 'Sweep' ) ) );
+    ok( 'visible' === await visibility( grad, '.nm-animated-text__gradient' ), 'Gradient Sweep: its text shows at first paint' );
+    return grad;
+} );
+
+test( 'Animated Text hold (real PHP rules): nothing is hidden under reduced motion', async () => {
+    const hold = holdMarkup();
+    const ctx = await browser.newContext( { viewport: { width: 1200, height: 800 }, reducedMotion: 'reduce' } );
+    const page = await ctx.newPage();
+    await page.setContent( `<style>${ hold.css }</style><script>${ hold.script }</script>`
+        + widget( 'typewriter', 'effect: typewriter; trigger: load; delay: 0;', typewriterTarget( [ 'abc' ] ) )
+        + widget( 'highlight', 'effect: highlight; trigger: viewport; delay: 0;', highlightTarget( 'Mark' ) ) );
+    ok( await holding( page ), 'the hold is on' );
+    ok( 'visible' === await visibility( page, '.nm-animated-text__typed' ) && 'visible' === await visibility( page, '.nm-animated-text__shape' ), 'the finished text and shape show' );
+    page.ctx = ctx;
+    return page;
+} );
+
+for ( const [ effect, startPose ] of [
+    [ 'typewriter', ( page ) => typedText( page ).then( ( t ) => '' === t ) ],
+    [ 'split', ( page ) => page.evaluate( () => [ ...document.querySelectorAll( '#at .nm-animated-text__split *' ) ].some( ( n ) => '0' === getComputedStyle( n ).opacity || 'hidden' === getComputedStyle( n ).visibility ) ) ],
+    [ 'highlight', ( page ) => page.evaluate( () => { const p = $( '.nm-animated-text__shape path' ); return parseFloat( p.style.strokeDashoffset ) > 0 && p.style.strokeDasharray.length > 0; } ) ],
+    [ 'marker', ( page ) => page.evaluate( () => new DOMMatrixReadOnly( getComputedStyle( $( '.nm-animated-text__marker' ) ).transform ).a === 0 ) ],
+] ) {
+    for ( const where of [ 'in view', 'out of view' ] ) {
+        test( `Animated Text hold (real PHP rules): ${ effect }, ${ where }: the hold lifts onto the start pose, never the finished text`, async () => {
+            const out = 'out of view' === where;
+            const page = await heldPage( effect, out ? 'viewport' : 'load', TARGETS[ effect ]() );
+            if ( out ) await page.evaluate( () => { $( '#stage' ).style.marginTop = '3000px'; } );
+            await lifted( page );
+            ok( ! await holding( page ), 'the hold is lifted' );
+            ok( [ 'visible' ].join() === ( await partVisibility( page, effect ) ).join(), 'the part is visible again' );
+            ok( await startPose( page ), `already in its start pose when the hold lifts (${ effect })` );
+            await frames( page, 1 );
+            ok( await startPose( page ), 'and still there a frame later' );
+            if ( out ) {
+                await step( page, 1 );
+                ok( await startPose( page ), 'out of view it stays posed' );
+            }
+            return page;
+        } );
+    }
+}
+
+test( 'Animated Text hold failsafe: the finished text shows when the chunk never loads', async () => {
+    const page = await heldPage( 'typewriter', 'load', typewriterTarget( [ 'abc', 'xy' ] ) );
+    ok( await holding( page ) && 'hidden' === await visibility( page, '.nm-animated-text__typed' ), 'held at first' );
+    await step( page, 1.6 );
+    ok( ! await holding( page ), 'the failsafe lifts the hold' );
+    ok( 'visible' === await visibility( page, '.nm-animated-text__typed' ) && 'abc' === await typedText( page ), 'the finished line shows' );
+    return page;
+} );
+
 // ── run ──────────────────────────────────────────────────────────────────────
 
 const server = await startServer();

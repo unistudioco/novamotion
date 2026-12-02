@@ -38,7 +38,8 @@ final class SiteMotion {
 	 * Selectors NovaMotion itself holds hidden until the engine's first pass:
 	 * the elements an entrance puts in a start pose (engine/entrances.js,
 	 * engine/timelines.js). SVG Draw holds its shapes' strokes instead, with
-	 * its own rule (draw_hold_css()).
+	 * its own rule (draw_hold_css()), Animated Text hides the parts it animates
+	 * (animated_text_hold_css()).
 	 */
 	private const HOLD_SELECTORS = array( '[data-nm-motion]', '[data-nm-split]' );
 
@@ -111,7 +112,7 @@ final class SiteMotion {
 		 */
 		$scoped = self::scope( apply_filters( 'novamotion_hold_selectors', self::HOLD_SELECTORS ) );
 
-		return ( $scoped ? implode( ',', $scoped ) . '{visibility:hidden}' : '' ) . self::draw_hold_css();
+		return ( $scoped ? implode( ',', $scoped ) . '{visibility:hidden}' : '' ) . self::draw_hold_css() . self::animated_text_hold_css();
 	}
 
 	/**
@@ -152,6 +153,51 @@ final class SiteMotion {
 			. '{stroke-dasharray:100000;stroke-dashoffset:100000}'
 			. implode( ',', $fill )
 			. '{fill-opacity:0}}';
+	}
+
+	/**
+	 * Animated Text's hold: until the engine's first pass has put the effect in
+	 * its start pose (engine/animated-text.js), the finished text must not show
+	 * and then vanish.
+	 *
+	 * The widget prints the finished text, so without this a visible widget
+	 * showed it for a few hundred milliseconds after the first paint: the
+	 * Typewriter's line was retyped, the Split snapped to its start pose, the
+	 * Highlight's shape disappeared and was drawn again. Only the animated part
+	 * is hidden, never the widget, so the layout does not move:
+	 *
+	 * - Typewriter: the typed line (`__typed`; the cursor stays);
+	 * - Split Reveal: the split text (`__split`);
+	 * - Highlight Shape: the underline or shape (`__shape`) and the marker
+	 *   (`__marker`), never the words under it.
+	 *
+	 * Rotating Words and Gradient Sweep print their own start state, so they
+	 * are not held. Only for the triggers that play by themselves, Page Load and
+	 * In View: on Hover the finished text is what rests on the page. The
+	 * selectors match the canonical start of the attribute AnimatedText writes
+	 * (`effect: x; trigger: y;`, always first), so a Target Selector or a
+	 * headline cannot fake it. Not under reduced motion — there nothing runs
+	 * and the finished text is the page. Like every hold it sits under
+	 * `.nm-motion-hold`, so with the hold script not running (no JavaScript, or
+	 * the 1.5 s failsafe) the finished text shows.
+	 */
+	public static function animated_text_hold_css(): string {
+		$parts = array(
+			'typewriter' => array( '.nm-animated-text__typed' ),
+			'split'      => array( '.nm-animated-text__split' ),
+			'highlight'  => array( '.nm-animated-text__shape', '.nm-animated-text__marker' ),
+		);
+		$held  = array();
+
+		foreach ( $parts as $effect => $selectors ) {
+			foreach ( array( 'load', 'viewport' ) as $trigger ) {
+				foreach ( $selectors as $selector ) {
+					$held[] = '.nm-motion-hold [data-nm-animated-text^="effect: ' . $effect . '; trigger: ' . $trigger . ';"] ' . $selector;
+				}
+			}
+		}
+
+		return '@media (prefers-reduced-motion:no-preference){' . implode( ',', $held ) . '{visibility:hidden}}';
 	}
 
 	/**
