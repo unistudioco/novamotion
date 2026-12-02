@@ -397,7 +397,9 @@ final class AnimatedText extends \Elementor\Widget_Base {
 				'label'     => esc_html__( 'Time on Each Word (ms)', 'novamotion' ),
 				'type'      => Controls_Manager::NUMBER,
 				'default'   => 2200,
-				'min'       => 200,
+				// With the shortest animation (100 ms) a word still stays 0.4 s:
+				// under 3 swaps a second, the WCAG 2.3.1 flash limit.
+				'min'       => 300,
 				'step'      => 100,
 				'condition' => $rotate,
 			)
@@ -1456,12 +1458,12 @@ final class AnimatedText extends \Elementor\Widget_Base {
 		$trigger = ElementorContext::is_editor_canvas()
 			? 'load'
 			: $this->pick( (string) ( $settings['smart_trigger'] ?? '' ), array( 'viewport', 'load', 'hover' ), 'viewport' );
-		$seconds = static fn( string $key, float $fallback ): string => (string) round( max( 0.0, (float) ( $settings[ $key ] ?? $fallback ) ) / 1000, 3 );
+		$seconds = fn( string $key ): string => (string) round( $this->milliseconds( $settings, $key ) / 1000, 3 );
 
 		$parts = array(
 			'effect: ' . $effect,
 			'trigger: ' . $trigger,
-			'delay: ' . $seconds( 'start_delay', 0 ),
+			'delay: ' . $seconds( 'start_delay' ),
 			'loop: ' . ( 'split' !== $effect && 'yes' === ( $settings['loop'] ?? 'yes' ) ? 'true' : 'false' ),
 		);
 
@@ -1471,9 +1473,9 @@ final class AnimatedText extends \Elementor\Widget_Base {
 		}
 
 		if ( 'gradient' === $effect ) {
-			$parts[] = 'duration: ' . $seconds( 'gradient_duration', 3000 );
+			$parts[] = 'duration: ' . $seconds( 'gradient_duration' );
 		} elseif ( 'typewriter' !== $effect ) {
-			$parts[] = 'duration: ' . $seconds( 'duration', 800 );
+			$parts[] = 'duration: ' . $seconds( 'duration' );
 		}
 
 		if ( in_array( $effect, array( 'rotate', 'split', 'highlight' ), true ) ) {
@@ -1482,28 +1484,28 @@ final class AnimatedText extends \Elementor\Widget_Base {
 
 		switch ( $effect ) {
 			case 'typewriter':
-				$parts[] = 'typeSpeed: ' . $seconds( 'type_speed', 70 );
-				$parts[] = 'deleteSpeed: ' . $seconds( 'delete_speed', 40 );
-				$parts[] = 'hold: ' . $seconds( 'type_hold', 1800 );
-				$parts[] = 'gap: ' . $seconds( 'type_gap', 400 );
+				$parts[] = 'typeSpeed: ' . $seconds( 'type_speed' );
+				$parts[] = 'deleteSpeed: ' . $seconds( 'delete_speed' );
+				$parts[] = 'hold: ' . $seconds( 'type_hold' );
+				$parts[] = 'gap: ' . $seconds( 'type_gap' );
 				$parts[] = 'clear: ' . ( 'select' === ( $settings['delete_style'] ?? 'backspace' ) ? 'select' : 'backspace' );
 				break;
 
 			case 'rotate':
 				$styles  = array( 'slide-up', 'slide-down', 'fade', 'blur', 'flip', 'zoom', 'letters', 'scramble', 'clip' );
 				$parts[] = 'style: ' . $this->pick( (string) ( $settings['rotate_style'] ?? '' ), $styles, 'slide-up' );
-				$parts[] = 'hold: ' . $seconds( 'rotate_hold', 2200 );
+				$parts[] = 'hold: ' . $seconds( 'rotate_hold' );
 				$parts[] = 'width: ' . ( 'longest' === ( $settings['rotate_width'] ?? 'auto' ) ? 'longest' : 'auto' );
 				break;
 
 			case 'split':
 				$parts[] = 'by: ' . $this->pick( (string) ( $settings['split_by'] ?? '' ), array( 'chars', 'words', 'lines' ), 'chars' );
 				$parts[] = 'style: ' . $this->pick( (string) ( $settings['split_style'] ?? '' ), array( 'rise', 'drop', 'fade', 'blur', 'flip', 'scale' ), 'rise' );
-				$parts[] = 'stagger: ' . $seconds( 'split_stagger', 30 );
+				$parts[] = 'stagger: ' . $seconds( 'split_stagger' );
 				break;
 
 			case 'highlight':
-				$parts[] = 'loopDelay: ' . $seconds( 'loop_delay', 2500 );
+				$parts[] = 'loopDelay: ' . $seconds( 'loop_delay' );
 				break;
 
 			case 'gradient':
@@ -1514,6 +1516,33 @@ final class AnimatedText extends \Elementor\Widget_Base {
 		$config = implode( '; ', $parts ) . ';';
 
 		return ' class="' . esc_attr( $class ) . '" data-nm-animated-text="' . esc_attr( $config ) . '"';
+	}
+
+	/**
+	 * A number field's value in milliseconds, kept to what its control allows.
+	 *
+	 * A field cleared in the panel is saved as '' and would read as 0: a
+	 * Rotating Words hold of 0 swaps the word on every frame, a flashing
+	 * hazard (WCAG 2.3.1). So anything that is not a finite number falls back
+	 * to the control's default, and the value is clamped to its min and max.
+	 * Read from the control itself, so the limits are written once.
+	 *
+	 * @param array<string, mixed> $settings Widget settings.
+	 * @param string               $key      Control name.
+	 */
+	private function milliseconds( array $settings, string $key ): float {
+		$control = (array) $this->get_controls( $key );
+		$default = (float) ( $control['default'] ?? 0 );
+		$value   = $settings[ $key ] ?? '';
+		$ms      = is_numeric( $value ) ? (float) $value : $default;
+
+		if ( ! is_finite( $ms ) ) {
+			$ms = $default;
+		}
+
+		$ms = max( (float) ( $control['min'] ?? 0 ), $ms );
+
+		return isset( $control['max'] ) ? min( (float) $control['max'], $ms ) : $ms;
 	}
 
 	/**

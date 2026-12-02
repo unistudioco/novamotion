@@ -227,6 +227,26 @@ $html        = novamotion_at_render(
 $all_output .= $html;
 novamotion_at_eq( novamotion_at_config( $html ), 'effect: rotate; trigger: load; delay: 0.1; loop: false; duration: 1.2; ease: expo.out; style: flip; hold: 3; width: longest;', 'rotate: the edited config' );
 novamotion_at_has( $html, 'nm-animated-text__target--rotate nm-animated-text__target--flip"', 'rotate: flip' );
+
+// Number fields cleared or out of range (Q-088): a cleared field ('') or text
+// falls back to the control's default, never 0; values clamp to min and max.
+$html = novamotion_at_render( array( 'effect' => 'rotate', 'smart_trigger' => 'load', 'start_delay' => '', 'duration' => '', 'rotate_hold' => '' ) );
+novamotion_at_eq( novamotion_at_config( $html ), 'effect: rotate; trigger: load; delay: 0; loop: true; duration: 0.8; ease: power3.out; style: slide-up; hold: 2.2; width: auto;', 'rotate: cleared fields fall back to the defaults' );
+$html = novamotion_at_render( array( 'effect' => 'rotate', 'smart_trigger' => 'load', 'start_delay' => -500, 'duration' => 0, 'rotate_hold' => 0 ) );
+novamotion_at_eq( novamotion_at_config( $html ), 'effect: rotate; trigger: load; delay: 0; loop: true; duration: 0.1; ease: power3.out; style: slide-up; hold: 0.3; width: auto;', 'rotate: 0 and negatives clamp to each control\'s min (0.3 s a word at least: under 3 swaps a second)' );
+$html = novamotion_at_render( array( 'effect' => 'rotate', 'smart_trigger' => 'load', 'rotate_hold' => 'abc', 'duration' => '1e999' ) );
+novamotion_at_has( novamotion_at_config( $html ), 'hold: 2.2;', 'rotate: text falls back to the default' );
+novamotion_at_has( novamotion_at_config( $html ), 'duration: 0.8;', 'rotate: an infinite number falls back to the default' );
+$html = novamotion_at_render( array( 'smart_trigger' => 'load', 'type_speed' => '', 'delete_speed' => 0, 'type_hold' => 'x', 'type_gap' => -1 ) );
+novamotion_at_eq( novamotion_at_config( $html ), 'effect: typewriter; trigger: load; delay: 0; loop: true; typeSpeed: 0.07; deleteSpeed: 0.01; hold: 1.8; gap: 0; clear: backspace;', 'typewriter: cleared → default, 0 → the 10 ms min, negative → 0' );
+$html = novamotion_at_render( array( 'smart_trigger' => 'load', 'type_speed' => 99999 ) );
+novamotion_at_has( novamotion_at_config( $html ), 'typeSpeed: 1;', 'typewriter: above the max clamps to it (1000 ms)' );
+$html = novamotion_at_render( array( 'effect' => 'split', 'smart_trigger' => 'load', 'split_stagger' => '', 'duration' => '' ) );
+novamotion_at_has( novamotion_at_config( $html ), 'stagger: 0.03;', 'split: a cleared stagger keeps its default' );
+$html = novamotion_at_render( array( 'effect' => 'highlight', 'smart_trigger' => 'load', 'loop_delay' => '' ) );
+novamotion_at_has( novamotion_at_config( $html ), 'loopDelay: 2.5;', 'highlight: a cleared loop delay keeps its default' );
+$html = novamotion_at_render( array( 'effect' => 'gradient', 'smart_trigger' => 'load', 'gradient_duration' => 0 ) );
+novamotion_at_has( novamotion_at_config( $html ), 'duration: 0.3;', 'gradient: 0 clamps to the 300 ms min' );
 novamotion_at_has( $html, 'nm-animated-text__target--clip', 'rotate: flip does not clip', false );
 $html = novamotion_at_render( array( 'effect' => 'rotate', 'rotate_style' => 'fade' ) );
 novamotion_at_has( $html, '<span class="nm-animated-text__target nm-animated-text__target--rotate">', 'rotate: fade neither clips nor flips' );
