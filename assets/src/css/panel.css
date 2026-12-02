@@ -1687,3 +1687,28 @@ body.nm-panel-moving #elementor-panel {
 .nm-widget-icon-animated-text {
 	--nm-widget-icon: url('../widget-icons/animated-text.svg');
 }
+
+/*
+ * The NovaMotion tile in the corner of every NovaMotion widget in the Elements
+ * panel, where Elementor marks a Pro widget with its lock and a V4 one with its
+ * atomic icon, so a NovaMotion widget is told apart from Elementor's at a
+ * glance, search results included. The tile carries the widget's name in
+ * data-library-element-type, and every NovaMotion widget's name starts with
+ * nm- (NovaMotion Pro's too). A full-colour background image, not a mask.
+ *
+ * Ported from ns-framework scripts/build-widget-icons.py (@62ac893), the
+ * badge rule, with the NovaMotion tile (D-48, D-49) in place of the source's
+ * logo.
+ */
+/* ds-allow-hardcode:start — the corner Elementor draws its own Pro lock in (5px in, 14px), not a NovaMotion token */
+.elementor-panel .elementor-element[data-library-element-type^="nm-"]::after {
+	content: "";
+	position: absolute;
+	inset-block-start: 5px;
+	inset-inline-end: 5px;
+	width: 14px;
+	height: 14px;
+	background: url('../../images/novamotion-icon.svg') center / contain no-repeat;
+	pointer-events: none;
+}
+/* ds-allow-hardcode:end */
