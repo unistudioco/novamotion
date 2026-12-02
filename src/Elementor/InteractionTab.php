@@ -106,7 +106,8 @@ final class InteractionTab {
 
 		// Rests at opacity 0 and fades in on the trigger — "show this when the
 		// card is hovered". CSS hides it (apply() adds nm-reveal-hidden), so it
-		// is hidden before any script runs.
+		// is hidden before any script runs. Where "Turn off on mobile" can switch the
+		// interaction off, CSS hides it only while the interaction is running.
 		$element->add_control(
 			'nm_interaction_hidden',
 			array(
@@ -409,9 +410,22 @@ final class InteractionTab {
 				$attrs['data-nm-trigger-anim'] = Dsl::with_media( $value, $media );
 
 				if ( self::hidden( $settings ) ) {
-					$attrs['class'] = 'yes' === ( $settings['nm_interaction_hidden_touch'] ?? '' )
-						? 'nm-reveal-hidden nm-reveal-touch'
-						: 'nm-reveal-hidden';
+					$classes = array( 'nm-reveal-hidden' );
+
+					if ( 'yes' === ( $settings['nm_interaction_hidden_touch'] ?? '' ) ) {
+						$classes[] = 'nm-reveal-touch';
+					}
+
+					// With "Turn off on mobile" the interaction only exists
+					// where its media query matches; elsewhere nothing would
+					// ever show the element. So CSS hides a gated element only
+					// while the engine holds the page and once the interaction
+					// is live (engine/interactions.js adds nm-reveal-live).
+					if ( '' !== $media ) {
+						$classes[] = 'nm-reveal-gated';
+					}
+
+					$attrs['class'] = implode( ' ', $classes );
 				}
 			}
 		}

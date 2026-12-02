@@ -95,6 +95,17 @@ final class SiteMotion {
 	 * place, so nothing below it jumps when it is released, and it never
 	 * takes a click or focus while invisible. Not layered, so no theme rule
 	 * shows an element before the engine has posed it.
+	 *
+	 * Two sets, by what the visitor asked for:
+	 *
+	 * - no preference: every entrance, since each starts in a pose;
+	 * - reduced motion: only what still starts hidden there. An entrance
+	 *   is finished in the engine's first pass under reduced motion (engine/
+	 *   player.js, `settles`), so holding it only blanked it until the engine
+	 *   ran (up to the 1.5 s failsafe) for nothing. A
+	 *   Timeline set to Fade only or Play as designed (`reduced: 'fade'` /
+	 *   `'play'`) is the exception: its children wait in their start pose for
+	 *   their turn (engine/timelines.js).
 	 */
 	public static function hold_css(): string {
 		/**
@@ -108,11 +119,56 @@ final class SiteMotion {
 		 * parsed. Something released later than that pass (a host that plays
 		 * its first item when its own script is ready) needs its own hold.
 		 *
+		 * Held only for visitors who have not asked for reduced motion; for
+		 * those who have, see `novamotion_hold_selectors_reduced`.
+		 *
 		 * @param string[] $selectors CSS selectors (no braces or `<`).
 		 */
 		$scoped = self::scope( apply_filters( 'novamotion_hold_selectors', self::HOLD_SELECTORS ) );
 
-		return ( $scoped ? implode( ',', $scoped ) . '{visibility:hidden}' : '' ) . self::draw_hold_css() . self::animated_text_hold_css();
+		/**
+		 * Selectors kept hidden from the first paint while the visitor has
+		 * asked for reduced motion: the elements that still START hidden then.
+		 * Under reduced motion an entrance simply shows at its final state, so
+		 * it is not held; NovaMotion holds the children of a Timeline set to
+		 * Fade only or Play as designed, which wait for their turn.
+		 *
+		 * NovaMotion Pro adds the selectors of its own types that still start
+		 * hidden under reduced motion (the same kind of child inside such a
+		 * Timeline). Scoped under `.nm-motion-hold` like
+		 * `novamotion_hold_selectors`, and lifted the same way.
+		 *
+		 * @param string[] $selectors CSS selectors (no braces or `<`).
+		 */
+		$reduced = self::scope( apply_filters( 'novamotion_hold_selectors_reduced', self::reduced_hold_selectors() ) );
+
+		return ( $scoped ? '@media (prefers-reduced-motion:no-preference){' . implode( ',', $scoped ) . '{visibility:hidden}}' : '' )
+			. ( $reduced ? '@media (prefers-reduced-motion:reduce){' . implode( ',', $reduced ) . '{visibility:hidden}}' : '' )
+			. self::draw_hold_css()
+			. self::animated_text_hold_css();
+	}
+
+	/**
+	 * What still starts hidden under reduced motion: the children of a
+	 * Timeline whose Reduced Motion setting is Fade only or Play as designed.
+	 *
+	 * The Timeline writes `reduced: 'fade'` or `reduced: 'play'` in its
+	 * attribute (Elementor\EntranceTab::timeline_value()). A child of a nested
+	 * Timeline may be held a little more than needed; the engine's first pass
+	 * frees it either way.
+	 *
+	 * @return string[]
+	 */
+	private static function reduced_hold_selectors(): array {
+		$selectors = array();
+
+		foreach ( array( 'fade', 'play' ) as $mode ) {
+			foreach ( self::HOLD_SELECTORS as $child ) {
+				$selectors[] = '[data-nm-timeline*="reduced: \'' . $mode . '\'"] ' . $child;
+			}
+		}
+
+		return $selectors;
 	}
 
 	/**
@@ -231,13 +287,26 @@ final class SiteMotion {
 	 * that can hover unless "Hidden on Touch Screens" is on — a phone would
 	 * never show it. Keyboard focus inside it always shows it, over the
 	 * engine's inline opacity, so a link is never focused while invisible.
+	 *
+	 * With "Turn off on mobile" the element also carries `nm-reveal-gated`: the
+	 * interaction exists only where its media query matches, and on a narrow
+	 * window or a zoomed page nothing would ever show the element. So it is
+	 * hidden only while `nm-motion-hold` is on <html> (no flash before the
+	 * engine runs; the 1.5 s failsafe frees it if the engine never does) and
+	 * while the interaction is live (engine/interactions.js adds
+	 * `nm-reveal-live` and takes it off again when the query stops matching).
+	 *
 	 * In the same `novamotion` layer as frontend.css, so a theme's own rules
 	 * win over it just the same.
 	 */
 	public static function critical_css(): string {
 		return '@layer novamotion{'
-			. '@media (hover:hover){.nm-reveal-hidden{opacity:0}}'
-			. '.nm-reveal-hidden.nm-reveal-touch{opacity:0}'
+			. '@media (hover:hover){'
+			. '.nm-reveal-hidden:not(.nm-reveal-gated){opacity:0}'
+			. '.nm-motion-hold .nm-reveal-gated,.nm-reveal-gated.nm-reveal-live{opacity:0}'
+			. '}'
+			. '.nm-reveal-hidden.nm-reveal-touch:not(.nm-reveal-gated){opacity:0}'
+			. '.nm-motion-hold .nm-reveal-gated.nm-reveal-touch,.nm-reveal-gated.nm-reveal-touch.nm-reveal-live{opacity:0}'
 			. '.nm-reveal-hidden:focus-within{opacity:1!important}'
 			. '}';
 	}

@@ -319,7 +319,12 @@ function interactionTab( vocab, s, resolved, media ) {
 			attrs[ 'data-nm-trigger-anim' ] = withMedia( value, media );
 
 			if ( 'yes' === ( s.nm_interaction_hidden ?? '' ) ) {
-				attrs.class = 'yes' === ( s.nm_interaction_hidden_touch ?? '' ) ? 'nm-reveal-hidden nm-reveal-touch' : 'nm-reveal-hidden';
+				// "Turn off on mobile" (media): CSS hides it only while the interaction runs.
+				attrs.class = [
+					'nm-reveal-hidden',
+					'yes' === ( s.nm_interaction_hidden_touch ?? '' ) ? 'nm-reveal-touch' : '',
+					'' !== media ? 'nm-reveal-gated' : '',
+				].filter( Boolean ).join( ' ' );
 			}
 		}
 	}

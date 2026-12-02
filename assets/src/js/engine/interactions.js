@@ -118,9 +118,18 @@ function build( el, triggerType, configs ) {
         } );
     }
 
+    // "Hidden Until Triggered" with "Turn off on mobile": the page's CSS hides
+    // the element only while this interaction exists (nm-reveal-gated), so where
+    // the media query does not match nothing hides it. Marked here, in the same
+    // pass that poses it and before the engine lifts its first-paint hold, so it
+    // never shows for a frame.
+    const gated = el.classList.contains( 'nm-reveal-gated' );
+    if ( gated ) el.classList.add( 'nm-reveal-live' );
+
     return () => {
         listeners.forEach( ( [ event, handler ] ) => host.removeEventListener( event, handler ) );
         tl.revert();
+        if ( gated ) el.classList.remove( 'nm-reveal-live' );
         splits.forEach( ( s ) => s.split.release() );
     };
 }

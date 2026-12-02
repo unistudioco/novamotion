@@ -209,11 +209,10 @@ test( '3. reduced motion: final state at once, nothing moves', async ( browser )
 	await mustAttr( v.p, 't-r-w', 'data-nm-animated-text', /effect: typewriter/ );
 	for ( const id of ids.slice( 0, 3 ).concat( ids.slice( 4 ) ) ) {
 		const fr = v.rec[ id ];
-		// The first-paint hold keeps the element invisible (never posed) until the engine's first pass; from then on it is final.
+		// Under reduced motion nothing is held and nothing is posed: the element is on the page, final, from the very first frame.
 		const firstFinal = fr.findIndex( ( f ) => f.fin );
-		const posed = fr.filter( ( f ) => f.vis && ! f.fin );
-		const after = fr.slice( Math.max( 0, firstFinal ) ).filter( ( f ) => ! f.fin );
-		ok( fr.length > 30 && firstFinal >= 0 && fr[ firstFinal ].t < 800 && 0 === posed.length && 0 === after.length, `${ id }: final from ${ Math.round( fr[ firstFinal ]?.t ) } ms, ${ posed.length } posed frames, ${ after.length } non-final after, ${ fr.length } frames over ${ Math.round( lastOf( fr ).t ) } ms`, JSON.stringify( [ posed[ 0 ], after[ 0 ] ] ) );
+		const notFinal = fr.filter( ( f ) => ! f.fin );
+		ok( fr.length > 30 && 0 === firstFinal && 0 === notFinal.length, `${ id }: final from frame ${ firstFinal } (${ Math.round( fr[ firstFinal ]?.t ) } ms), ${ notFinal.length } non-final frames of ${ fr.length } over ${ Math.round( lastOf( fr ).t ) } ms`, JSON.stringify( notFinal[ 0 ] ) );
 	}
 	const typed = await v.p.evaluate( () => [ ...document.querySelectorAll( '#t-r-w .nm-animated-text__typed' ) ].map( ( n ) => n.textContent + '|' + getComputedStyle( n ).visibility ) );
 	ok( 1 === typed.length && 'alpha|visible' === typed[ 0 ], 'typewriter: the finished first line shows, still', JSON.stringify( typed ) );
@@ -222,6 +221,27 @@ test( '3. reduced motion: final state at once, nothing moves', async ( browser )
 	const typed2 = await v.p.evaluate( () => document.querySelector( '#t-r-w .nm-animated-text__typed' ).textContent );
 	ok( 'alpha' === typed2, 'typewriter text unchanged after 4+ s', typed2 );
 	noErrors( v.logs, 'reduced motion' );
+	await v.close();
+} );
+
+test( '3b. reduced motion, Timeline set to Fade only: no frame of a child at its final state before its fade', async ( browser ) => {
+	const pg = tempPage( [ box( 'rf', { nm_type: 'timeline', nm_timeline_reduced: 'fade' }, [
+		heading( 'rf1', reveal( 'fade-up', { nm_duration: 0.6, nm_delay: 0 } ), 'First' ),
+		heading( 'rf2', reveal( 'fade-up', { nm_duration: 0.6, nm_delay: 0 } ), 'Second' ),
+	] ) ], 'NM frontend reduced fade' );
+	const ids = [ 't-rf1', 't-rf2' ];
+	const v = await visit( browser, pg.url, { ctx: { reducedMotion: 'reduce' }, ids, wait: 3000 } );
+	await mustAttr( v.p, 't-rf', 'data-nm-timeline', /reduced: 'fade'/ );
+	for ( const id of ids ) {
+		const fr = v.rec[ id ];
+		const firstSeen = fr.find( ( f ) => f.vis );
+		ok( !! firstSeen && ! firstSeen.fin, `${ id }: the first frame it shows is not its final state (opacity ${ firstSeen?.minOp.toFixed( 2 ) })`, JSON.stringify( firstSeen ) );
+		ok( ! fr.some( ( f ) => f.fin && f.t < firstSeen.t ) && lastOf( fr ).fin, `${ id }: it fades in and ends final` );
+		ok( fr.filter( ( f ) => f.vis && ! f.tf ).length > 0 && ! fr.some( ( f ) => f.tf && f.vis ), `${ id }: it only fades, nothing moves` );
+	}
+	const [ a, b ] = ids.map( ( id ) => v.rec[ id ].find( ( f ) => f.vis && f.minOp > 0.05 )?.t ?? NaN );
+	ok( b - a > 350, `the second child still waits for its turn (${ Math.round( b - a ) } ms after the first)` );
+	noErrors( v.logs, 'reduced fade' );
 	await v.close();
 } );
 
@@ -353,6 +373,72 @@ test( '8. a Hover interaction plays on pointer enter', async ( browser ) => {
 	ok( Math.abs( after - 1 ) < 0.005, 'pointer leave plays it back', String( after ) );
 	noErrors( v.logs, 'hover' );
 	await v.close();
+} );
+
+/** Hidden Until Triggered on a Hover interaction; `off` adds "Turn off on mobile". */
+const hiddenHover = ( id, off ) => heading( id, Object.assign( { nm_interaction: 'hover', nm_interaction_effect: 'fade', nm_interaction_duration: 0.3, nm_interaction_hidden: 'yes' }, off ? MOBILE_OFF : {} ), 'Hidden until hovered ' + id );
+const opacityOf = ( p, id ) => p.evaluate( ( i ) => { const cs = getComputedStyle( document.getElementById( i ) ); return 'hidden' === cs.visibility ? -1 : +cs.opacity; }, id );
+const classesOf = ( p, id ) => p.evaluate( ( i ) => document.getElementById( i ).className, id );
+
+test( '8b. Hidden Until Triggered + Turn off on mobile: shown where the interaction is off, hidden-then-revealed where it runs', async ( browser ) => {
+	const pg = tempPage( [ box( 'hb', { padding: { unit: 'px', top: '60', right: '60', bottom: '60', left: '60', isLinked: true } }, [ hiddenHover( 'hu', true ), hiddenHover( 'hc', false ) ] ) ], 'NM frontend hidden gated' );
+
+	// A phone, and a desktop window below the mobile breakpoint (also what 200 % zoom looks like): nothing would ever reveal it.
+	for ( const [ label, ctx ] of [ [ 'phone 390', { viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true } ], [ 'desktop 700', { viewport: { width: 700, height: 800 } } ] ] ) {
+		const v = await visit( browser, pg.url, { ctx, ids: [ 't-hu' ], wait: 2500 } );
+		await mustAttr( v.p, 't-hu', 'data-nm-trigger-anim', /media: / );
+		ok( /\bnm-reveal-gated\b/.test( await classesOf( v.p, 't-hu' ) ), `${ label }: the element carries nm-reveal-gated`, await classesOf( v.p, 't-hu' ) );
+		const fr = v.rec[ 't-hu' ];
+		ok( fr.length > 30 && lastOf( fr ).fin && 1 === await opacityOf( v.p, 't-hu' ), `${ label }: visible after load`, JSON.stringify( lastOf( fr ) ) );
+		ok( ! ( await classesOf( v.p, 't-hu' ) ).includes( 'nm-reveal-live' ), `${ label }: the interaction never started` );
+		// Where the page can hover, the hold keeps it at opacity 0 until the engine has decided it has no interaction here; from then on it never goes away again.
+		const shown = fr.findIndex( ( f ) => f.fin );
+		ok( shown >= 0 && ! fr.slice( shown ).some( ( f ) => ! f.fin ), `${ label }: once shown it stays shown (visible from ${ Math.round( fr[ shown ]?.t ) } ms)`, JSON.stringify( fr.slice( shown ).find( ( f ) => ! f.fin ) ) );
+		noErrors( v.logs, label );
+		await v.close();
+	}
+
+	// Desktop: invisible until hovered, revealed by the pointer, hidden again on leave; the plain control does the same.
+	const v = await visit( browser, pg.url, { wait: 1800 } );
+	for ( const id of [ 't-hu', 't-hc' ] ) {
+		ok( 0 === await opacityOf( v.p, id ), `desktop 1280: ${ id } is invisible at rest`, String( await opacityOf( v.p, id ) ) );
+		await v.p.hover( '#' + id + ' .elementor-heading-title' );
+		await v.p.waitForTimeout( 800 );
+		ok( 1 === await opacityOf( v.p, id ), `desktop 1280: ${ id } is revealed on hover`, String( await opacityOf( v.p, id ) ) );
+		await v.p.mouse.move( 5, 760 );
+		await v.p.waitForTimeout( 800 );
+		ok( 0 === await opacityOf( v.p, id ), `desktop 1280: ${ id } hides again on leave` );
+	}
+	ok( ( await classesOf( v.p, 't-hu' ) ).includes( 'nm-reveal-live' ) && ! ( await classesOf( v.p, 't-hc' ) ).includes( 'nm-reveal-gated' ), 'the gated element is live; the control is not gated (it behaves as before)' );
+
+	// The window changes size: narrow shows it (the interaction is taken down), wide hides it again.
+	await v.p.setViewportSize( { width: 700, height: 800 } );
+	await v.p.waitForTimeout( 500 );
+	ok( 1 === await opacityOf( v.p, 't-hu' ) && ! ( await classesOf( v.p, 't-hu' ) ).includes( 'nm-reveal-live' ), 'resized to 700 px: shown, no longer live', String( await opacityOf( v.p, 't-hu' ) ) );
+	ok( 0 === await opacityOf( v.p, 't-hc' ), 'resized to 700 px: the control (no Turn off on mobile) stays hidden' );
+	await v.p.setViewportSize( { width: 1280, height: 800 } );
+	await v.p.waitForTimeout( 500 );
+	ok( 0 === await opacityOf( v.p, 't-hu' ) && ( await classesOf( v.p, 't-hu' ) ).includes( 'nm-reveal-live' ), 'back to 1280 px: hidden and live again', String( await opacityOf( v.p, 't-hu' ) ) );
+	await v.p.hover( '#t-hu .elementor-heading-title' );
+	await v.p.waitForTimeout( 800 );
+	ok( 1 === await opacityOf( v.p, 't-hu' ), 'and hover reveals it again' );
+	noErrors( v.logs, 'desktop' );
+	await v.close();
+
+	// No flash: at desktop width the gated element is never seen before the interaction owns it (control run strips the hold).
+	const res = {};
+	for ( const control of [ false, true ] ) {
+		const f = await visit( browser, pg.url, {
+			before: ( p ) => watchFlash( p, { selector: '#t-hu', control, started: sticky( 'el.classList.contains("nm-reveal-live")' ), finished: '(el)=>{const cs=getComputedStyle(el);return cs.visibility!=="hidden"&&+cs.opacity>=.99}' } ),
+			after: async ( p ) => p.waitForTimeout( 1200 ),
+		} );
+		res[ control ] = await readFlash( f.p );
+		await f.close();
+	}
+	info( `gated hidden element: ${ res[ false ].flashes }/${ res[ false ].frames } flash frames; control ${ res[ true ].flashes }/${ res[ true ].frames }` );
+	ok( res[ false ].frames > 0 && res[ true ].frames > 0, 'the watcher saw the element', JSON.stringify( res ) );
+	ok( 0 === res[ false ].flashes, `no visible frame before the interaction is live (${ res[ false ].flashes })`, JSON.stringify( res[ false ] ) );
+	ok( res[ true ].flashes > 0, `control (hold stripped) counts flash frames (${ res[ true ].flashes })`, JSON.stringify( res[ true ] ) );
 } );
 
 test( '9. Animated Text: each of the five effects animates', async ( browser ) => {

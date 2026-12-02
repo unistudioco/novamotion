@@ -35,7 +35,7 @@ const clearClip = ( targets ) => ( Array.isArray( targets ) ? targets : [ target
  * @return {() => void} Teardown: puts the element back as it was.
  */
 function build( child, config, isSplit ) {
-    const player = createPlayer();
+    const player = createPlayer( { settles: true } );
     let dead = false;
     let split = null;
     let sc = null;

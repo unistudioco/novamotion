@@ -362,7 +362,9 @@ function build( timelineEl, base ) {
         splits.set( child, splitText( splitTarget( child ), { type: splitType( config ), mask: config.mask } ) );
     } );
 
-    const player = createPlayer();
+    // Reduced motion, at once: playing is jumping to the end, so no start pose
+    // is on the page for a frame (the hold does not cover a Timeline there).
+    const player = createPlayer( { settles: 'once' === mode } );
     let built = null;
 
     const publish = () => {

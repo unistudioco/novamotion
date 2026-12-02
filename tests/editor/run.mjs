@@ -1189,7 +1189,7 @@ const READ_ATTRS = `
 		if ( ! el ) return null;
 		const out = {};
 		for ( const a of el.attributes ) if ( a.name.startsWith( 'data-nm-' ) ) out[ a.name ] = a.value;
-		const cls = [ 'nm-reveal-hidden', 'nm-reveal-touch' ].filter( ( c ) => el.classList.contains( c ) );
+		const cls = [ 'nm-reveal-hidden', 'nm-reveal-touch', 'nm-reveal-gated' ].filter( ( c ) => el.classList.contains( c ) );
 		if ( cls.length ) out.class = cls.join( ' ' );
 		return out;
 	};`;
@@ -1467,6 +1467,8 @@ const PARITY = [
 		PW( 46, { nm_scroll_fx: 'yes', nm_sfx_y: 'yes', nm_sfx_y_dir: 'down', nm_sfx_y_speed: '6.5', nm_sfx_y_from: 10, nm_sfx_y_to: '90', nm_sfx_fade: 'yes', nm_sfx_fade_dir: 'out-in', nm_sfx_blur: 'yes', nm_sfx_blur_speed: 99, nm_sfx_relative: 'page' } ),
 		PW( 47, { nm_scroll_fx: 'yes', nm_sfx_scale: 'yes', nm_sfx_scale_dir: 'bogus', nm_sfx_scale_from: '70', nm_sfx_scale_to: 5, nm_sfx_rot: 'yes', nm_mobile_off: 'yes', nm_type: 'reveal', nm_effect: 'fade-up' } ),
 		PW( 48, { nm_scroll_fx: 'yes', nm_sfx_x: 'yes', nm_sfx_fade: 'yes', nm_editor_preview: '' } ),
+		PW( 49, { nm_interaction: 'hover', nm_interaction_effect: 'fade', nm_interaction_hidden: 'yes', nm_mobile_off: 'yes' } ),
+		PW( 50, { nm_interaction: 'click', nm_interaction_effect: 'lift', nm_interaction_hidden: 'yes', nm_interaction_hidden_touch: 'yes', nm_mobile_off: 'yes' } ),
 	] ),
 	PC( 4, { nm_type: 'reveal', nm_effect: 'clip-bottom', nm_stagger: 'yes', nm_stagger_duration: 0.2, nm_delay: '0', nm_ease: 'unknown-ease' } ),
 	PC( 13, { nm_type: 'timeline', nm_timeline_trigger: 'visible', nm_timeline_replay: 'first', nm_timeline_repeat: 2, nm_timeline_hold: 1, nm_timeline_fade: '0.5', nm_timeline_gap: 0.4, nm_timeline_delay: 0.2, nm_timeline_reduced: 'fade' }, [

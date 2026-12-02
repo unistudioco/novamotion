@@ -191,6 +191,31 @@ test( 'reduced motion: animations finish almost at once', async () => {
     return page;
 } );
 
+test( 'player settles: under reduced motion play() lands on the end, also when it comes before the animation (fonts still loading)', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, '<div class="box" id="a"></div><div class="box" id="b"></div><div class="box" id="c"></div>' );
+    const at = await page.evaluate( () => {
+        const anim = ( sel ) => window.kit.to( sel, { x: [ 0, 100 ], duration: 1, ease: 'linear', autoplay: false } );
+        // Attached, then played.
+        const a = window.createPlayer( { settles: true } );
+        a.attach( anim( '#a' ) );
+        a.play();
+        // Played first: a Split entrance whose fonts are still loading.
+        const b = window.createPlayer( { settles: true } );
+        b.play();
+        b.attach( anim( '#b' ) );
+        // Without settles nothing changes: attached and played, it is on its way.
+        const c = window.createPlayer();
+        c.attach( anim( '#c' ) );
+        c.play();
+        return { a: tx( '#a' ), b: tx( '#b' ), c: tx( '#c' ) };
+    } );
+    near( at.a, 100, 0.01, 'attached then played: at the end at once' );
+    near( at.b, 100, 0.01, 'played before attach: the new animation lands on the end' );
+    ok( at.c < 100, 'without settles the animation is not jumped (x ' + at.c + ')' );
+    return page;
+} );
+
 test( 'set, fromTo, kill', async () => {
     const page = await fresh();
     await setup( page, '<div class="box" id="b"></div>' );
@@ -1956,9 +1981,12 @@ function holdMarkup() {
  * script after the content records what the first paint gets, before any
  * module script (and so before the engine) has run.
  */
-async function freshHold( body, { touch = false } = {} ) {
+async function freshHold( body, { touch = false, width = 1200, reduced = false } = {} ) {
     const hold = holdMarkup();
-    const ctx = await browser.newContext( touch ? { viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true } : { viewport: { width: 1200, height: 800 } } );
+    const ctx = await browser.newContext( {
+        ...( touch ? { viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true } : { viewport: { width, height: 800 } } ),
+        reducedMotion: reduced ? 'reduce' : 'no-preference',
+    } );
     const page = await ctx.newPage();
     const errors = [];
     page.on( 'pageerror', ( e ) => errors.push( String( e ) ) );
@@ -2073,6 +2101,65 @@ test( 'Hidden Until Triggered: hidden from the first paint by the rules printed 
     ok( '1' === first.opacity.h, 'on a phone it shows (nothing would ever reveal it)' );
     ok( '0' === first.opacity.t, 'unless Hidden on Touch Screens is on' );
     return phone;
+} );
+
+// "Turn off on mobile" beside "Hidden Until Triggered": the interaction exists only
+// where its media query matches, so CSS hides the element only while the page is
+// held and while the interaction is live (engine/interactions.js: nm-reveal-live).
+const GATED = '<div class="box nm-reveal-hidden nm-reveal-gated" id="g" data-nm-trigger="hover" data-nm-trigger-anim="to: {opacity: 1}; from: {opacity: 0}; duration: 0.3; ease: \'linear\'; media: \'(min-width: 1025px)\';"></div>';
+const live = ( page ) => page.evaluate( () => document.getElementById( 'g' ).classList.contains( 'nm-reveal-live' ) );
+
+test( 'Hidden Until Triggered + Turn off on mobile: hidden from the first paint and once live where the query matches; shown where it does not', async () => {
+    const wide = await freshHold( GATED );
+    let first = await wide.evaluate( () => window.atParse );
+    ok( '0' === first.opacity.g, 'wide: held, so not seen before the engine runs' );
+    await wide.evaluate( () => window.novaMotion.engine.init() );
+    ok( ! await holding( wide ), 'the hold is lifted' );
+    ok( await live( wide ), 'the interaction marked it live in the same pass' );
+    ok( 0 === await opacity( wide, '#g' ), 'and it is still invisible after the hold goes (no frame of it)' );
+    // The window narrows below the query: the interaction is taken down, the element is shown.
+    await wide.setViewportSize( { width: 700, height: 800 } );
+    await realFrames( wide );
+    ok( ! await live( wide ) && 1 === await opacity( wide, '#g' ), 'narrow window: no longer live, visible' );
+    await wide.setViewportSize( { width: 1200, height: 800 } );
+    await realFrames( wide );
+    ok( await live( wide ) && 0 === await opacity( wide, '#g' ), 'wide again: live and hidden again' );
+    await wide.ctx.close();
+
+    const narrow = await freshHold( GATED, { width: 700 } );
+    first = await narrow.evaluate( () => window.atParse );
+    ok( '0' === first.opacity.g, 'narrow: held until the engine has run, as everything else is' );
+    await narrow.evaluate( () => window.novaMotion.engine.init() );
+    ok( ! await holding( narrow ) && ! await live( narrow ), 'the hold is lifted and the interaction never started' );
+    ok( 1 === await opacity( narrow, '#g' ), 'nothing hides it: it shows, as nothing would ever reveal it' );
+    return narrow;
+} );
+
+test( 'Hidden Until Triggered + Turn off on mobile: the failsafe shows it when the engine never runs', async () => {
+    const page = await freshHold( GATED );
+    ok( '0' === ( await page.evaluate( () => window.atParse ) ).opacity.g, 'held at first' );
+    // What the hold script's 1.5 s timer does.
+    await page.evaluate( () => document.documentElement.classList.remove( 'nm-motion-hold' ) );
+    ok( 1 === await opacity( page, '#g' ), 'hold off and the engine never ran: visible' );
+    return page;
+} );
+
+test( 'Hold under reduced motion: an entrance is not held, a Timeline set to Fade only or Play as designed holds its children', async () => {
+    const body = '<div class="box" id="e" data-nm-motion="from: {opacity: 0}; duration: 0.5;"></div>'
+        + '<div class="box" id="s" data-nm-split="type: words"></div>'
+        + '<div id="f" data-nm-timeline="delay: 0; reduced: \'fade\'"><div class="box" id="fc" data-nm-motion="from: {opacity: 0}; duration: 0.5;"></div></div>'
+        + '<div id="p" data-nm-timeline="delay: 0; reduced: \'play\'"><div class="box" id="pc" data-nm-split="type: words"></div></div>'
+        + '<div id="o" data-nm-timeline="delay: 0"><div class="box" id="oc" data-nm-motion="from: {opacity: 0}; duration: 0.5;"></div></div>';
+    const reduced = await freshHold( body, { reduced: true } );
+    let first = await reduced.evaluate( () => window.atParse );
+    ok( 'visible' === first.vis.e && 'visible' === first.vis.s, `reduced: entrances show from the first paint (${ first.vis.e }, ${ first.vis.s })` );
+    ok( 'visible' === first.vis.oc, 'a Timeline that finishes at once does not hold its children' );
+    ok( 'hidden' === first.vis.fc && 'hidden' === first.vis.pc, `Fade only / Play as designed: their children wait (${ first.vis.fc }, ${ first.vis.pc })` );
+    await reduced.ctx.close();
+    const normal = await freshHold( body );
+    first = await normal.evaluate( () => window.atParse );
+    ok( [ 'e', 's', 'fc', 'pc', 'oc' ].every( ( id ) => 'hidden' === first.vis[ id ] ), 'no preference: every entrance is held' );
+    return normal;
 } );
 
 /** Requests for Lenis, watched from here. */
