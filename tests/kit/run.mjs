@@ -107,6 +107,11 @@ function near( actual, expected, tol, what ) {
 function ok( cond, what ) {
     if ( ! cond ) throw new Error( what );
 }
+function eq( actual, expected, what ) {
+    const a = JSON.stringify( actual );
+    const e = JSON.stringify( expected );
+    if ( a !== e ) throw new Error( `${ what }: expected ${ e }, got ${ a }` );
+}
 
 // In-page helpers, installed per page.
 const HELPERS = `
@@ -3272,6 +3277,58 @@ test( 'Bad selector: a Sticky boundary that is not CSS sticks within the parent,
     near( await page.evaluate( () => top_( '#a' ) ), 0, 1, 'the one with the bad boundary pins too, in its parent' );
     ok( 1 === invalid( seen ).length, 'one warning: ' + seen.warn.join( ' | ' ) );
     ok( ! seen.error.length, 'no console error: ' + seen.error.join( ' | ' ) );
+    return page;
+} );
+
+test( 'Engine: on the page, initScoped starts again what destroyScoped stopped, a Sticky too, once (N-14)', async () => {
+    const page = await fresh();
+    await setup( page, '<div id="w" style="height:1500px"><div class="box" id="s" data-nm-sticky="offset: 0"></div></div>' );
+    await startAll( page );
+    const has = () => page.evaluate( () => !! $( '#s' )._nmStickyStop );
+    const scenes = () => page.evaluate( () => window.kit.allScenes().length );
+    ok( await has(), 'the first pass pins it' );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( $( '#stage' ) ) );
+    ok( ! await has(), 'destroyScoped stops it' );
+    eq( await scenes(), 0, 'and lets go of its scene' );
+    await page.evaluate( () => window.novaMotion.engine.initScoped( $( '#stage' ) ) );
+    ok( await has(), 'initScoped starts it again' );
+    await page.evaluate( () => window.novaMotion.engine.initScoped( $( '#stage' ) ) );
+    eq( await scenes(), 1, 'a second initScoped does not pin it twice' );
+    await scrollTo( page, 300 );
+    near( await page.evaluate( () => top_( '#s' ) ), 0, 1, 'and it pins at its line' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+    return page;
+} );
+
+test( 'Engine: playerOf( el ) gives a Timeline’s player, from the Timeline or a child, to seek and read; null when there is none (N-15)', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="tl" data-nm-timeline="delay: 0">${ child( "from: {x: 100}; duration: 1; ease: 'linear'", 'a' ) }</div><div id="none"></div>` );
+    await startTimelines( page );
+    const r = await page.evaluate( () => {
+        const e = window.novaMotion.engine;
+        const p = e.playerOf( $( '#tl' ) );
+        p.pause();
+        p.seek( p.duration / 2 );
+        return {
+            same: p === e.playerOf( $( '#a' ) ),
+            none: e.playerOf( $( '#none' ) ),
+            frozen: Object.isFrozen( p ),
+            keys: [ 'seek', 'play', 'pause' ].every( ( k ) => 'function' === typeof p[ k ] ),
+            half: Math.abs( p.currentTime - p.duration / 2 ) < p.duration / 100,
+            paused: p.paused,
+            positive: p.duration > 0,
+        };
+    } );
+    ok( r.same, 'the same view from the Timeline and from its child' );
+    eq( r.none, null, 'null for an element in no Timeline' );
+    ok( r.frozen && r.keys && r.positive, 'a frozen view with seek, play, pause and a duration' );
+    ok( r.half && r.paused, 'seek moves it and it reads back; pause is read as paused' );
+    near( await txOf( page, '#a' ), 50, 1, 'the child stands where the seek put it' );
+    const playing = await page.evaluate( () => window.novaMotion.engine.playerOf( $( '#tl' ) ).play().paused );
+    eq( playing, false, 'play() is read as playing' );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( $( '#stage' ) ) );
+    eq( await page.evaluate( () => window.novaMotion.engine.playerOf( $( '#tl' ) ) ), null, 'torn down: null' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
     return page;
 } );
 

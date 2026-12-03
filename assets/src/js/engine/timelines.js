@@ -80,6 +80,39 @@ const byOrder = () => extensions
     .map( ( [ x ] ) => x );
 
 const TIMELINE = '[data-nm-timeline]';
+
+const views = new WeakMap();
+
+/**
+ * The player of the Timeline an element is, or sits in (the nearest), as a
+ * small stable view: seek( t ), play(), pause(), and currentTime, duration
+ * and paused to read. Null when there is none (not a Timeline, not started,
+ * or torn down). The same view for the same player, so it can be kept; after
+ * a teardown and a new start, ask again. For an extension that rebuilds a
+ * Timeline and puts it back where it was (NovaMotion Pro), without reaching
+ * into the element.
+ *
+ * @param {Element} el A Timeline element, or an element inside one.
+ * @return {{ seek: Function, play: Function, pause: Function, currentTime: number, duration: number, paused: boolean }|null}
+ */
+export function timelinePlayerOf( el ) {
+    let at = el?.closest?.( TIMELINE ) || null;
+    while ( at && ! at._nmTimelinePlayer ) at = at.parentElement?.closest( TIMELINE ) || null;
+    const player = at?._nmTimelinePlayer;
+    if ( ! player ) return null;
+    if ( ! views.has( player ) ) {
+        const view = Object.freeze( {
+            seek( t ) { player.seek( Math.max( 0, Number( t ) || 0 ) ); return view; },
+            play() { player.play(); return view; },
+            pause() { player.pause(); return view; },
+            get currentTime() { return player.currentTime; },
+            get duration() { return player.duration; },
+            get paused() { return player.paused; },
+        } );
+        views.set( player, view );
+    }
+    return views.get( player );
+}
 const CHILD = '[data-nm-motion], [data-nm-split]';
 const childSelector = () => [ CHILD, ...extensions.map( ( x ) => x.selector ).filter( Boolean ) ].join( ', ' );
 const claimed = ( el ) => extensions.some( ( x ) => x.claims?.( el ) );

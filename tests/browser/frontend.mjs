@@ -20,7 +20,9 @@
  * (slow CSS, slowed CPU, with a control); a Target Selector and a Sticky boundary that are not CSS
  * (the motion after them still runs). Each: no console errors.
  */
-import { wp, launch, login, tempPage, cleanup, overrideOption, watchFlash, readFlash } from './lib.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { wp, launch, login, tempPage, cleanup, overrideOption, trackFile, watchFlash, readFlash, WP_PATH } from './lib.mjs';
 
 let failed = 0;
 const ok = ( cond, what, extra = '' ) => {
@@ -608,6 +610,37 @@ test( '11. selectors typed in the panel that are not CSS: the motion after them 
 	const ours = v.logs.filter( ( t ) => /is not a valid CSS selector; ignored\.$/.test( t ) );
 	ok( 2 === ours.length && ours.some( ( t ) => t.includes( EBAD ) ) && ours.some( ( t ) => t.includes( SBAD ) ), 'one warning for each bad selector, naming it', JSON.stringify( v.logs ) );
 	ok( 0 === v.logs.length - ours.length, 'and no other console error or warning, no page error', JSON.stringify( v.logs ) );
+	await v.close();
+} );
+
+// An extension's module script printed after the frontend's (as NovaMotion Pro's is, through its
+// dependency on novamotion-frontend) registers a type: the first pass must include it (N-13).
+// Module scripts run while readyState is already 'interactive', so a start on readyState alone
+// ran the first pass before the extension's script.
+const ORDER_PROBE = `<?php
+// Written by tests/browser/frontend.mjs for one run; deleted at its end.
+add_action( 'wp_footer', static function () {
+	if ( ! isset( $_GET['nm_order_probe'] ) ) {
+		return;
+	}
+	echo "<script type=\\"module\\">const nm = window.novaMotion; window.__nmOrder = { firstPass: 0, ready: false, startedBefore: document.documentElement.hasAttribute( 'data-nm-started' ) }; nm.engine.register( 'nm-order-probe', { init: ( root ) => { if ( root === document ) window.__nmOrder.firstPass++; }, destroy: () => {}, order: 99 } ); nm.on( 'ready', () => { window.__nmOrder.ready = true; } );</script>";
+}, 1000 );
+`;
+
+test( '12. script order: an extension\'s module script after the frontend\'s registers a type, and the first pass includes it (N-13)', async ( browser ) => {
+	const mu = path.join( WP_PATH, 'wp-content', 'mu-plugins' );
+	fs.mkdirSync( mu, { recursive: true } );
+	trackFile( path.join( mu, 'novamotion-test-order-probe.php' ), ORDER_PROBE );
+	const pg = tempPage( [ heading( 'ord', reveal( 'fade-up' ) ) ], 'NM frontend script order' );
+	const v = await visit( browser, pg.url + '&nm_order_probe=1', { ids: [ 't-ord' ], wait: 3000 } );
+	await mustAttr( v.p, 't-ord', 'data-nm-motion', /from:/ );
+	const order = await v.p.evaluate( () => ( { ...window.__nmOrder, types: window.novaMotion.engine.types() } ) );
+	info( JSON.stringify( order ) );
+	ok( false === order.startedBefore, 'the extension\'s script ran before the first pass', JSON.stringify( order ) );
+	ok( 1 === order.firstPass, 'the first pass started its type, once (no catch-up needed)', JSON.stringify( order ) );
+	ok( true === order.ready, 'its \'ready\' listener heard the first pass', JSON.stringify( order ) );
+	ok( lastOf( v.rec[ 't-ord' ] ).fin, 'the page\'s own entrance still plays to its end', JSON.stringify( lastOf( v.rec[ 't-ord' ] ) ) );
+	noErrors( v.logs, 'script order' );
 	await v.close();
 } );
 

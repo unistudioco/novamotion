@@ -13,15 +13,24 @@
  *   novaMotion.engine.register( name, { init, destroy, order, scoped, copies } )
  *   novaMotion.engine.types()          registered type names, in run order
  *   novaMotion.engine.init()           start every motion on the page
- *   novaMotion.engine.initScoped( el ) / destroyScoped( el )   one subtree
+ *   novaMotion.engine.initScoped( el ) / destroyScoped( el )   one subtree; on
+ *                                      the page initScoped starts again every type
+ *                                      destroyScoped stopped (Sticky too; the
+ *                                      editor canvas never runs a pin)
  *   novaMotion.engine.initCopy( copy, original )               a carousel's copy
+ *   novaMotion.engine.playerOf( el )   the player of the Timeline el is or sits
+ *                                      in: seek( t ), play(), pause(), currentTime,
+ *                                      duration, paused; null when none
+ *                                      (engine/timelines.js timelinePlayerOf)
  *   novaMotion.engine.helpers          frozen: the engine's own building blocks, so an
  *                                      extension's runtime reuses them instead of
  *                                      copying them (see `helpers` below)
  *   novaMotion.timelines.extend( extension )   add to every Timeline
  *                                      (child kinds, row extras, triggers…:
  *                                      engine/timelines.js)
- *   novaMotion.on( event, fn )         'ready' (the first pass is done),
+ *   novaMotion.on( event, fn )         'ready' (the first pass is done; it runs
+ *                                      on DOMContentLoaded, so every module script
+ *                                      that depends on this one has registered),
  *                                      'refresh' (a subtree was re-initialised)
  *   novaMotion.lenis                   the smooth-scroll instance, when on
  *
@@ -55,7 +64,7 @@
  */
 import * as kit from './kit/index.js';
 import { registerType, typeNames, initMotionEngine, initMotionEngineScoped, destroyMotionEngineScoped, initMotionEngineCopy } from './engine/index.js';
-import { extendTimelines } from './engine/timelines.js';
+import { extendTimelines, timelinePlayerOf } from './engine/timelines.js';
 import { queryScoped, queryAll, queryOne, closestOne, eachSafely, resolveTarget, splitTarget, outsideCopies, killTransition } from './engine/dom.js';
 import { entranceParams, clearPose, handBackNone, splitVars, RENAME } from './engine/props.js';
 import { parseMotionAttr, parseModuleAttr } from './engine/dsl.js';
@@ -150,6 +159,7 @@ export const novaMotion = Object.assign( existing, {
 		},
 		destroyScoped: destroyMotionEngineScoped,
 		initCopy: initMotionEngineCopy,
+		playerOf: timelinePlayerOf,
 		helpers,
 	},
 	timelines: {

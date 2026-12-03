@@ -85,6 +85,8 @@ export function createPlayer( { settles = false } = {} ) {
         seek( t ) { ended = false; time = t; anim?.seek( t ); return player; },
         get duration() { return anim ? anim.duration : 0; },
         get currentTime() { return anim ? anim.currentTime : time; },
+        /** Whether it is standing still (not started, paused, or finished). */
+        get paused() { return anim ? !! anim.paused || !! anim.completed : ! playing; },
 
         /** Run `fn` once the animation has finished (Then Loop waits on it). */
         then( fn ) {

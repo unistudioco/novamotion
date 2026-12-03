@@ -70,8 +70,10 @@ const types = [];
  *                                    below Pro's scroll types (60, 70); loops (80),
  *                                    then Mouse (90) and Velocity Skew (95).
  * @param {boolean}  [type.scoped]    Also started inside a re-rendered subtree
- *                                    (the Elementor editor). Default true; Sticky
- *                                    says false: a pin has no place in the canvas.
+ *                                    in the Elementor editor's canvas and in a
+ *                                    carousel's copy. Default true; Sticky says
+ *                                    false: a pin has no place in the canvas. On
+ *                                    the page, initScoped() starts every type.
  * @param {string[]} [type.copies]    Instance properties a carousel copy keeps
  *                                    in time with its original (`_nmEntrance`…).
  * @param {boolean}  [type.hold]      Its init() may return a promise (a lazy
@@ -212,16 +214,34 @@ export function initMotionEngine() {
 }
 
 /**
- * Start the motion inside a subtree (an element Elementor re-rendered).
+ * Start the motion inside a subtree (an element Elementor re-rendered, or one
+ * an extension rebuilt after destroyMotionEngineScoped()).
  *
- * Types registered with `scoped: false` (Sticky) are left out: a pin has no
- * business running in the editor canvas.
+ * The twin of destroyMotionEngineScoped(): on the page it starts every type
+ * the destroy stopped, so a rebuild leaves nothing off. In the editor canvas
+ * types registered with `scoped: false` (Sticky) are left out: a pin has no
+ * business running there, and the canvas never started one.
  *
  * @param {Element} root
  */
 export function initMotionEngineScoped( root ) {
     if ( ! root ) return;
-    types.forEach( ( type ) => type.scoped && run( type, type.init, root ) );
+    const canvas = inEditorCanvas();
+    types.forEach( ( type ) => ( type.scoped || ! canvas ) && run( type, type.init, root ) );
+}
+
+/**
+ * Whether this document is the Elementor editor's canvas, where a type
+ * registered with `scoped: false` (Sticky) never runs. The iframe's id is in
+ * the markup from the start; `elementor-editor-active` comes later.
+ */
+function inEditorCanvas() {
+    try {
+        return window.frameElement?.id === 'elementor-preview-iframe'
+            || !! document.body?.classList.contains( 'elementor-editor-active' );
+    } catch ( e ) {
+        return false;
+    }
 }
 
 /**
@@ -260,7 +280,9 @@ export function initMotionEngineCopy( copy, original ) {
         twinOf( el, copy, original )?._nmSplit?.unsplitCopy( el );
     } );
 
-    initMotionEngineScoped( copy );
+    // A copy starts what a re-rendered subtree starts in the canvas: no pin
+    // (Sticky) in a carousel's copy.
+    types.forEach( ( type ) => type.scoped && run( type, type.init, copy ) );
 
     const keys = [ ...new Set( types.flatMap( ( t ) => t.copies ) ) ];
     queryScoped( copy, '[data-nm-motion], [data-nm-split], [data-nm-loop]' ).forEach( ( el ) => {
