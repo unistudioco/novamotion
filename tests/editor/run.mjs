@@ -3194,6 +3194,18 @@ test( 'Spec: a list (devices, N-08) is the array setting — written in the opti
 		return [ f.base, f.options, f.default, s.validate( { spec: 1, probe: { list: [ 'b', 'x', 'a', 'b' ] } } ).spec.probe.list, s.toSettings( { probe: { list: [ 'b' ] } }, { mode: 'merge' } ), s.fromSettings( { nm_probe_list: [ 'b', 'a' ] } ).probe.list ];` ),
 	[ 'list', [ { value: 'a', label: 'a' }, { value: 'b', label: 'b' } ], [], [ 'a', 'b' ], { nm_probe_list: [ 'b' ] }, [ 'a', 'b' ] ], 'a registered list: options like an enum’s, cleaned, written and read as the array' );
 
+	// A json part with `store: 'array'` keeps the array in its setting (N-08 widened), read back from either form.
+	eq( await spec( `const clips = [ { at: 0.5 }, { at: 1 } ];
+		return [
+			s.register( 'probe.clips', { key: 'nm_probe_clips', type: 'json', store: 'array' } ),
+			s.register( 'probe.clip_text', { key: 'nm_probe_clip_text', type: 'json', store: 'yes' } ),
+			s.toSettings( { probe: { clips } }, { mode: 'merge' } ),
+			s.fromSettings( { nm_probe_clips: clips } ).probe.clips,
+			s.fromSettings( { nm_probe_clips: '[{"at":2}]' } ).probe.clips,
+			s.toSettings( { probe: { clip_text: [ 1 ] } }, { mode: 'merge' } ),
+		];` ), [ true, true, { nm_probe_clips: [ { at: 0.5 }, { at: 1 } ] }, [ { at: 0.5 }, { at: 1 } ], [ { at: 2 } ], { nm_probe_clip_text: '[1]' } ], 'store "array": the setting is the array; text still reads; another store value keeps JSON text' );
+	eq( await spec( `return s.describe().fields.find( ( f ) => 'entrance.tracks' === f.path ).store ?? 'none';` ), 'none', 'a json part without it is text, as before' );
+
 	// Saved: what is invalid goes (the save guard), a valid list stays as stored.
 	await setSettings( BOX, { nm_devices: [ 'mobile', 'gone', 'desktop' ] } );
 	await setSettings( PLAIN, { nm_devices: [ 'tablet' ] } );

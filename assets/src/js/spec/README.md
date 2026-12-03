@@ -212,6 +212,12 @@ or changed; `spec`, `element` and `children` are reserved. Choices an
 extension adds to a NovaMotion list (a trigger, an entrance type) come with its
 controls and are marked `pro` in `describe()`.
 
+A `json` part is kept in its setting as JSON text. A control that stores an
+array instead (an extension's repeater-like data) names `store => 'array'`
+(`store: 'array'` in JavaScript): the setting is then the array itself, an
+empty one for no value, and it is read back from either form, so text a
+version before stored still reads.
+
 A multiple SELECT is a `list`: `$fields['devices'] = array( 'key' => 'nm_devices',
 'type' => 'list', 'options' => array( 'desktop', 'tablet', 'mobile' ) )`, and in
 JavaScript `novaMotion.spec.register( 'devices', { key: 'nm_devices', type: 'list',

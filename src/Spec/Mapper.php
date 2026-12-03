@@ -242,6 +242,11 @@ final class Mapper {
 				return implode( ',', $pairs );
 
 			case 'json':
+				// A control that stores an array keeps the array (an empty one
+				// for no value); the others keep JSON text.
+				if ( 'array' === ( $field['store'] ?? null ) ) {
+					return is_array( $value ) ? $value : array();
+				}
 				return null === $value || '' === $value ? '' : self::json_text( $value );
 
 			default:

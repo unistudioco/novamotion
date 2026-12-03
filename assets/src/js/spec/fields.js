@@ -44,6 +44,8 @@ export const field = ( path ) => fields().get( path ) || null;
  * @param {Object} def   { key, type, base?, default?, min?, max?, options?: [ { value, label } ], pro?, clean?( value, field ) }
  *                       A `list` names its choices as `options: [ 'desktop', 'tablet' ]`, strings, at least one.
  *                       They are kept the way PHP prints an enum's: [ { value, label } ].
+ *                       A `json` field with `store: 'array'` keeps its value in the setting as
+ *                       the array itself, not JSON text (a control that stores an array).
  * @return {boolean} Whether it was added.
  */
 export function register( path, def ) {
@@ -61,7 +63,10 @@ export function register( path, def ) {
 		// Whatever the control calls its default, a list's is a list.
 		if ( ! Array.isArray( d ) ) d = [];
 	}
-	extra.set( path, Object.assign( { setting_default: d, on: 'yes' }, def, { path, base, default: '' === d ? null : d, pro: !! def.pro }, undefined === options ? {} : { options } ) );
+	const own = Object.assign( { setting_default: d, on: 'yes' }, def, { path, base, default: '' === d ? null : d, pro: !! def.pro }, undefined === options ? {} : { options } );
+	// Fields::checked(): only a json field may keep its value as an array (`store: 'array'`).
+	if ( 'array' !== own.store || 'json' !== base ) delete own.store;
+	extra.set( path, own );
 	return true;
 }
 

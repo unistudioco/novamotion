@@ -41,7 +41,9 @@ defined( 'ABSPATH' ) || exit;
  *   off       the eye: { "loop": "yes" } ⇄ "loop:yes"
  *   effects   Scroll Effects: [ { "type": "y", "dir": "up", "speed": 4, "range": [ 0, 100 ] } ]
  *             ⇄ the master switch and each row's switch, direction, speed and range
- *   json      any JSON value ⇄ JSON text (for an extension's parts)
+ *   json      any JSON value ⇄ JSON text (for an extension's parts); with
+ *             `store => 'array'`, the setting is the array itself, for a
+ *             control that stores one (read back from either)
  *   list      some of the field's own `options` (a list of strings, required):
  *             [ "desktop", "mobile" ] ⇄ the same array in a multiple SELECT
  * An extension's own type names one of these as its `base` and brings a
@@ -587,6 +589,12 @@ final class Fields {
 			}
 
 			$field['options'] = array_values( array_unique( $options ) );
+		}
+
+		// How a json field's value is kept in its setting: JSON text, or with
+		// `store => 'array'` the array itself. Anything else is text.
+		if ( 'array' !== ( $field['store'] ?? null ) || 'json' !== ( in_array( $type, self::TYPES, true ) ? $type : $field['base'] ) ) {
+			unset( $field['store'] );
 		}
 
 		$field['pro'] = ! empty( $field['pro'] );

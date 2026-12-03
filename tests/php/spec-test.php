@@ -566,6 +566,40 @@ novamotion_test_eq( Spec::from_settings( array( 'nm_test_keys' => '[1,2]' ) )['e
 novamotion_test_eq( Spec::to_settings( array( 'entrance' => array( 'keys' => array( 3 ) ) ), array( 'mode' => 'merge' ) ), array( 'nm_test_keys' => '[3]' ), "and writes to it" );
 novamotion_test_ok( in_array( 'entrance.keys', Spec::describe()['pro'], true ), 'describe() marks it as Pro' );
 
+// A json part kept as an array in its setting (`store => 'array'`, N-08 widened).
+add_filter(
+	'novamotion_spec_schema',
+	static function ( array $fields ): array {
+		$fields['probe.clips']     = array(
+			'key'   => 'nm_test_clips',
+			'type'  => 'test-clips',
+			'base'  => 'json',
+			'store' => 'array',
+		);
+		$fields['probe.clip_text'] = array(
+			'key'   => 'nm_test_clip_text',
+			'type'  => 'json',
+			'store' => 'yes',
+		);
+		$fields['probe.not_json']  = array(
+			'key'   => 'nm_test_not_json',
+			'type'  => 'text',
+			'store' => 'array',
+		);
+		return $fields;
+	}
+);
+Fields::flush();
+$novamotion_clips = array( array( 'at' => 0.5, 'to' => 'x' ), array( 'at' => 1 ) );
+novamotion_test_eq( Spec::to_settings( array( 'probe' => array( 'clips' => $novamotion_clips ) ), array( 'mode' => 'merge' ) ), array( 'nm_test_clips' => $novamotion_clips ), "store 'array': the setting is the array itself" );
+novamotion_test_eq( Spec::from_settings( array( 'nm_test_clips' => $novamotion_clips ) )['probe']['clips'] ?? null, $novamotion_clips, 'and reads back from the array' );
+novamotion_test_eq( Spec::from_settings( array( 'nm_test_clips' => '[{"at":1}]' ) )['probe']['clips'] ?? null, array( array( 'at' => 1 ) ), 'and from JSON text an older version stored' );
+novamotion_test_eq( Mapper::to_setting( Fields::all()['probe.clips'], null ), array(), 'no value is an empty array' );
+novamotion_test_eq( Spec::to_settings( array( 'probe' => array( 'clip_text' => array( 1 ) ) ), array( 'mode' => 'merge' ) ), array( 'nm_test_clip_text' => '[1]' ), 'another store value keeps JSON text' );
+novamotion_test_ok( ! isset( Fields::all()['probe.clip_text']['store'] ) && ! isset( Fields::all()['probe.not_json']['store'] ), "store is kept only as 'array', on a json field" );
+$novamotion_described_clips = array_column( Spec::describe()['fields'], null, 'path' );
+novamotion_test_eq( $novamotion_described_clips['probe.clips']['store'] ?? null, 'array', 'describe() prints it, for the editor' );
+
 // ── Scroll Effects (Q-023c) ─────────────────────────────────────────────────
 
 $novamotion_fx_stored = array(

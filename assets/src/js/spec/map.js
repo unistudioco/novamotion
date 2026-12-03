@@ -98,6 +98,8 @@ export function toSetting( f, value ) {
 		case 'off':
 			return Object.keys( isObject( value ) ? value : {} ).map( ( k ) => k + ':' + value[ k ] ).join( ',' );
 		case 'json':
+			// Mapper::to_setting(): a control that stores an array keeps the array.
+			if ( 'array' === f.store ) return Array.isArray( value ) || isObject( value ) ? value : [];
 			return null === value || undefined === value || '' === value ? '' : JSON.stringify( value );
 		default:
 			return value;

@@ -188,7 +188,7 @@ final class Spec {
 			// What the control stores when the field is left out.
 			$out['setting_default'] = $field['default'] ?? '';
 
-			foreach ( array( 'label', 'min', 'max', 'step', 'on', 'raw', 'max_length' ) as $name ) {
+			foreach ( array( 'label', 'min', 'max', 'step', 'on', 'raw', 'max_length', 'store' ) as $name ) {
 				if ( isset( $field[ $name ] ) ) {
 					$out[ $name ] = $field[ $name ];
 				}
