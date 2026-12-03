@@ -14,6 +14,12 @@
  *     ...
  *     shapes.restore();                 // the shapes as they were found
  *
+ * Also the kit's only door to Anime's motion paths and morphing, for
+ * extensions (NovaMotion Pro's Motion Path and Morph):
+ *
+ *     to( el, { ...motionPath( pathEl ), duration: 2 } );   // follow a path, turning with it
+ *     to( shape, { d: morphTo( otherPath ), duration: 1 } ); // a path/polygon/polyline becomes another
+ *
  * Reach it as `window.novaMotion.kit.drawable` etc.
  */
 import { svg } from 'animejs';
@@ -108,4 +114,66 @@ export function drawSegment( tl, shapes, { from, to, at = 0, duration, ease = 's
     if ( spread ) params.delay = stagger( gap );
     tl.add( shapes.items, params, at );
     return duration + spread;
+}
+
+/** Shapes whose outline can be followed (anything with a length). */
+const isGeometry = ( el ) => 'undefined' !== typeof SVGGeometryElement && el instanceof SVGGeometryElement;
+/** Shapes Anime can morph: their points are a `d` or a `points` list. */
+const MORPHABLE = /^(path|polygon|polyline)$/i;
+
+const warned = new Set();
+const warnOnce = ( key, message ) => {
+    if ( warned.has( key ) ) return;
+    warned.add( key );
+    // eslint-disable-next-line no-console
+    console.warn( message );
+};
+
+/**
+ * Tween values that move an element along an SVG shape and turn it with the
+ * path: spread them into to()'s params (translateX, translateY, rotate).
+ *
+ * A missing or non-SVG element (a deleted path, a wrong selector upstream)
+ * gives null and one warning, so the caller skips the motion instead of
+ * throwing and stopping every motion after it.
+ *
+ * @param {Element|null} pathEl  An SVG shape (path, circle, rect…).
+ * @param {number}       [offset] Where on the path to start, 0..1.
+ * @return {{ translateX: Function, translateY: Function, rotate: Function }|null}
+ */
+export function motionPath( pathEl, offset = 0 ) {
+    if ( ! isGeometry( pathEl ) ) {
+        warnOnce( 'path:' + ( pathEl?.tagName || String( pathEl ) ), 'NovaMotion: a motion path needs an SVG shape (path, circle, rect…); ignored.' );
+        return null;
+    }
+    return svg.createMotionPath( pathEl, clamp01( Number( offset ) || 0 ) ) || null;
+}
+
+/**
+ * A tween value that morphs a path, polygon or polyline into the shape of
+ * another one: use it as the `d` (path) or `points` (polygon, polyline) value.
+ *
+ * A target that is not a path, polygon or polyline gives null and one
+ * warning. A shape being morphed that cannot be (a <circle>) keeps its own
+ * shape and warns once, instead of Anime's throw stopping the animation.
+ *
+ * @param {Element|null} targetPathEl The shape to become.
+ * @param {number}       [precision]  Points per unit of length (Anime's default 0.33; 0 = the raw points, same count needed).
+ * @return {Function|null}
+ */
+export function morphTo( targetPathEl, precision = 0.33 ) {
+    if ( ! isGeometry( targetPathEl ) || ! MORPHABLE.test( targetPathEl.tagName ) ) {
+        warnOnce( 'morph:' + ( targetPathEl?.tagName || String( targetPathEl ) ), 'NovaMotion: a morph needs a target <path>, <polygon> or <polyline>; ignored.' );
+        return null;
+    }
+    const value = svg.morphTo( targetPathEl, Math.max( 0, Number( precision ) || 0 ) );
+    return ( el, ...rest ) => {
+        try {
+            return value( el, ...rest );
+        } catch ( error ) {
+            warnOnce( 'morph-from:' + el?.tagName, `NovaMotion: a <${ String( el?.tagName || '?' ).toLowerCase() }> cannot be morphed (use a path, polygon or polyline); it keeps its shape.` );
+            const own = el?.getAttribute?.( 'path' === String( el?.tagName ).toLowerCase() ? 'd' : 'points' ) || '';
+            return [ own, own ];
+        }
+    };
 }

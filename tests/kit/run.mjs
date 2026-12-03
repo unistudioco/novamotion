@@ -1532,6 +1532,56 @@ const untouched = ( page, sel ) => page.evaluate( ( s ) => {
     return [ 'pathLength', 'stroke-dasharray', 'stroke-dashoffset', 'draw', 'style' ].every( ( a ) => ! el.hasAttribute( a ) );
 }, sel );
 
+test( 'kit motionPath / morphTo (N-02): follow a path and turn with it; morph a path; bad elements give null with one warning', async () => {
+    const page = await fresh();
+    const warns = [];
+    page.on( 'console', ( m ) => 'warning' === m.type() && warns.push( m.text() ) );
+    await setup( page, '<svg id="s" width="200" height="200" viewBox="0 0 200 200" style="position:absolute;left:0;top:0">'
+        + '<path id="route" d="M0 0 L100 100" fill="none" stroke="#000"/>'
+        + '<circle id="dot" cx="0" cy="0" r="4"/>'
+        + '<path id="a" d="M0 0 L10 0 L10 10"/><path id="b" d="M0 0 L20 0 L20 20"/><circle id="c" cx="5" cy="5" r="5"/></svg><div id="d"></div>' );
+    await page.evaluate( () => {
+        const k = window.kit;
+        window.path = k.motionPath( $( '#route' ) );
+        k.to( '#dot', { ...window.path, duration: 1, ease: 'linear' } );
+        k.to( '#a', { d: k.morphTo( $( '#b' ), 0 ), duration: 1, ease: 'linear' } );
+    } );
+    await step( page, 0.5 );
+    const mid = await page.evaluate( () => {
+        const m = new DOMMatrixReadOnly( getComputedStyle( $( '#dot' ) ).transform );
+        return { x: m.m41, y: m.m42, angle: Math.atan2( m.m12, m.m11 ) * 180 / Math.PI, d: $( '#a' ).getAttribute( 'd' ) };
+    } );
+    near( mid.x, 50, 1, 'halfway along the path: x' );
+    near( mid.y, 50, 1, 'halfway along the path: y' );
+    near( mid.angle, 45, 1, 'turned with the path (45°)' );
+    ok( /15/.test( mid.d ), 'morph halfway: ' + mid.d );
+    await step( page, 0.6 );
+    const end = await page.evaluate( () => $( '#a' ).getAttribute( 'd' ).replace( /\s+/g, ' ' ).trim() );
+    ok( /L\s*20[ ,]0\s*L\s*20[ ,]20/.test( end ), 'morph ends on the target shape: ' + end );
+
+    const bad = await page.evaluate( () => {
+        const k = window.kit;
+        const r = {
+            nullPath: k.motionPath( null ), divPath: k.motionPath( $( '#d' ) ), again: k.motionPath( null ),
+            circleTarget: k.morphTo( $( '#c' ) ), missingTarget: k.morphTo( null ),
+            keys: Object.keys( window.path ).sort().join( ',' ),
+        };
+        // A shape that cannot be morphed keeps its own shape: no throw.
+        try { k.to( '#c', { points: k.morphTo( $( '#b' ), 0 ), duration: 0.2 } ); r.threw = false; } catch ( e ) { r.threw = String( e ); }
+        return r;
+    } );
+    await step( page, 0.3 );
+    ok( null === bad.nullPath && null === bad.divPath && null === bad.again, 'motionPath: a missing or non-SVG element gives null' );
+    ok( null === bad.circleTarget && null === bad.missingTarget, 'morphTo: a target that is not a path/polygon/polyline gives null' );
+    ok( 'rotate,translateX,translateY' === bad.keys, 'motionPath gives translateX, translateY, rotate: ' + bad.keys );
+    ok( false === bad.threw && 0 === page.errors.length, 'morphing a circle does not throw: ' + bad.threw + ' ' + page.errors.join( ' ' ) );
+    ok( 'r' === ( await page.evaluate( () => $( '#c' ).getAttribute( 'r' ) && 'r' ) ) && '5' === await page.evaluate( () => $( '#c' ).getAttribute( 'r' ) ), 'the circle keeps its shape' );
+    const pathWarns = warns.filter( ( w ) => w.includes( 'motion path' ) ).length;
+    ok( 2 === pathWarns, 'one warning per kind of bad element (null, div): ' + pathWarns );
+    ok( warns.some( ( w ) => w.includes( 'cannot be morphed' ) ), 'the circle being morphed warns' );
+    return page;
+} );
+
 test( 'SVG Draw parseDraw: defaults, ranges, once, target as a string, unknown keys ignored', async () => {
     const page = await fresh();
     await page.evaluate( () => window.loadDraw() );
