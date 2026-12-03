@@ -43,6 +43,7 @@ const WROTE = '_nmCanvasWrote';
 const NAME = /^[a-z][a-z0-9_.:-]*$/;
 
 const extensions = [];
+const mediaHooks = [];
 
 const config = () => window.novaMotion?.config?.canvas || {};
 
@@ -92,6 +93,31 @@ export function extend( fn ) {
 }
 
 /**
+ * The canvas twin of the PHP filter `novamotion_media_query`: change the
+ * query an element's motion runs under, as NovaMotion Pro's Apply On does on
+ * the page. `fn( query, settings )` gets the query so far (from "Turn off on
+ * mobile" and earlier functions) and the element's display settings, and
+ * returns the query to use ('' = everywhere). Every `media:` key and the
+ * "Hidden Until Triggered" gate follow it, as they do on the page.
+ *
+ * @param {Function} fn
+ * @return {() => void} Remove it again.
+ */
+export function mediaQuery( fn ) {
+	if ( 'function' !== typeof fn ) return () => {};
+	mediaHooks.push( fn );
+	return () => {
+		const at = mediaHooks.indexOf( fn );
+		if ( at > -1 ) mediaHooks.splice( at, 1 );
+	};
+}
+
+/** The registered media query functions, in order (a copy). */
+export function mediaQueries() {
+	return mediaHooks.slice();
+}
+
+/**
  * The attributes the canvas writes for one element.
  *
  * @param {Object} container An Elementor container.
@@ -103,7 +129,7 @@ export function canvasAttributes( container, over ) {
 	const { vocab, mobileQuery } = config();
 	if ( ! s || ! vocab ) return null;
 
-	const attrs = attributes( s, { vocab, container: isContainer( container ), canvas: true, mobileQuery, rules: rules() } );
+	const attrs = attributes( s, { vocab, container: isContainer( container ), canvas: true, mobileQuery, rules: rules(), mediaQueries: mediaQueries() } );
 
 	extensions.forEach( ( fn ) => {
 		try {

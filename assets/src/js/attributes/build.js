@@ -389,6 +389,31 @@ function scrollTab( vocab, s, resolved, media, effects ) {
 // ── Module ──────────────────────────────────────────────────────────────────
 
 /**
+ * The query every motion of an element runs under ('' = everywhere), as
+ * Module::media_query() works it out: "Turn off on mobile", then each
+ * extension's answer in turn (NovaMotion Pro's Apply On), each given the
+ * query so far and the settings. Like PHP's (string) cast, the answer is
+ * text; an extension that throws is skipped, so the query stays as it was.
+ *
+ * @param {Object}     s            Display settings.
+ * @param {string}     mobileQuery  Module::mobile_query().
+ * @param {Function[]} mediaQueries Extensions' functions, in order.
+ * @return {string}
+ */
+function mediaQuery( s, mobileQuery, mediaQueries ) {
+	let query = 'yes' === ( s.nm_mobile_off ?? '' ) ? toText( mobileQuery ) : '';
+	( Array.isArray( mediaQueries ) ? mediaQueries : [] ).forEach( ( fn ) => {
+		try {
+			query = toText( fn( query, s ) );
+		} catch ( error ) {
+			// eslint-disable-next-line no-console
+			console.error( 'NovaMotion: a canvas media query hook failed', error );
+		}
+	} );
+	return query;
+}
+
+/**
  * An element's NovaMotion attributes, name => value — Module::apply_attributes()
  * before the `novamotion_resolve` filter (the canvas runs its extensions
  * after this: canvas/bridge.js).
@@ -400,13 +425,16 @@ function scrollTab( vocab, s, resolved, media, effects ) {
  * @param {boolean} [options.canvas]      The editor canvas's version (see above).
  * @param {string}  [options.mobileQuery] Module::mobile_query(): what "Turn off on mobile" runs under.
  * @param {Function[]} [options.rules]    Extensions' conflict rules.
+ * @param {Function[]} [options.mediaQueries] The canvas twins of the
+ *                                       `novamotion_media_query` filter, in order:
+ *                                       fn( query, settings ) → the query to use.
  * @return {Record<string, string>}
  */
-export function attributes( s, { vocab, container = false, canvas = false, mobileQuery = '', rules = [] } = {} ) {
+export function attributes( s, { vocab, container = false, canvas = false, mobileQuery = '', rules = [], mediaQueries = [] } = {} ) {
 	if ( ! vocab || ! s || 'object' !== typeof s ) return {};
 
 	const resolved = resolve( vocab, s, container, rules );
-	const media = 'yes' === ( s.nm_mobile_off ?? '' ) ? toText( mobileQuery ) : '';
+	const media = mediaQuery( s, mobileQuery, mediaQueries );
 	// Module::previews(): the page always plays; the canvas while Live Preview is on.
 	const preview = ! canvas || 'yes' === ( s.nm_editor_preview ?? 'yes' );
 

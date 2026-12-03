@@ -1412,6 +1412,35 @@ test( 'Probe: its conflict rule, line and tab mark (novaMotion.conflicts) and it
 	await page.evaluate( () => localStorage.removeItem( 'novaMotionFolded' ) );
 } );
 
+test( 'Canvas media query hooks (novaMotion.canvas.mediaQuery, N-07): every media: key and the reveal gate follow them; removing one goes back', async () => {
+	const r = await inCanvas( `
+		const c = w.novaMotion.canvas;
+		const s = { nm_type: 'reveal', nm_effect: 'fade', nm_loop_on: 'yes', nm_interaction: 'hover', nm_interaction_effect: 'fade', nm_interaction_hidden: 'yes',
+			nm_draw: 'yes', nm_sticky: 'yes', nm_scroll_fx: 'yes', nm_sfx_y: 'yes', nm_mouse_tilt: '', nm_velocity_skew: '' };
+		// data-nm-trigger names the trigger ("hover"); it carries no media key.
+		const medias = ( a ) => Object.entries( a ).filter( ( [ k ] ) => k.startsWith( 'data-nm-' ) && 'data-nm-trigger' !== k ).map( ( [ k, v ] ) => [ k, ( String( v ).match( /media: '([^']*)'/ ) || [] )[ 1 ] || '' ] );
+		const before = c.attributes( s );
+		const seen = [];
+		const offA = c.mediaQuery( ( q, settings ) => { seen.push( [ q, settings.nm_type ] ); return '(min-width: 1px) and (max-width: 2px)'; } );
+		const offB = c.mediaQuery( ( q ) => q + ' and (orientation: landscape)' );
+		const offBad = c.mediaQuery( () => { throw new Error( 'boom' ); } );
+		const hooked = c.attributes( s );
+		offA(); offB(); offBad();
+		const after = c.attributes( s );
+		return { before: medias( before ), hooked: medias( hooked ), after: medias( after ), seen, cls: [ before.class || '', hooked.class || '', after.class || '' ] };
+	` );
+	ok( r.before.length >= 4 && r.before.every( ( [ , m ] ) => '' === m ), 'no hook, no Turn off on mobile: no media key (' + r.before.map( ( [ k ] ) => k ).join( ', ' ) + ')' );
+	ok( r.hooked.every( ( [ , m ] ) => '(min-width: 1px) and (max-width: 2px) and (orientation: landscape)' === m ), 'every attribute carries the hooks\' query, in order: ' + JSON.stringify( r.hooked ) );
+	eq( r.seen[ 0 ], [ '', 'reveal' ], 'a hook gets the query so far and the settings' );
+	ok( ! /nm-reveal-gated/.test( r.cls[ 0 ] ) && /nm-reveal-gated/.test( r.cls[ 1 ] ) && ! /nm-reveal-gated/.test( r.cls[ 2 ] ), 'Hidden Until Triggered is gated only while a query applies: ' + JSON.stringify( r.cls ) );
+	eq( r.after, r.before, 'removed: back to the free switch' );
+	// The throwing hook is skipped and reported once (the query stays as it was):
+	// that console error is this test's, not a failure of the page.
+	const reported = errors.filter( ( e ) => e.includes( 'a canvas media query hook failed' ) );
+	eq( reported.length, 1, 'the throwing hook is reported once' );
+	for ( let i = errors.length - 1; i >= 0; i-- ) if ( errors[ i ].includes( 'a canvas media query hook failed' ) ) errors.splice( i, 1 );
+} );
+
 // ── Parity: the canvas writes what PHP writes ───────────────────────────────
 
 const P = ( n ) => 'c' + String( n ).padStart( 6, '0' );
