@@ -27,25 +27,23 @@ import { endDragMarks, guide, magnet, magnetTargets, settle, tip } from './magne
 import { markersOf, writeMarkers } from './markers.js';
 import { markPicked, pickOnly, pickedIds, togglePick } from './picks.js';
 import { timeAt, track } from './pointer.js';
-import { partList, partOf } from './registry.js';
+import { activeOf, barFor, partList, partOf } from './registry.js';
 import { markActive } from './rows.js';
 import { leadOf, leadPart } from './span.js';
 import { MIN_DURATION, hooks, lab, nw, position, state, ui, x } from './state.js';
 import { el, round } from './util.js';
 
-/** A bar's span, by its part: the In from the map, a registered part's from `drag`. */
-function spanOf( entry, part ) {
+/** A bar's span, by its part: the In from the map, a registered part's from `drag` (told which bar). */
+function spanOf( entry, part, bar = null ) {
 	if ( 'in' === part ) return entry.row.in;
-	const span = partOf( part )?.drag?.( entry );
+	const span = partOf( part )?.drag?.( entry, bar );
 	return Array.isArray( span ) && 2 === span.length ? span : null;
 }
 
-const barOf = ( entry, part ) => entry.line.querySelector( '.nm-dock__bar[data-part="' + part + '"]' );
-
 /** The earliest a bar's start may go: 0, or later where its part says (a Draw starts after its In). */
-function floorOf( entry, part ) {
+function floorOf( entry, part, bar = null ) {
 	if ( 'in' === part ) return 0;
-	const min = Number( partOf( part )?.limits?.( entry )?.min );
+	const min = Number( partOf( part )?.limits?.( entry, bar )?.min );
 	return Number.isFinite( min ) ? Math.max( 0, min ) : 0;
 }
 
@@ -99,10 +97,10 @@ export function startDrag( event, bar ) {
 
 	// A bar the free tools cannot move (a Then Loop, a bar of a mode that
 	// does not say how): a press selects it, as a click does.
-	const span = part && editable() ? spanOf( entry, part ) : null;
+	const span = part && editable() ? spanOf( entry, part, bar ) : null;
 	if ( ! span ) {
 		if ( part ) {
-			state.active = { id, part };
+			state.active = activeOf( id, bar );
 			markActive();
 		}
 		reveal( entry.container );
@@ -115,7 +113,7 @@ export function startDrag( event, bar ) {
 	const group = pickedIds();
 	if ( ( 'in' === part || part === leadPart( entry.row ) ) && group.length > 1 && state.picked[ id ] ) {
 		if ( 'move' === mode ) startGroupDrag( event, entry, group );
-		else startGroupResize( event, entry, group, part, mode );
+		else startGroupResize( event, entry, group, part, mode, bar );
 		return;
 	}
 
@@ -127,7 +125,7 @@ export function startDrag( event, bar ) {
 	bar.classList.add( 'is-dragging' );
 
 	const targets = magnetTargets( { [ id ]: true } );
-	const floor = floorOf( entry, part );
+	const floor = floorOf( entry, part, bar );
 
 	const move = ( e ) => {
 		const d = state.drag;
@@ -172,7 +170,7 @@ export function startDrag( event, bar ) {
 		if ( ! d.moved ) {
 			// A click that never became a drag: it selects.
 			position( d.bar, d.from[ 0 ], d.from[ 1 ] );
-			state.active = { id: d.entry.container.id, part: d.part };
+			state.active = activeOf( d.entry.container.id, d.bar );
 			markActive();
 			pickOnly( d.entry.container.id );
 			reveal( d.entry.container );
@@ -240,17 +238,18 @@ function startGroupDrag( event, entry, ids ) {
  * 0.8s and 1.2s dragged +0.2s become 0.6s, 1.0s and 1.4s. A bar that would
  * go under the shortest length stops there on its own.
  */
-function startGroupResize( event, entry, ids, part, mode ) {
+function startGroupResize( event, entry, ids, part, mode, pressed ) {
 	event.preventDefault();
 	event.stopPropagation();
 
 	const drags = [];
 	ids.forEach( ( i ) => {
 		const e = ui.rows[ i ];
-		const span = e && ! e.row.sceneHead && spanOf( e, part );
-		const bar = e && barOf( e, part );
-		if ( ! span || ! bar ) return;
-		drags.push( { part, mode, entry: e, from: span.slice(), now: span.slice(), moved: false, bar, floor: floorOf( e, part ) } );
+		// The pressed bar on its own row; on the others, the bar of the same key.
+		const bar = e && ( e === entry ? pressed : barFor( e, part, pressed?.dataset.key ) );
+		const span = bar && ! e.row.sceneHead && spanOf( e, part, bar );
+		if ( ! span ) return;
+		drags.push( { part, mode, entry: e, from: span.slice(), now: span.slice(), moved: false, bar, floor: floorOf( e, part, bar ) } );
 	} );
 
 	const lead = drags.find( ( d ) => d.entry === entry );

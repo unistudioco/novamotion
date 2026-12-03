@@ -158,7 +158,7 @@ export function openMenu( clientX, clientY, entry, part, extra = {} ) {
 	} );
 	// An In bar, or a part's bar with an easing of its own (SVG Draw).
 	if ( part && hasEasing( part ) ) {
-		items.push( { icon: 'ease', label: __( 'Easing…', 'novamotion' ), action: () => openEasing( clientX, clientY, entry, part ) } );
+		items.push( { icon: 'ease', label: __( 'Easing…', 'novamotion' ), action: () => openEasing( clientX, clientY, entry, part, extra.bar || null ) } );
 	}
 
 	// Copy, paste and delete a part; on the lane itself, paste and add a loop.
@@ -166,10 +166,10 @@ export function openMenu( clientX, clientY, entry, part, extra = {} ) {
 		if ( part && copyable( part ) ) {
 			items.push(
 				'sep',
-				{ icon: 'copy', label: sprintf( __( 'Copy %s', 'novamotion' ), partName( part ) ), keys: mod + 'C', action: () => copyPart( entry, part ) },
+				{ icon: 'copy', label: sprintf( __( 'Copy %s', 'novamotion' ), partName( part ) ), keys: mod + 'C', action: () => copyPart( entry, part, extra.bar || null ) },
 				{ icon: 'paste', label: sprintf( __( 'Paste %s', 'novamotion' ), partName( clip ? clip.part : part ) ), keys: mod + 'V', disabled: ! clip, action: () => pastePart( entry ) },
 				'sep',
-				{ icon: 'trash', label: sprintf( __( 'Delete %s', 'novamotion' ), partName( part ) ), keys: mac ? '⌫' : 'Del', danger: true, action: () => deletePart( entry, part ) }
+				{ icon: 'trash', label: sprintf( __( 'Delete %s', 'novamotion' ), partName( part ) ), keys: mac ? '⌫' : 'Del', danger: true, action: () => deletePart( entry, part, extra.bar || null ) }
 			);
 		} else if ( ! part ) {
 			items.push(

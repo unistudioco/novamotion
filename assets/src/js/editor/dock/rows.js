@@ -27,7 +27,7 @@ import { icon } from './icons.js';
 import { drawMarkers } from './markers.js';
 import { markPicked, pickedIds } from './picks.js';
 import { buildBand, drawRange } from './range.js';
-import { partList } from './registry.js';
+import { barFor, partEntries, partList } from './registry.js';
 import { hooks, lab, modeDef, nw, position, state, ui, x } from './state.js';
 import { el, fmt, round, trim } from './util.js';
 
@@ -348,9 +348,14 @@ export function markActive() {
 
 	const a = state.active;
 	const entry = a && ui.rows[ a.id ];
-	if ( ! entry ) return;
+	if ( entry ) {
+		// A part with several bars on a row marks the one pressed (its `data-key`).
+		const bar = ( a.key ? barFor( entry, a.part, a.key ) : null ) || entry.line.querySelector( '.nm-dock__bar--' + a.part );
+		bar?.classList.add( 'is-active' );
+	}
 
-	entry.line.querySelector( '.nm-dock__bar--' + a.part )?.classList.add( 'is-active' );
+	// The footer tells a part which of its bars is marked (`facts( entry, bar )`).
+	if ( ui.facts ) facts();
 }
 
 /**
@@ -421,10 +426,13 @@ export function facts() {
 	if ( row.loop ) part( __( 'Loop until', 'novamotion' ), Number.isFinite( row.loop[ 1 ] ) ? lab( row.loop[ 1 ] ) : __( 'forever', 'novamotion' ) );
 
 	// What the registered parts add (SVG Draw's span and easing).
-	partList().forEach( ( def ) => {
+	const a = state.active;
+	partEntries().forEach( ( [ name, def ] ) => {
+		// The row's marked bar, when it is one of this part's.
+		const bar = a && a.id === entry.container.id && a.part === name ? barFor( entry, name, a.key ) : null;
 		let more = [];
 		try {
-			more = def.facts?.( entry ) || [];
+			more = def.facts?.( entry, bar ) || [];
 		} catch ( e ) {
 			more = [];
 		}

@@ -346,12 +346,32 @@ final class Module {
 		 * Elementor prints them. Writing any `data-nm-*` attribute loads the
 		 * frontend script on the page.
 		 *
+		 * The fourth argument is what NovaMotion worked out for this element
+		 * before writing its own attributes, so an extension's attributes
+		 * agree with them: `resolved` is the conflict rule (Conflicts::resolve(),
+		 * after `novamotion_conflict_rules`: `pin`, `off`, `skip`, `blocked`),
+		 * `media` the media query every `media:` key carries ('' for none,
+		 * after `novamotion_media_query`), `container` whether the element is
+		 * a Container. A callback registered for three arguments is unaffected.
+		 *
 		 * @param array<string, string>   $attrs    Attribute name => value.
 		 * @param array<string, mixed>    $settings The element's display settings.
 		 * @param \Elementor\Element_Base $element  The element about to render.
+		 * @param array{resolved: array{pin: string, off: array<string, bool>, skip: array<string, array<int, string>>, blocked: array<string, string>}, media: string, container: bool} $context {
+		 *     What NovaMotion resolved for the element.
+		 *
+		 *     @type array  $resolved  The conflict rule.
+		 *     @type string $media     The media query ('' for none).
+		 *     @type bool   $container Whether the element is a Container.
+		 * }
 		 */
-		$attrs  = self::attributes( apply_filters( 'novamotion_resolve', $attrs, $settings, $element ) );
-		$motion = false;
+		$context = array(
+			'resolved'  => $resolved,
+			'media'     => $media,
+			'container' => $container,
+		);
+		$attrs   = self::attributes( apply_filters( 'novamotion_resolve', $attrs, $settings, $element, $context ) );
+		$motion  = false;
 
 		foreach ( $attrs as $name => $value ) {
 			$element->add_render_attribute( '_wrapper', $name, $value );

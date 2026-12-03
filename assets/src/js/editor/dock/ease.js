@@ -51,10 +51,10 @@ function miniCurve( css ) {
  * What the easing of a bar is now, and how to change it: { current, set,
  * title, defaults, key } (`key`: the control whose choices are offered).
  */
-function easingOf( entry, part ) {
+function easingOf( entry, part, bar = null ) {
 	const c = entry.container;
 	if ( 'in' !== part ) {
-		const own = partOf( part )?.ease?.( entry ) || null;
+		const own = partOf( part )?.ease?.( entry, bar ) || null;
 		return own ? { key: 'nm_ease', ...own } : null;
 	}
 	return {
@@ -80,7 +80,7 @@ export const hasEasing = ( part ) => 'in' === part || 'function' === typeof part
  */
 export function barEase( bar, id, part, container ) {
 	if ( parseFloat( bar.style.width ) < 64 ) return;
-	const ease = easingOf( { container, row: ui.rows[ id ]?.row || null }, part );
+	const ease = easingOf( { container, row: ui.rows[ id ]?.row || null }, part, bar );
 	if ( ! ease ) return;
 
 	const value = ease.current;
@@ -98,7 +98,7 @@ export function barEase( bar, id, part, container ) {
 		const entry = ui.rows[ id ];
 		if ( ! entry ) return;
 		const box = chip.getBoundingClientRect();
-		openEasing( box.left + box.width / 2, box.top, entry, part );
+		openEasing( box.left + box.width / 2, box.top, entry, part, bar );
 	} );
 	bar.appendChild( chip );
 	bar.classList.add( 'has-ease' );
@@ -111,10 +111,11 @@ export function barEase( bar, id, part, container ) {
  * @param {number} clientY
  * @param {Object} entry   { line, row, container }
  * @param {string} part
+ * @param {HTMLElement|null} [bar] The bar it is for (a part with several bars on a row).
  */
-export function openEasing( clientX, clientY, entry, part ) {
+export function openEasing( clientX, clientY, entry, part, bar = null ) {
 	closeMenu();
-	const ease = easingOf( entry, part );
+	const ease = easingOf( entry, part, bar );
 	if ( ! ease ) return;
 
 	const node = el( 'div', 'nm-dock-menu nm-dock-ease', { role: 'dialog', 'aria-label': __( 'Easing', 'novamotion' ) } );

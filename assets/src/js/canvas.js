@@ -11,8 +11,10 @@
  *                                   (what "Turn off on mobile" runs under)
  *   novaMotion.canvas.extend( fn )  attributes of an extension's own, the
  *                                   canvas twin of `novamotion_resolve`:
- *                                   fn( container, settings, attrs ) returns
- *                                   name => value to add (null removes)
+ *                                   fn( container, settings, attrs, context )
+ *                                   returns name => value to add (null
+ *                                   removes); context is { resolved, media,
+ *                                   container } (canvas/bridge.js)
  *   novaMotion.canvas.mediaQuery( fn ) the canvas twin of `novamotion_media_query`:
  *                                   fn( query, settings ) returns the query an
  *                                   element's motion runs under; returns a

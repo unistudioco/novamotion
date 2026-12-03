@@ -414,6 +414,25 @@ function mediaQuery( s, mobileQuery, mediaQueries ) {
 }
 
 /**
+ * What NovaMotion works out for an element before writing its attributes —
+ * the fourth argument of `novamotion_resolve` (Module::apply_attributes()):
+ * the conflict rule after the extensions' rules, the media query every
+ * `media:` key carries ('' for none) after the extensions' media query
+ * functions, and whether it is a Container.
+ *
+ * @param {Object} s       The element's display settings.
+ * @param {Object} options The same as attributes()'s (vocab, container, mobileQuery, rules, effectValues, mediaQueries).
+ * @return {{ resolved: { pin: string, off: Object, skip: Object, blocked: Object }, media: string, container: boolean }}
+ */
+export function context( s, { vocab, container = false, mobileQuery = '', rules = [], effectValues = [], mediaQueries = [] } = {} ) {
+	return {
+		resolved: resolve( vocab, s, container, rules, effectValues ),
+		media: mediaQuery( s, mobileQuery, mediaQueries ),
+		container: !! container,
+	};
+}
+
+/**
  * An element's NovaMotion attributes, name => value — Module::apply_attributes()
  * before the `novamotion_resolve` filter (the canvas runs its extensions
  * after this: canvas/bridge.js).
@@ -431,13 +450,14 @@ function mediaQuery( s, mobileQuery, mediaQueries ) {
  * @param {Function[]} [options.mediaQueries] The canvas twins of the
  *                                       `novamotion_media_query` filter, in order:
  *                                       fn( query, settings ) → the query to use.
+ * @param {Object}  [options.context]     What context() gave for these settings, so it
+ *                                       is not worked out twice.
  * @return {Record<string, string>}
  */
-export function attributes( s, { vocab, container = false, canvas = false, mobileQuery = '', rules = [], effectValues = [], mediaQueries = [] } = {} ) {
+export function attributes( s, { vocab, container = false, canvas = false, mobileQuery = '', rules = [], effectValues = [], mediaQueries = [], context: given = null } = {} ) {
 	if ( ! vocab || ! s || 'object' !== typeof s ) return {};
 
-	const resolved = resolve( vocab, s, container, rules, effectValues );
-	const media = mediaQuery( s, mobileQuery, mediaQueries );
+	const { resolved, media } = given || context( s, { vocab, container, mobileQuery, rules, effectValues, mediaQueries } );
 	// Module::previews(): the page always plays; the canvas while Live Preview is on.
 	const preview = ! canvas || 'yes' === ( s.nm_editor_preview ?? 'yes' );
 

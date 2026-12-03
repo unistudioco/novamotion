@@ -98,8 +98,8 @@ function partSpec( entry, part ) {
 }
 
 /** A registered part's settings, from its copy(): the keys that make it up, and what to switch on. */
-function partSettings( entry, part ) {
-	const own = partOf( part )?.copy?.( entry );
+function partSettings( entry, part, bar ) {
+	const own = partOf( part )?.copy?.( entry, bar );
 	const settings = {};
 	( own && Array.isArray( own.keys ) ? own.keys : [] ).forEach( ( key ) => {
 		const value = setting( entry.container, key );
@@ -108,10 +108,10 @@ function partSettings( entry, part ) {
 	return Object.assign( settings, ( own && own.on ) || {} );
 }
 
-export function copyPart( entry, part ) {
+export function copyPart( entry, part, bar = null ) {
 	const clip = { part, from: nameOf( entry.container ) };
 	if ( specPart( part ) ) clip.spec = partSpec( entry, part );
-	else clip.settings = partSettings( entry, part );
+	else clip.settings = partSettings( entry, part, bar );
 
 	try {
 		window.localStorage.setItem( CLIP, JSON.stringify( clip ) );
@@ -132,11 +132,11 @@ export function pastePart( entry ) {
 }
 
 /** In: the element leaves the sequence (no entrance). Then Loop: switched off. */
-export function deletePart( entry, part ) {
+export function deletePart( entry, part, bar = null ) {
 	let settings = null;
 	if ( 'in' === part ) settings = { nm_type: '' };
 	else if ( 'loop' === part ) settings = { nm_loop_on: '' };
-	else settings = partOf( part )?.remove?.( entry ) || null;
+	else settings = partOf( part )?.remove?.( entry, bar ) || null;
 	if ( ! settings ) return;
 	write( entry.container, settings );
 	state.active = null;

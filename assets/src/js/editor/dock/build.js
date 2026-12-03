@@ -29,7 +29,7 @@ import { closeMenu, currentMenu, openMenu } from './menu.js';
 import { pickOnly } from './picks.js';
 import { startScrub, timeAt, track } from './pointer.js';
 import { startRange, toggleRange } from './range.js';
-import { changed, partList, toolList } from './registry.js';
+import { activeOf, barFor, changed, partList, toolList } from './registry.js';
 import { NAMES_MAX, NAMES_MIN, PPS_MAX, PPS_MIN, SPEEDS, hooks, save, snapped, state, step, ui } from './state.js';
 import { el } from './util.js';
 
@@ -246,10 +246,10 @@ function bind() {
 		const bar = event.target.closest( '.nm-dock__bar' );
 		const part = bar && ! bar.classList.contains( 'is-locked' ) ? bar.dataset.part || null : null;
 		if ( part ) {
-			state.active = { id: entry.container.id, part };
+			state.active = activeOf( entry.container.id, bar );
 			markActive();
 		}
-		openMenu( event.clientX, event.clientY, entry, part, { t: snapped( timeAt( event.clientX ) ) } );
+		openMenu( event.clientX, event.clientY, entry, part, { t: snapped( timeAt( event.clientX ) ), bar: part ? bar : null } );
 	} );
 
 	// Double-click: a marker's name, or an In (or Draw) bar's easing.
@@ -262,7 +262,7 @@ function bind() {
 		if ( event.target.closest( '.nm-dock__name, .nm-dock__ruler, .nm-dock__bar-ease' ) ) return;
 		const entry = entryOf( event.target );
 		const bar = event.target.closest( '.nm-dock__bar[data-part]' );
-		if ( entry && bar && ! bar.classList.contains( 'is-locked' ) && hasEasing( bar.dataset.part ) ) openEasing( event.clientX, bar.getBoundingClientRect().top, entry, bar.dataset.part );
+		if ( entry && bar && ! bar.classList.contains( 'is-locked' ) && hasEasing( bar.dataset.part ) ) openEasing( event.clientX, bar.getBoundingClientRect().top, entry, bar.dataset.part, bar );
 	} );
 
 	// A press on a bar selects its element and marks the bar.
@@ -272,7 +272,7 @@ function bind() {
 		const entry = bar && entryOf( bar );
 		if ( ! entry ) return;
 		if ( bar.dataset.part ) {
-			state.active = { id: entry.container.id, part: bar.dataset.part };
+			state.active = activeOf( entry.container.id, bar );
 			markActive();
 		}
 		reveal( entry.container );
@@ -397,7 +397,7 @@ function bind() {
 			event.preventDefault();
 			event.stopPropagation();
 			const entry = editable() && state.active && ui.rows[ state.active.id ];
-			if ( entry && 'c' === key ) copyPart( entry, state.active.part );
+			if ( entry && 'c' === key ) copyPart( entry, state.active.part, barFor( entry, state.active.part, state.active.key ) );
 			if ( entry && 'v' === key ) pastePart( entry );
 			return;
 		}
@@ -406,7 +406,7 @@ function bind() {
 			event.preventDefault();
 			event.stopPropagation();
 			const target = editable() && state.active && ui.rows[ state.active.id ];
-			if ( target ) deletePart( target, state.active.part );
+			if ( target ) deletePart( target, state.active.part, barFor( target, state.active.part, state.active.key ) );
 			return;
 		}
 

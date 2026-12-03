@@ -328,6 +328,8 @@ final class Vocabulary {
 	 * Every property that moves the element rather than restyling it — what a
 	 * pin takes over.
 	 *
+	 * @api Used by NovaMotion Pro; keep the name and its meaning (a change is a breaking change, announced in the changelog).
+	 *
 	 * @var array<int, string>
 	 */
 	public const TRANSFORM = array( 'x', 'y', 'scale', 'rotation', 'rotationX', 'rotationY', 'skew' );
@@ -656,6 +658,8 @@ final class Vocabulary {
 	 *
 	 * @param string $x left | center | right | ''.
 	 * @param string $y top | center | bottom | ''.
+	 *
+	 * @api Used by NovaMotion Pro; keep the signature (a change is a breaking change, announced in the changelog).
 	 */
 	public static function origin( string $x, string $y ): string {
 		if ( ( '' === $x || 'center' === $x ) && ( '' === $y || 'center' === $y ) ) {
@@ -733,6 +737,8 @@ final class Vocabulary {
 	 * A number without float noise or a trailing ".0".
 	 *
 	 * @param float $value Number.
+	 *
+	 * @api Used by NovaMotion Pro; keep the signature (a change is a breaking change, announced in the changelog).
 	 */
 	public static function number( float $value ): string {
 		$text = rtrim( rtrim( number_format( round( $value, 4 ), 4, '.', '' ), '0' ), '.' );

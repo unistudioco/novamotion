@@ -267,6 +267,12 @@ async function openEditor() {
 	// Elementor loads its widgets' controls after the editor opens; a widget
 	// made before then has none at all (an empty panel), so wait for them.
 	await until( ( list ) => list.every( ( t ) => Object.keys( ( elementor.widgetsCache[ t ] || {} ).controls || {} ).length ), 'the widgets’ controls', [ 'heading', 'button', 'html' ], 60000 );
+	// On a slow site Elementor's loading screen still covers the editor here,
+	// and takes every press meant for the panel or the dock.
+	await until( () => {
+		const screen = document.getElementById( 'elementor-loading' );
+		return ! screen || 'none' === getComputedStyle( screen ).display;
+	}, 'Elementor’s loading screen to go', null, 60000 );
 }
 
 /** Save the document as a draft and wait for it. */
@@ -1464,6 +1470,49 @@ test( 'Probe: its conflict rule, line and tab mark (novaMotion.conflicts) and it
 	await page.evaluate( () => localStorage.removeItem( 'novaMotionFolded' ) );
 } );
 
+test( 'Editor options (N-11): novaMotion.editor.optionsOf and optionLabel read a control’s choices, its groups flattened', async () => {
+	const r = await page.evaluate( ( i ) => {
+		const c = elementor.getContainer( i );
+		const e = window.novaMotion.editor;
+		const effects = e.optionsOf( c, 'nm_effect' );
+		return {
+			pairs: effects.every( ( p ) => Array.isArray( p ) && 2 === p.length && 'string' === typeof p[ 0 ] && 'string' === typeof p[ 1 ] ),
+			values: effects.map( ( [ v ] ) => v ),
+			label: e.optionLabel( c, 'nm_effect', 'fade-up' ),
+			found: ( effects.find( ( [ v ] ) => 'fade-up' === v ) || [] )[ 1 ],
+			unknown: [ e.optionsOf( c, 'nm_nothing_here' ), e.optionLabel( c, 'nm_effect', 'no-such-effect' ) ],
+		};
+	}, PLAIN );
+	ok( r.pairs && r.values.includes( 'fade-up' ) && r.values.includes( 'fade' ), 'the effect list as [ value, label ] pairs, from its groups: ' + r.values.slice( 0, 6 ).join( ', ' ) );
+	eq( new Set( r.values ).size, r.values.length, 'each value once' );
+	ok( '' !== r.label && r.label === r.found, 'optionLabel gives the label optionsOf lists: ' + r.label );
+	eq( r.unknown, [ [], '' ], 'an unknown control or value has none' );
+} );
+
+test( 'Canvas extend context (N-10b): an extension is told the conflict rule, the media query and whether it is a Container, as PHP’s novamotion_resolve is', async () => {
+	await inCanvas( `
+		w.__ctxOff = w.novaMotion.canvas.extend( ( container, settings, attrs, ctx ) => {
+			if ( a !== container.id || ! ctx ) return {};
+			ctx.resolved.pin = 'changed by one extension';
+			return { 'data-nm-probe-ctx': JSON.stringify( ctx ) };
+		} );
+		w.__ctxSecond = w.novaMotion.canvas.extend( ( container, settings, attrs, ctx ) => ( a === container.id ? { 'data-nm-probe-pin': ctx.resolved.pin } : {} ) );
+	`, PLAIN );
+	await setSettings( PLAIN, { nm_type: 'reveal', nm_effect: 'fade-up', nm_sticky: 'yes', nm_mobile_off: 'yes' } );
+	const got = await until( ( i ) => {
+		const el = document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i );
+		const ctx = el?.getAttribute( 'data-nm-probe-ctx' );
+		return ctx && /from:/.test( el.getAttribute( 'data-nm-motion' ) || '' ) && { ctx: JSON.parse( ctx ), pin: el.getAttribute( 'data-nm-probe-pin' ), motion: el.getAttribute( 'data-nm-motion' ) };
+	}, 'the extension’s attribute in the canvas', PLAIN );
+	eq( Object.keys( got.ctx ), [ 'resolved', 'media', 'container' ], 'the fourth argument has resolved, media and container' );
+	eq( got.ctx.resolved.skip.entrance, [ 'y' ], 'resolved: the pin takes the entrance’s rise' );
+	ok( '' !== got.ctx.media && got.motion.includes( "media: '" + got.ctx.media + "'" ), 'media is the query the element’s own attribute carries: ' + got.ctx.media );
+	eq( got.ctx.container, false, 'a widget is not a Container' );
+	eq( got.pin, 'sticky', 'each extension gets its own copy' );
+	await inCanvas( 'w.__ctxOff(); w.__ctxSecond();' );
+	await setSettings( PLAIN, { nm_type: '', nm_effect: 'fade-up', nm_sticky: '', nm_mobile_off: '' } );
+} );
+
 test( 'Canvas media query hooks (novaMotion.canvas.mediaQuery, N-07): every media: key and the reveal gate follow them; removing one goes back', async () => {
 	const r = await inCanvas( `
 		const c = w.novaMotion.canvas;
@@ -2611,6 +2660,96 @@ test( 'Dock editing: a registered part is dragged, committed, copied and deleted
 	eq( await setting( DB, 'nm_probe_shifted' ), '0.05', 'the part added what moves with the element' );
 } );
 
+
+test( 'Dock editing: a part with several bars on a row is told which bar — drag, limits, commit, ease, copy, remove, facts and the menu get it (N-12)', async () => {
+	await page.evaluate( () => {
+		const seen = window.__multiSeen = [];
+		const k = ( bar ) => ( bar ? bar.dataset.key : null );
+		const at = ( bar ) => ( 'two' === k( bar ) ? 0.6 : 0 );
+		window.__multiOff = [
+			window.novaMotion.dock.registerPart( 'multi', {
+				label: 'Multi',
+				draw( lane, row, entry, kit ) {
+					if ( ! row.in ) return;
+					[ 'one', 'two' ].forEach( ( key ) => {
+						const bar = kit.el( 'div', 'nm-dock__bar multi-bar multi-' + key, { text: key } );
+						const from = row.in[ 1 ] + 0.35 + ( 'two' === key ? 0.6 : 0 );
+						kit.position( bar, from, from + 0.4 );
+						bar.dataset.part = 'multi';
+						bar.dataset.key = key;
+						lane.appendChild( bar );
+					} );
+				},
+				drag( entry, bar ) {
+					seen.push( [ 'drag', k( bar ) ] );
+					const from = entry.row.in[ 1 ] + 0.35 + at( bar );
+					return [ from, from + 0.4 ];
+				},
+				limits( entry, bar ) {
+					seen.push( [ 'limits', k( bar ) ] );
+					return { min: 0 };
+				},
+				commit( d ) {
+					if ( 'multi' === d.part ) seen.push( [ 'commit', k( d.bar ) ] );
+				},
+				ease( entry, bar ) {
+					seen.push( [ 'ease', k( bar ) ] );
+					return { current: '', set() {}, title: 'Multi ' + k( bar ), defaults: true };
+				},
+				copy( entry, bar ) {
+					seen.push( [ 'copy', k( bar ) ] );
+					return { keys: [] };
+				},
+				remove( entry, bar ) {
+					seen.push( [ 'remove', k( bar ) ] );
+					return null;
+				},
+				facts( entry, bar ) {
+					if ( bar ) seen.push( [ 'facts', k( bar ) ] );
+					return [];
+				},
+			} ),
+			window.novaMotion.dock.registerMenu( ( entry, part, extra ) => {
+				if ( 'multi' === part ) seen.push( [ 'menu', k( extra.bar ) ] );
+				return [];
+			} ),
+		];
+	} );
+	const seen = () => page.evaluate( () => window.__multiSeen.splice( 0 ).map( ( e ) => e.join( ':' ) ) );
+	await openDock();
+	await pause( 600 );
+	const pps = await ppsNow();
+
+	// Dragged, the second bar: every hook of the drag hears of the second bar.
+	const two = await boxOf( `.nm-dock__line[data-id="${ DB }"] .multi-two` );
+	await seen();
+	await dragFrom( two.x + 8, two.y + two.height / 2, Math.round( 0.2 * pps ), { alt: true } );
+	await pause( 300 );
+	const dragged = await seen();
+	ok( dragged.includes( 'drag:two' ) && dragged.includes( 'limits:two' ) && dragged.includes( 'commit:two' ) && ! dragged.some( ( e ) => e.endsWith( ':one' ) ), 'drag, limits and commit get the second bar: ' + dragged.join( ', ' ) );
+
+	// Its menu, its easing and its copy.
+	await page.locator( `.nm-dock__line[data-id="${ DB }"] .multi-two` ).click( { button: 'right' } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Easing…' } ).click();
+	await until( () => /Multi two/.test( document.querySelector( '.nm-dock-ease .nm-dock-menu__title' )?.textContent || '' ), 'the easing picker of the second bar' );
+	await page.keyboard.press( 'Escape' );
+	await page.locator( `.nm-dock__line[data-id="${ DB }"] .multi-two` ).click( { button: 'right' } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Copy Multi' } ).click();
+	const menu = await seen();
+	ok( menu.includes( 'menu:two' ) && menu.includes( 'ease:two' ) && menu.includes( 'copy:two' ) && ! menu.some( ( e ) => e.endsWith( ':one' ) ), 'the menu, Easing… and Copy get the second bar: ' + menu.join( ', ' ) );
+
+	// Pressed, the first bar is the one marked; the footer and Delete hear of it.
+	await page.locator( `.nm-dock__line[data-id="${ DB }"] .multi-one` ).click();
+	await pause( 300 );
+	eq( await page.evaluate( ( i ) => [ 'one', 'two' ].map( ( key ) => document.querySelector( `.nm-dock__line[data-id="${ i }"] .multi-${ key }` ).classList.contains( 'is-active' ) ), DB ), [ true, false ], 'only the pressed bar is marked' );
+	await page.locator( '.nm-dock' ).focus();
+	await page.keyboard.press( 'Delete' );
+	const pressed = await seen();
+	ok( pressed.includes( 'facts:one' ) && pressed.includes( 'remove:one' ) && ! pressed.some( ( e ) => e.endsWith( ':two' ) ), 'facts and Delete get the first bar: ' + pressed.join( ', ' ) );
+
+	await page.evaluate( () => window.__multiOff.forEach( ( off ) => off() ) );
+	await until( () => ! document.querySelector( '.multi-bar' ), 'the part taken back' );
+} );
 
 // ── The Motion Spec (Q-044) ─────────────────────────────────────────────────
 
