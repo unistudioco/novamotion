@@ -3,7 +3,9 @@
  * (menu, bar and footer are untouched) and has its own UI: a header, rounded
  * cards, two-column rows, filled fields, a pill switch. Every rule is scoped
  * under .nm-admin (a body class Admin\SettingsPage adds), so nothing reaches
- * the rest of wp-admin.
+ * the rest of wp-admin. The same file serves any page an add-on puts under the
+ * NovaMotion menu: its page calls SettingsPage::enqueue_styles(), which adds
+ * the body class too (the admin kit, js/admin-kit.js).
  *
  * The tokens are one design system's light values, copied unchanged. The
  * screen is light only, whatever the admin colour scheme: the schemes recolour
@@ -124,8 +126,12 @@
 .nm-admin .nm-admin-wrap .nm-pro-btn:hover { box-shadow: 0 1px 2px rgb(29 25 25 / .06), 0 6px 18px -8px rgb(139 108 240 / .7); filter: none; }
 .nm-admin .nm-pro-crown .nm-ic { fill: url(#nm-pro-grad); }
 
-/* The notice: a toast at the bottom of the window, in a live region. */
-.nm-admin .nm-toasts { position: fixed; z-index: 100000; inset-inline: 16px; bottom: 24px; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+/* The notice: a toast at the bottom of the window, in a live region. The admin
+   kit puts it straight under .nm-admin, outside the page's wrapper, so it
+   carries what it would inherit from the wrapper (box-sizing, font smoothing) and
+   its close button is not scoped to the wrapper. */
+.nm-admin .nm-toasts, .nm-admin .nm-toasts *, .nm-admin .nm-toasts *::before, .nm-admin .nm-toasts *::after { box-sizing: border-box; }
+.nm-admin .nm-toasts { position: fixed; z-index: 100000; inset-inline: 16px; bottom: 24px; -webkit-font-smoothing: antialiased; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
 .nm-admin .nm-toasts:empty { display: none; }
 .nm-admin .nm-toast { display: flex; gap: 10px; align-items: flex-start; background: var(--nm-admin-fg); color: var(--nm-admin-bg); padding: 10px 14px; border-radius: 10px; font: 500 13px/1.4 var(--nm-admin-font-head); box-shadow: var(--nm-admin-shadow-pop); max-width: min(520px, calc(100vw - 32px)); pointer-events: auto; }
 .nm-admin .nm-toast .nm-ic { --nm-is: 16px; margin-top: 1px; }
@@ -133,9 +139,9 @@
 .nm-admin .nm-toast--error .nm-ic { color: #ff9aa8; }
 .nm-admin .nm-toast--success .nm-ic { color: #6fcf8f; }
 .nm-admin .nm-toast--info .nm-ic { color: #8fb0ff; }
-.nm-admin .nm-admin-wrap .nm-toast__x { margin: -2px -6px -2px 4px; padding: 0; width: 24px; height: 24px; display: grid; place-items: center; flex: none; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; opacity: .8; }
-.nm-admin .nm-admin-wrap .nm-toast__x:hover, .nm-admin .nm-admin-wrap .nm-toast__x:focus-visible { opacity: 1; background: rgb(255 255 255 / .16); }
-.nm-admin .nm-admin-wrap .nm-toast__x:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.nm-admin .nm-toasts .nm-toast__x { margin: -2px -6px -2px 4px; padding: 0; width: 24px; height: 24px; display: grid; place-items: center; flex: none; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; opacity: .8; }
+.nm-admin .nm-toasts .nm-toast__x:hover, .nm-admin .nm-toasts .nm-toast__x:focus-visible { opacity: 1; background: rgb(255 255 255 / .16); }
+.nm-admin .nm-toasts .nm-toast__x:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 @media ( prefers-reduced-motion: no-preference ) {
 	.nm-admin .nm-toast { animation: nm-toast-in .32s var(--nm-admin-ease) backwards; }
 	@keyframes nm-toast-in { from { opacity: 0; transform: translateY(16px) scale(.98); } }

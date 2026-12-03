@@ -11,7 +11,7 @@
  *                            for user 1 and destroys only that session at the end.
  *   PLAYWRIGHT_MODULE        path of a Playwright install, when `playwright` does not resolve
  *
- * Everything made here (pages, sessions) is removed by cleanup(), which also runs on
+ * Everything made here (pages, files, sessions) is removed by cleanup(), which also runs on
  * process exit, SIGINT and SIGTERM.
  */
 import { createRequire } from 'node:module';
@@ -81,12 +81,19 @@ export async function launch( options = {} ) {
 
 // ── cleanup registry ────────────────────────────────────────────────────────
 const pages = new Set();
+const files = new Set(); // throw-away files (a test's mu-plugin) trackFile() was told about
 const restores = []; // [ name, original JSON | null ] of every option overrideOption() changed
 let session = null; // { token, logged, auth }
 let cleaned = false;
 
-/** Delete every throw-away page and destroy the session this run made (only that token). Idempotent. */
+/**
+ * Delete every throw-away page and file and destroy the session this run made
+ * (only that token). Idempotent.
+ */
 export function cleanup() {
+	for ( const file of [ ...files ] ) {
+		try { fs.rmSync( file, { force: true } ); files.delete( file ); } catch ( e ) { console.error( `cleanup: could not delete ${ file }: ${ e.message.split( '\n' )[ 0 ] }` ); }
+	}
 	while ( restores.length ) {
 		const [ name, original ] = restores.pop();
 		try {
@@ -105,8 +112,19 @@ export function cleanup() {
 	}
 	cleaned = true;
 }
-process.on( 'exit', () => { if ( pages.size || session || restores.length ) cleanup(); } );
+process.on( 'exit', () => { if ( pages.size || files.size || session || restores.length ) cleanup(); } );
 for ( const sig of [ 'SIGINT', 'SIGTERM' ] ) process.on( sig, () => { cleanup(); process.exit( 130 ); } );
+
+/**
+ * Write a throw-away file (a test's mu-plugin, say) and have cleanup() delete it,
+ * also when the run fails or is stopped. Returns the path. The file is tracked
+ * before it is written, so a half-written one is removed too.
+ */
+export function trackFile( file, contents ) {
+	files.add( file );
+	fs.writeFileSync( file, contents );
+	return file;
+}
 
 /**
  * Set a site option for this run only; cleanup() puts back what was there (or deletes the option

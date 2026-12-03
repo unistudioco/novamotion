@@ -9,7 +9,8 @@
  *   - the route: 401 signed out, 403 for a subscriber, 200 for an admin, bad
  *     values are a 400 that stores nothing, unknown keys are ignored;
  *   - save then get, on -> off -> on for every boolean;
- *   - SiteMotion sees what was saved.
+ *   - SiteMotion sees what was saved;
+ *   - the admin kit: where it is registered, what enqueue_styles() enqueues.
  *
  * @package NovaMotion
  */
@@ -286,6 +287,76 @@ novamotion_set_eq( SiteMotion::config( array() )['anchors'], array( 'enabled' =>
 $boot = \NovaMotion\Admin\SettingsPage::boot_data();
 novamotion_set_eq( array( $boot['settings'] === Settings::all(), $boot['defaults'] === Settings::defaults(), str_ends_with( $boot['restUrl'], 'novamotion/v1/' ), '' !== $boot['nonce'] ), array( true, true, true, true ), 'boot data: settings, defaults, route, nonce' );
 novamotion_set_eq( \NovaMotion\Admin\SettingsPage::body_class( 'x' ), 'x', 'body class: unchanged off the screen' );
+
+// The admin kit (N-06): NovaMotion Pro's pages under the NovaMotion menu build on it.
+$kit_handle = \NovaMotion\Admin\SettingsPage::KIT;
+novamotion_set_eq( $kit_handle, 'novamotion-admin-kit', 'kit: the handle Pro depends on' );
+$kit_registered = static fn(): bool => wp_script_is( $kit_handle, 'registered' );
+$kit_reset      = static function () use ( $kit_handle ): void {
+	wp_dequeue_style( $kit_handle );
+	wp_deregister_style( $kit_handle );
+	wp_dequeue_script( $kit_handle );
+	wp_deregister_script( $kit_handle );
+	wp_dequeue_script( 'novamotion-admin' );
+	wp_deregister_script( 'novamotion-admin' );
+};
+$hooks_before  = $GLOBALS['admin_page_hooks'] ?? null;
+$page_hook_ref = new ReflectionProperty( \NovaMotion\Admin\SettingsPage::class, 'hook' );
+$hook_before   = $page_hook_ref->getValue();
+$kit_reset();
+
+// The menu's own hook-suffix prefix is read from WordPress (it follows the menu title).
+$GLOBALS['admin_page_hooks']['novamotion'] = 'novamotion';
+$page_hook_ref->setValue( null, 'toplevel_page_novamotion' );
+foreach ( array( 'toplevel_page_novamotion', 'novamotion_page_novamotion-pro-licence' ) as $suffix ) {
+	\NovaMotion\Admin\SettingsPage::register_kit_for_menu( $suffix );
+	novamotion_set_eq( $kit_registered(), true, "kit: registered on $suffix" );
+	$kit_reset();
+}
+foreach ( array( 'index.php', 'plugins.php', 'toplevel_page_novawork', 'novamotion-extra_page_x', 'edit.php' ) as $suffix ) {
+	\NovaMotion\Admin\SettingsPage::register_kit_for_menu( $suffix );
+	novamotion_set_eq( $kit_registered(), false, "kit: not registered on $suffix" );
+}
+$GLOBALS['admin_page_hooks']['novamotion'] = 'renamed';
+\NovaMotion\Admin\SettingsPage::register_kit_for_menu( 'renamed_page_novamotion-pro-licence' );
+novamotion_set_eq( $kit_registered(), true, 'kit: registered under a renamed menu title' );
+$kit_reset();
+\NovaMotion\Admin\SettingsPage::register_kit_for_menu( 'novamotion_page_novamotion-pro-licence' );
+novamotion_set_eq( $kit_registered(), false, 'kit: the old title no longer matches a renamed menu' );
+$GLOBALS['admin_page_hooks']['novamotion'] = 'novamotion';
+
+// What is registered: the kit's own bundle, WordPress's i18n only, an ES module.
+\NovaMotion\Admin\SettingsPage::register_kit_for_menu( 'novamotion_page_x' );
+$kit_script = wp_scripts()->registered[ $kit_handle ] ?? null;
+novamotion_set_eq( array( $kit_script ? $kit_script->deps : null, $kit_script && str_contains( (string) $kit_script->src, '/admin-kit' ) ), array( array( 'wp-i18n' ), true ), 'kit: its own bundle, depending on wp-i18n only' );
+novamotion_set_eq( str_contains( (string) apply_filters( 'script_loader_tag', '<script src="x.js"></script>', $kit_handle, 'x.js' ), 'type="module"' ), true, 'kit: loaded as a module' );
+novamotion_set_eq( array( wp_script_is( $kit_handle, 'enqueued' ), wp_style_is( $kit_handle, 'enqueued' ) ), array( false, false ), 'kit: registered, not enqueued' );
+$kit_reset();
+
+// enqueue_styles(): the settings screen's look on another screen, from any screen.
+novamotion_set_eq( \NovaMotion\Admin\SettingsPage::body_class( 'x' ), 'x', 'enqueue_styles(): no body class before it is called' );
+\NovaMotion\Admin\SettingsPage::enqueue_styles();
+novamotion_set_eq( array( wp_style_is( $kit_handle, 'enqueued' ), $kit_registered(), wp_script_is( $kit_handle, 'enqueued' ) ), array( true, true, false ), 'enqueue_styles(): the kit stylesheet is enqueued, the script only registered' );
+$kit_style = wp_styles()->registered[ $kit_handle ] ?? null;
+novamotion_set_eq( $kit_style && str_ends_with( (string) $kit_style->src, '.css' ), true, 'enqueue_styles(): the stylesheet is the built one' );
+novamotion_set_eq( \NovaMotion\Admin\SettingsPage::body_class( 'x' ), 'x nm-admin', 'enqueue_styles(): the nm-admin body class follows' );
+$kit_reset();
+
+// The settings screen is built on the kit: its script depends on it.
+\NovaMotion\Admin\SettingsPage::enqueue( 'toplevel_page_novamotion' );
+$admin_script = wp_scripts()->registered['novamotion-admin'] ?? null;
+novamotion_set_eq( $admin_script ? $admin_script->deps : null, array( 'wp-i18n', $kit_handle ), 'settings screen: its script depends on the kit' );
+novamotion_set_eq( array( wp_script_is( 'novamotion-admin', 'enqueued' ), wp_style_is( $kit_handle, 'enqueued' ) ), array( true, true ), 'settings screen: script and the kit stylesheet enqueued' );
+$kit_reset();
+
+// Put back what the checks moved.
+$page_hook_ref->setValue( null, $hook_before );
+( new ReflectionProperty( \NovaMotion\Admin\SettingsPage::class, 'styled' ) )->setValue( null, false );
+if ( null === $hooks_before ) {
+	unset( $GLOBALS['admin_page_hooks'] );
+} else {
+	$GLOBALS['admin_page_hooks'] = $hooks_before;
+}
 
 // Clean up.
 wp_set_current_user( $original_user );

@@ -48,7 +48,9 @@ function i18nMap() {
 // (:5173 NovaSpark, :5174 NovaKit, :5175 NovaWork).
 //
 // Entries are added as the port lands (engineer plan §4.2): frontend, editor
-// (the Motion panel), canvas (the editor preview bridge), admin (settings).
+// (the Motion panel), canvas (the editor preview bridge), admin (settings) and
+// admin-kit (the look and tools an add-on's page under the NovaMotion menu shares
+// with settings).
 export default defineConfig( {
 	root: 'assets/src',
 	base: './',
@@ -65,6 +67,7 @@ export default defineConfig( {
 				editor: 'assets/src/js/editor.js',
 				canvas: 'assets/src/js/canvas.js',
 				admin: 'assets/src/js/admin.js',
+				'admin-kit': 'assets/src/js/admin-kit.js',
 			},
 		},
 	},

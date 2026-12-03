@@ -4,16 +4,22 @@
  * answers with every problem by field (Rest\SettingsController).
  *
  * The screen renders inside the normal wp-admin shell (Admin\SettingsPage
- * prints `.wrap` and the mount point); its styles are scoped under `.nm-admin`
- * (css/admin.css).
+ * prints `.wrap` and the mount point). Its styles, Alpine, the toast and the
+ * card and field markup come from the admin kit (admin-kit.js), the same
+ * ones NovaMotion Pro's pages use: this bundle depends on it, so the kit has
+ * run before this file does, and it starts Alpine after this file has
+ * registered `nmSettings`.
  */
-import '../css/admin.css';
-import Alpine from 'alpinejs';
 import { __ } from './lib/i18n.js';
 import { saveSettings } from './admin/api.js';
-import { view, icon, SECTIONS } from './admin/view.js';
+import { view, SECTIONS } from './admin/view.js';
 
+const { Alpine, toast } = window.novaMotion.admin;
 const boot = window.novaMotionSettings || {};
+
+/** Takes the toast now showing away (a save clears the last message before it starts). */
+let clearToast = () => {};
+const say = ( ...args ) => { clearToast = toast( ...args ); };
 const copy = ( v ) => JSON.parse( JSON.stringify( v ) );
 
 /** A number the user typed, as a number; anything else goes as typed so the server can refuse it. */
@@ -23,24 +29,7 @@ Alpine.data( 'nmSettings', () => ( {
 	values: copy( boot.settings || {} ),
 	defaults: copy( boot.defaults || {} ),
 	saving: false,
-	// { kind: 'success' | 'error' | 'info', text, details: [] } or null.
-	notice: null,
 	errors: {},
-	timer: 0,
-
-	/** Show a toast. Success and info go away on their own; an error stays until dismissed. */
-	show( notice ) {
-		window.clearTimeout( this.timer );
-		this.notice = notice;
-		if ( notice && notice.kind !== 'error' ) {
-			this.timer = window.setTimeout( () => { this.notice = null; }, 6000 );
-		}
-	},
-
-	noticeIcon() {
-		const kind = this.notice ? this.notice.kind : '';
-		return icon( kind === 'success' ? 'check' : ( kind === 'error' ? 'x' : 'info' ) );
-	},
 
 	/** What goes to the server: every setting, booleans always explicit. */
 	payload() {
@@ -67,24 +56,18 @@ Alpine.data( 'nmSettings', () => ( {
 		}
 		this.saving = true;
 		this.errors = {};
-		this.show( null );
+		clearToast();
 		const sent = this.payload();
 		try {
 			const stored = await saveSettings( sent );
 			this.values = copy( stored );
 			const adjusted = Object.keys( sent ).some( ( key ) => sent[ key ] !== stored[ key ] );
-			this.show( {
-				kind: 'success',
-				text: adjusted
-					? __( 'Settings saved. A number outside its range was set to the nearest allowed value.', 'novamotion' )
-					: __( 'Settings saved.', 'novamotion' ),
-				details: [],
-			} );
+			say( adjusted
+				? __( 'Settings saved. A number outside its range was set to the nearest allowed value.', 'novamotion' )
+				: __( 'Settings saved.', 'novamotion' ), 'check' );
 		} catch ( e ) {
 			this.errors = e.fields || {};
-			this.show( {
-				kind: 'error',
-				text: __( 'The settings were not saved. The stored settings are unchanged.', 'novamotion' ),
+			say( __( 'The settings were not saved. The stored settings are unchanged.', 'novamotion' ), 'x', {
 				// WordPress's own "Invalid parameter(s)" line adds nothing to the field messages.
 				details: [ ...new Set( ( Object.keys( this.errors ).length ? Object.values( this.errors ) : [ e.message ] ).filter( Boolean ) ) ],
 			} );
@@ -100,13 +83,11 @@ Alpine.data( 'nmSettings', () => ( {
 			this.values[ key ] = copy( this.defaults[ key ] );
 			delete this.errors[ key ];
 		}
-		this.show( { kind: 'info', text: __( 'Defaults restored for this section. Save changes to apply them.', 'novamotion' ), details: [] } );
+		say( __( 'Defaults restored for this section. Save changes to apply them.', 'novamotion' ), 'info' );
 	},
 } ) );
 
 const root = document.getElementById( 'nm-settings-root' );
 if ( root ) {
 	root.innerHTML = view();
-	window.Alpine = Alpine;
-	Alpine.start();
 }
