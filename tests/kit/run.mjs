@@ -942,12 +942,13 @@ test( 'API: novaMotion.engine.helpers is frozen and carries every listed helper 
             props: [ 'entranceParams', 'clearPose', 'handBackNone', 'splitVars' ],
             dsl: [ 'parseMotionAttr', 'parseModuleAttr' ],
             player: [ 'createPlayer' ],
+            draw: [ 'parseDraw', 'selectShapes' ],
         };
         const missing = [];
         for ( const [ group, list ] of Object.entries( names ) ) {
             for ( const n of list ) if ( 'function' !== typeof h[ group ]?.[ n ] ) missing.push( group + '.' + n );
         }
-        const frozen = [ h, h.dom, h.props, h.dsl, h.player, h.entrances, h.props.RENAME ].every( Object.isFrozen );
+        const frozen = [ h, h.dom, h.props, h.dsl, h.player, h.entrances, h.draw, h.props.RENAME ].every( Object.isFrozen );
         let swapped = false;
         try { h.dom.queryAll = () => []; } catch ( e ) { /* strict mode in modules throws; either way it must not change */ }
         swapped = h.dom.queryAll.length === 0 && 'function' === typeof h.dom.queryAll && h.dom.queryAll.toString() === '() => []';
@@ -960,6 +961,9 @@ test( 'API: novaMotion.engine.helpers is frozen and carries every listed helper 
             found: h.dom.queryOne( document.getElementById( 'h' ), '.t' )?.textContent,
             parsed: h.dsl.parseModuleAttr( 'max: 8; dir: up;' ),
             speed: 'number' === typeof v.speed.v && 'function' === typeof v.onSpeed,
+            fillFade: h.draw.FILL_FADE,
+            drawDefaults: h.draw.parseDraw( {} ).dir,
+            shapes: h.draw.selectShapes( document.getElementById( 'h' ), '' ).length,
         };
     } );
     ok( 0 === r.missing.length, 'every helper is there: missing ' + r.missing.join( ', ' ) );
@@ -970,6 +974,7 @@ test( 'API: novaMotion.engine.helpers is frozen and carries every listed helper 
     ok( 0 === r.bad && 'x' === r.found, 'queryAll/queryOne behave as the engine\'s own' );
     ok( 8 === Number( r.parsed.max ) && 'up' === r.parsed.dir, 'parseModuleAttr: ' + JSON.stringify( r.parsed ) );
     ok( r.speed, 'velocity() resolves to the shared { speed, onSpeed }' );
+    ok( 'number' === typeof r.fillFade && 'string' === typeof r.drawDefaults && 0 === r.shapes, 'draw: FILL_FADE, parseDraw defaults, selectShapes (N-03b): ' + JSON.stringify( [ r.fillFade, r.drawDefaults, r.shapes ] ) );
     return page;
 } );
 

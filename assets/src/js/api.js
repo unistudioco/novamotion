@@ -61,6 +61,7 @@ import { entranceParams, clearPose, handBackNone, splitVars, RENAME } from './en
 import { parseMotionAttr, parseModuleAttr } from './engine/dsl.js';
 import { createPlayer } from './engine/player.js';
 import { ENTRANCE_SELECTOR } from './engine/entrances.js';
+import { parseDraw, selectShapes, FILL_FADE } from './engine/draw-build.js';
 
 /**
  * The engine's building blocks, for an extension's own runtimes (NovaMotion
@@ -78,6 +79,10 @@ import { ENTRANCE_SELECTOR } from './engine/entrances.js';
  *   dsl        parseMotionAttr( str ), parseModuleAttr( str )
  *   player     createPlayer( { settles } )
  *   entrances  ENTRANCE_SELECTOR
+ *   draw       parseDraw( cfg ) (an SVG Draw value, with its defaults and
+ *              ranges), selectShapes( el, target ) (the shapes it draws; a bad
+ *              target selects none), FILL_FADE (where in the draw a fading
+ *              fill starts)
  *   velocity() resolves to { speed, onSpeed }: the page's scroll speed. A
  *              loader, not the module, because Velocity Skew's code is fetched
  *              only on pages that use it; this is the same module, so an
@@ -89,6 +94,7 @@ const helpers = Object.freeze( {
 	dsl: Object.freeze( { parseMotionAttr, parseModuleAttr } ),
 	player: Object.freeze( { createPlayer } ),
 	entrances: Object.freeze( { ENTRANCE_SELECTOR } ),
+	draw: Object.freeze( { parseDraw, selectShapes, FILL_FADE } ),
 	velocity: () => import( './engine/velocity.js' ).then( ( { speed, onSpeed } ) => ( { speed, onSpeed } ) ),
 } );
 
