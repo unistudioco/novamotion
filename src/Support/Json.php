@@ -16,6 +16,8 @@ defined( 'ABSPATH' ) || exit;
  * escaping is decided once. Config and settings pass through filters, and a
  * filtered text such as `</script><script>alert(1)</script>` would otherwise
  * close the tag it sits in.
+ *
+ * @api Used by NovaMotion Pro; keep the signature (a change is a breaking change, announced in the changelog).
  */
 final class Json {
 

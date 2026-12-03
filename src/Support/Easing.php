@@ -19,6 +19,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * The easing names and the CSS curves behind them.
+ *
+ * @api Used by NovaMotion Pro; keep the signature (a change is a breaking change, announced in the changelog).
  */
 final class Easing {
 

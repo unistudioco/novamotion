@@ -23,6 +23,10 @@ defined( 'ABSPATH' ) || exit;
  * Every script is an ES module (`type="module"`): module scripts run after the
  * document is parsed, in order, so an extension that depends on a handle
  * (NovaMotion Pro on `novamotion-frontend`) runs after it.
+ *
+ * Not an extension API: it reads NovaMotion's own Vite manifest and handle
+ * prefix. NovaMotion Pro registers its bundle with its own copy of this
+ * pattern, depending on the handles above.
  */
 final class Assets {
 

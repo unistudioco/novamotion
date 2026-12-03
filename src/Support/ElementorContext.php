@@ -15,6 +15,8 @@ defined( 'ABSPATH' ) || exit;
  * Single source of truth for "are we rendering inside the Elementor editor
  * canvas iframe" checks (the edited document AND templates a theme or another
  * plugin injects, previewed on another document's canvas).
+ *
+ * @api Used by NovaMotion Pro; keep the signature (a change is a breaking change, announced in the changelog).
  */
 final class ElementorContext {
 
