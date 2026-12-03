@@ -15,6 +15,9 @@
  *   novaMotion.engine.init()           start every motion on the page
  *   novaMotion.engine.initScoped( el ) / destroyScoped( el )   one subtree
  *   novaMotion.engine.initCopy( copy, original )               a carousel's copy
+ *   novaMotion.engine.helpers          frozen: the engine's own building blocks, so an
+ *                                      extension's runtime reuses them instead of
+ *                                      copying them (see `helpers` below)
  *   novaMotion.timelines.extend( extension )   add to every Timeline
  *                                      (child kinds, row extras, triggers…:
  *                                      engine/timelines.js)
@@ -53,6 +56,41 @@
 import * as kit from './kit/index.js';
 import { registerType, typeNames, initMotionEngine, initMotionEngineScoped, destroyMotionEngineScoped, initMotionEngineCopy } from './engine/index.js';
 import { extendTimelines } from './engine/timelines.js';
+import { queryScoped, queryAll, queryOne, closestOne, eachSafely, resolveTarget, splitTarget, outsideCopies, killTransition } from './engine/dom.js';
+import { entranceParams, clearPose, handBackNone, splitVars, RENAME } from './engine/props.js';
+import { parseMotionAttr, parseModuleAttr } from './engine/dsl.js';
+import { createPlayer } from './engine/player.js';
+import { ENTRANCE_SELECTOR } from './engine/entrances.js';
+
+/**
+ * The engine's building blocks, for an extension's own runtimes (NovaMotion
+ * Pro's scroll scenes, clips, Animation Out…). A separate bundle cannot import
+ * NovaMotion's modules, and copying them would let the two drift, so these are
+ * part of the contract: kept across versions, a change announced in the
+ * changelog. Frozen, so no extension can swap one out under another.
+ *
+ *   dom        queryScoped( root, sel ), queryAll / queryOne / closestOne (a bad
+ *              selector matches nothing and warns once), eachSafely( nodes,
+ *              label, start, rescue ), resolveTarget( el, config, isSplit ),
+ *              splitTarget( el ), outsideCopies( root ), killTransition( el )
+ *   props      entranceParams( config, el ), clearPose( targets ),
+ *              handBackNone( params, targets ), splitVars( vars ), RENAME
+ *   dsl        parseMotionAttr( str ), parseModuleAttr( str )
+ *   player     createPlayer( { settles } )
+ *   entrances  ENTRANCE_SELECTOR
+ *   velocity() resolves to { speed, onSpeed }: the page's scroll speed. A
+ *              loader, not the module, because Velocity Skew's code is fetched
+ *              only on pages that use it; this is the same module, so an
+ *              extension and Velocity Skew share one speed reader.
+ */
+const helpers = Object.freeze( {
+	dom: Object.freeze( { queryScoped, queryAll, queryOne, closestOne, eachSafely, resolveTarget, splitTarget, outsideCopies, killTransition } ),
+	props: Object.freeze( { entranceParams, clearPose, handBackNone, splitVars, RENAME } ),
+	dsl: Object.freeze( { parseMotionAttr, parseModuleAttr } ),
+	player: Object.freeze( { createPlayer } ),
+	entrances: Object.freeze( { ENTRANCE_SELECTOR } ),
+	velocity: () => import( './engine/velocity.js' ).then( ( { speed, onSpeed } ) => ( { speed, onSpeed } ) ),
+} );
 
 const listeners = new Map();
 
@@ -106,6 +144,7 @@ export const novaMotion = Object.assign( existing, {
 		},
 		destroyScoped: destroyMotionEngineScoped,
 		initCopy: initMotionEngineCopy,
+		helpers,
 	},
 	timelines: {
 		extend: extendTimelines,

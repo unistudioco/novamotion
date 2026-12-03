@@ -15,13 +15,13 @@ import { ease, stagger as kitStagger } from '../kit/index.js';
 const TIMING = new Set( [ 'duration', 'ease', 'delay', 'stagger', 'staggerFrom', 'staggerEase', 'repeat', 'yoyo', 'repeatDelay', 'lazy', 'immediateRender', 'overwrite', 'clearProps', 'onComplete', 'onStart', 'onUpdate', 'paused' ] );
 
 /** Pose names from the attribute language → the kit's names. */
-export const RENAME = {
+export const RENAME = Object.freeze( {
     rotation: 'rotate',
     rotationX: 'rotateX',
     rotationY: 'rotateY',
     rotationZ: 'rotateZ',
     transformPerspective: 'perspective',
-};
+} );
 
 /** Stagger origins: the attribute language → the kit's. */
 const STAGGER_FROM = { start: 'first', center: 'center', edges: 'center', end: 'last', random: 'random' };
