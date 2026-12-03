@@ -30,12 +30,18 @@
  *   novaMotion.canvas.flush()       re-init what waits out the debounce, now
  *   novaMotion.canvas.rebuild( el ) an edit shown now, its Timeline rebuilt
  *
+ * The conflict rules (`novaMotion.conflicts.register`) and the effect values
+ * functions (`novaMotion.conflicts.effectValues`, the twin of
+ * `novamotion_effect_values`) are registered once, in the editor's window; the
+ * canvas reads them from there (canvas/bridge.js), so the canvas and the
+ * conflicts explainer agree.
+ *
  * From the editor's window: document.getElementById( 'elementor-preview-iframe' )
  * .contentWindow.novaMotion.canvas.
  */
 import { attributes } from './attributes/build.js';
 import { displaySettings } from './attributes/settings.js';
-import { apply, extend, mediaQuery, mediaQueries, rules } from './canvas/bridge.js';
+import { apply, effectValues, extend, mediaQuery, mediaQueries, rules } from './canvas/bridge.js';
 import { flush, preview, rebuildNow, startDriver } from './canvas/driver.js';
 
 const novaMotion = window.novaMotion || ( window.novaMotion = {} );
@@ -45,7 +51,7 @@ novaMotion.canvas = Object.assign( novaMotion.canvas || {}, {
 	mediaQuery,
 	attributes: ( settings, { container = false } = {} ) => {
 		const { vocab, mobileQuery } = novaMotion.config?.canvas || {};
-		return attributes( settings, { vocab, container, mobileQuery, rules: rules(), mediaQueries: mediaQueries() } );
+		return attributes( settings, { vocab, container, mobileQuery, rules: rules(), effectValues: effectValues(), mediaQueries: mediaQueries() } );
 	},
 	settings: ( container ) => displaySettings( container ),
 	preview,

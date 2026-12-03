@@ -59,6 +59,19 @@ export function rules() {
 	}
 }
 
+/**
+ * The extensions' effect values functions, the twin of `novamotion_effect_values`:
+ * registered once, in the editor's window (`novaMotion.conflicts.effectValues`),
+ * so the canvas and the conflicts explainer read the same ones.
+ */
+export function effectValues() {
+	try {
+		return window.top?.novaMotion?.conflicts?.effectValueHooks?.() || [];
+	} catch ( e ) {
+		return [];
+	}
+}
+
 /** The container Elementor keeps for a canvas element, or null. */
 export function containerOf( el ) {
 	const id = el?.getAttribute?.( 'data-id' );
@@ -129,7 +142,7 @@ export function canvasAttributes( container, over ) {
 	const { vocab, mobileQuery } = config();
 	if ( ! s || ! vocab ) return null;
 
-	const attrs = attributes( s, { vocab, container: isContainer( container ), canvas: true, mobileQuery, rules: rules(), mediaQueries: mediaQueries() } );
+	const attrs = attributes( s, { vocab, container: isContainer( container ), canvas: true, mobileQuery, rules: rules(), effectValues: effectValues(), mediaQueries: mediaQueries() } );
 
 	extensions.forEach( ( fn ) => {
 		try {

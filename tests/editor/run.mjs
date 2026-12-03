@@ -1441,6 +1441,60 @@ test( 'Canvas media query hooks (novaMotion.canvas.mediaQuery, N-07): every medi
 	for ( let i = errors.length - 1; i >= 0; i-- ) if ( errors[ i ].includes( 'a canvas media query hook failed' ) ) errors.splice( i, 1 );
 } );
 
+test( 'Effect values hooks (novaMotion.conflicts.effectValues, N-09): the canvas attributes and the conflict explainer both read them; removing one goes back', async () => {
+	// A fade does not move x; Sticky pins the element, so it only matters once x is there.
+	const fade = { nm_type: 'reveal', nm_effect: 'fade', nm_interaction: 'hover', nm_interaction_effect: 'grow' };
+	await setSettings( PLAIN, { ...fade, nm_sticky: 'yes' } );
+	const told = () => page.evaluate( ( i ) => JSON.stringify( window.novaMotion.conflicts.explain( elementor.getContainer( i ) ).warnings.entrance ), PLAIN );
+	const toldWhen = async ( want, what ) => {
+		for ( let i = 0; i < 60; i++ ) {
+			const t = await told();
+			if ( want === /horizontal position/.test( t ) ) return t;
+			await pause( 100 );
+		}
+		throw new Fail( 'timed out waiting for ' + what );
+	};
+	const canvas = ( sticky ) => inCanvas( `
+		const attrs = w.novaMotion.canvas.attributes( { nm_type: 'reveal', nm_effect: 'fade', nm_interaction: 'hover', nm_interaction_effect: 'grow', nm_sticky: a ? 'yes' : '' } );
+		return { motion: attrs[ 'data-nm-motion' ] || '', anim: attrs[ 'data-nm-trigger-anim' ] || '' };
+	`, sticky );
+
+	const before = { told: await told(), plain: await canvas( false ) };
+	ok( ! /horizontal position/.test( before.told ), 'before: a pin skips nothing of a fade: ' + before.told );
+	ok( ! /x:/.test( before.plain.motion ), 'before: no x in the canvas attribute: ' + before.plain.motion );
+
+	const seen = await page.evaluate( () => {
+		window.__effectSeen = [];
+		window.__effectOff = [
+			window.novaMotion.conflicts.effectValues( ( values, layer, settings ) => {
+				window.__effectSeen.push( [ layer, settings.nm_effect ] );
+				return 'entrance' === layer ? { ...values, x: 123 } : { ...values, y: 'bad', unknown: 5 };
+			} ),
+			window.novaMotion.conflicts.effectValues( () => { throw new Error( 'boom' ); } ),
+		];
+		return window.novaMotion.conflicts.effectValueHooks().length;
+	} );
+	eq( seen, 2, 'both functions are registered in the editor window' );
+
+	const hooked = { told: await toldWhen( true, 'the explainer to see x as moved' ), plain: await canvas( false ) };
+	ok( /x: 123/.test( hooked.plain.motion ), 'the canvas attribute carries x 123 (read through window.top): ' + hooked.plain.motion );
+	ok( ! /y:/.test( hooked.plain.anim ) && /scale: 1.05/.test( hooked.plain.anim ), 'a wrong kind of value falls back to the preset’s, an unknown field is dropped: ' + hooked.plain.anim );
+	ok( await page.evaluate( () => window.__effectSeen.some( ( [ l, e ] ) => 'entrance' === l && 'fade' === e ) && window.__effectSeen.some( ( [ l ] ) => 'interaction' === l ) ), 'a function is told the layer and the settings' );
+
+	await page.evaluate( () => { window.__effectOff.forEach( ( off ) => off() ); } );
+	eq( await page.evaluate( () => window.novaMotion.conflicts.effectValueHooks().length ), 0, 'unregistered' );
+	const after = { told: await toldWhen( false, 'the explainer back to the preset' ), plain: await canvas( false ) };
+	eq( after, before, 'removed: the explainer and the canvas are back to the preset' );
+
+	// The throwing function is skipped and reported (the values stay as they were):
+	// those console errors are this test's, not a failure of the page.
+	const reported = errors.filter( ( e ) => e.includes( 'an effect values hook failed' ) );
+	ok( reported.length >= 1, 'the throwing function is reported' );
+	for ( let i = errors.length - 1; i >= 0; i-- ) if ( errors[ i ].includes( 'an effect values hook failed' ) ) errors.splice( i, 1 );
+
+	await setSettings( PLAIN, { nm_type: '', nm_effect: 'fade-up', nm_interaction: '', nm_interaction_effect: 'grow', nm_sticky: '' } );
+} );
+
 // ── Parity: the canvas writes what PHP writes ───────────────────────────────
 
 const P = ( n ) => 'c' + String( n ).padStart( 6, '0' );

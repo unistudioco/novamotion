@@ -24,6 +24,16 @@
  *       a layer of an extension's own: the JavaScript twin of the
  *       `novamotion_conflict_rules` filter. The canvas reads the same rules
  *       (canvas/bridge.js), so register once, in the editor's window.
+ *   effectValues( ( values, layer, settings ) => values )
+ *       the values of an element's Entrance ('entrance') or Hover/Click
+ *       ('interaction') effect, for an extension that lets the buyer adjust
+ *       them: the JavaScript twin of the `novamotion_effect_values` filter.
+ *       Return the whole set (the Vocabulary fields: opacity, x, y, scale,
+ *       rotate, rotate_x, rotate_y, skew_x, skew_y, blur, clip, origin_x,
+ *       origin_y); a field that is unknown or the wrong kind keeps the
+ *       preset's value. The canvas reads the same functions
+ *       (canvas/bridge.js), so register once, in the editor's window.
+ *       Returns a function that removes it again.
  *   warn( ( settings, resolved, isContainer ) => ( { entrance: [], interaction: [], scroll: [] } ) )
  *       lines of its own; a line is plain text, or { template, args } with
  *       `%1$s`-style placeholders whose args are shown in bold
@@ -31,6 +41,7 @@
  *       mark a tab as in use
  *   label( layer, name )   the name a layer is called by in the lines
  *   rules()                the registered rules
+ *   effectValueHooks()     the registered effect values functions
  *   explain( container )   { warnings, inUse } for an element
  *
  * Rewritten from ns-framework assets/dist/js/motion-panel.js (@62ac893),
@@ -48,6 +59,7 @@ import { displaySettings, isContainer as containerIs } from '../attributes/setti
 const TABS = [ 'entrance', 'interaction', 'scroll' ];
 
 const rules = [];
+const effectHooks = [];
 const warners = [];
 const users = [];
 const labels = {};
@@ -130,10 +142,10 @@ function skipInfo( v, s, r ) {
 		magnet: Object.values( v.mouse.magnet || {} ),
 		track: Object.values( v.mouse.track || {} ),
 		tilt: Object.values( v.mouse.tilt || {} ),
-		interaction: props( v, interactionValues( v, s ) ),
+		interaction: props( v, interactionValues( v, s, effectHooks ) ),
 		scroll_fx: scrollFxProps( v, s ),
 		loop: loopProps( v, s ),
-		entrance: entranceProps( v, s ),
+		entrance: entranceProps( v, s, effectHooks ),
 	};
 	const out = {};
 	Object.keys( r.skip || {} ).forEach( ( layer ) => {
@@ -151,7 +163,7 @@ function skipInfo( v, s, r ) {
 
 /** Every line, by tab — the free rule's, then the extensions'. */
 function warningsFor( v, s, container ) {
-	const r = resolve( v, s, container, rules );
+	const r = resolve( v, s, container, rules, effectHooks );
 	const skip = skipInfo( v, s, r );
 	const out = { entrance: [], interaction: [], scroll: [] };
 	const pinBy = r.pin ? layerName( r.pin ) : '';
@@ -363,6 +375,16 @@ export const conflictsApi = {
 		if ( isFn( fn ) ) rules.push( fn );
 		schedule();
 	},
+	effectValues( fn ) {
+		if ( ! isFn( fn ) ) return () => {};
+		effectHooks.push( fn );
+		schedule();
+		return () => {
+			const at = effectHooks.indexOf( fn );
+			if ( at > -1 ) effectHooks.splice( at, 1 );
+			schedule();
+		};
+	},
 	warn( fn ) {
 		if ( isFn( fn ) ) warners.push( fn );
 		schedule();
@@ -375,5 +397,6 @@ export const conflictsApi = {
 		if ( layer && name ) labels[ String( layer ) ] = String( name );
 	},
 	rules: () => rules.slice(),
+	effectValueHooks: () => effectHooks.slice(),
 	explain,
 };

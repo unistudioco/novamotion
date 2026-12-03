@@ -12,7 +12,8 @@
  *   novaMotion.clipboard  copy / paste / remove effects: has, copy, paste,
  *                         reset, targets, typeHasMotion
  *   novaMotion.conflicts  the conflicts explainer's extension points:
- *                         register, warn, inUse, label, rules, explain
+ *                         register, effectValues, warn, inUse, label, rules,
+ *                         effectValueHooks, explain
  *                         (editor/conflicts.js)
  *   novaMotion.dock       the Timeline dock: open, close, refresh, play and
  *                         seek, and its extension points registerPart,

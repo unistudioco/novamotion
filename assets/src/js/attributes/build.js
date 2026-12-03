@@ -45,8 +45,8 @@ const lostOf = ( resolved, layer ) => {
 // ── Entrance tab ────────────────────────────────────────────────────────────
 
 /** EntranceTab::entrance_vars(). */
-function entranceVars( vocab, s, resolved ) {
-	const state = motionVars( vocab, entranceValues( vocab, s ) );
+function entranceVars( vocab, s, resolved, effects ) {
+	const state = motionVars( vocab, entranceValues( vocab, s, effects ) );
 	const lost = lostOf( resolved, 'entrance' );
 	without( state.vars, lost );
 	without( state.to, lost );
@@ -60,10 +60,10 @@ function entranceEase( vocab, s ) {
 }
 
 /** EntranceTab::reveal_value(). */
-function revealValue( vocab, s, resolved, isSplit, canvas ) {
+function revealValue( vocab, s, resolved, isSplit, canvas, effects ) {
 	if ( 'none' === toText( s.nm_effect ?? 'fade-up' ) ) return '';
 
-	const state = entranceVars( vocab, s, resolved );
+	const state = entranceVars( vocab, s, resolved, effects );
 	const parts = [ 'from: ' + literal( state.vars ) ];
 
 	if ( Object.keys( state.to ).length ) parts.push( 'to: ' + literal( state.to ) );
@@ -211,7 +211,7 @@ function loopValue( vocab, s, resolved, canvas ) {
 }
 
 /** EntranceTab::apply(). */
-function entranceTab( vocab, s, resolved, media, canvas ) {
+function entranceTab( vocab, s, resolved, media, canvas, effects ) {
 	const attrs = {};
 	const type = toText( s.nm_type ?? '' );
 	const starts = toText( s.nm_starts ?? 'view' );
@@ -219,7 +219,7 @@ function entranceTab( vocab, s, resolved, media, canvas ) {
 	if ( [ 'reveal', 'split' ].includes( type ) ) {
 		// An item start is played by the extension's host, which writes its own attributes.
 		if ( 'stage' !== starts ) {
-			const value = revealValue( vocab, s, resolved, 'split' === type, canvas );
+			const value = revealValue( vocab, s, resolved, 'split' === type, canvas, effects );
 			if ( '' !== value ) attrs[ 'split' === type ? 'data-nm-split' : 'data-nm-motion' ] = withMedia( value, media );
 		}
 	} else if ( 'timeline' === type ) {
@@ -246,8 +246,8 @@ function drawTab( vocab, s, media ) {
 // ── Interaction tab ─────────────────────────────────────────────────────────
 
 /** InteractionTab::interaction_value(). */
-function interactionValue( vocab, s, resolved ) {
-	const vars = motionVars( vocab, interactionValues( vocab, s ) ).vars;
+function interactionValue( vocab, s, resolved, effects ) {
+	const vars = motionVars( vocab, interactionValues( vocab, s, effects ) ).vars;
 
 	// Hidden until triggered: the end state is fully visible.
 	if ( 'yes' === ( s.nm_interaction_hidden ?? '' ) ) vars.opacity = 1;
@@ -307,12 +307,12 @@ function mouseValue( s, resolved ) {
 }
 
 /** InteractionTab::apply(). */
-function interactionTab( vocab, s, resolved, media ) {
+function interactionTab( vocab, s, resolved, media, effects ) {
 	const attrs = {};
 	const type = toText( s.nm_interaction ?? '' );
 
 	if ( [ 'hover', 'click' ].includes( type ) ) {
-		const value = interactionValue( vocab, s, resolved );
+		const value = interactionValue( vocab, s, resolved, effects );
 
 		if ( '' !== value ) {
 			attrs[ 'data-nm-trigger' ] = type;
@@ -425,23 +425,26 @@ function mediaQuery( s, mobileQuery, mediaQueries ) {
  * @param {boolean} [options.canvas]      The editor canvas's version (see above).
  * @param {string}  [options.mobileQuery] Module::mobile_query(): what "Turn off on mobile" runs under.
  * @param {Function[]} [options.rules]    Extensions' conflict rules.
+ * @param {Function[]} [options.effectValues] Extensions' effect values functions, in
+ *                                       order: fn( values, layer, settings ) → values
+ *                                       (the twin of `novamotion_effect_values`).
  * @param {Function[]} [options.mediaQueries] The canvas twins of the
  *                                       `novamotion_media_query` filter, in order:
  *                                       fn( query, settings ) → the query to use.
  * @return {Record<string, string>}
  */
-export function attributes( s, { vocab, container = false, canvas = false, mobileQuery = '', rules = [], mediaQueries = [] } = {} ) {
+export function attributes( s, { vocab, container = false, canvas = false, mobileQuery = '', rules = [], effectValues = [], mediaQueries = [] } = {} ) {
 	if ( ! vocab || ! s || 'object' !== typeof s ) return {};
 
-	const resolved = resolve( vocab, s, container, rules );
+	const resolved = resolve( vocab, s, container, rules, effectValues );
 	const media = mediaQuery( s, mobileQuery, mediaQueries );
 	// Module::previews(): the page always plays; the canvas while Live Preview is on.
 	const preview = ! canvas || 'yes' === ( s.nm_editor_preview ?? 'yes' );
 
 	return {
-		...( preview ? entranceTab( vocab, s, resolved, media, canvas ) : {} ),
+		...( preview ? entranceTab( vocab, s, resolved, media, canvas, effectValues ) : {} ),
 		...( preview ? drawTab( vocab, s, media ) : {} ),
-		...( preview ? interactionTab( vocab, s, resolved, media ) : {} ),
+		...( preview ? interactionTab( vocab, s, resolved, media, effectValues ) : {} ),
 		...scrollTab( vocab, s, resolved, media, preview ),
 	};
 }

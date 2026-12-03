@@ -196,7 +196,7 @@ final class Conflicts {
 	public static function interaction_values( array $settings ): array {
 		$effect = (string) ( $settings['nm_interaction_effect'] ?? 'grow' );
 
-		return array_merge( Vocabulary::NEUTRAL, Vocabulary::interaction( $effect ) );
+		return self::effect_values( array_merge( Vocabulary::NEUTRAL, Vocabulary::interaction( $effect ) ), 'interaction', $settings );
 	}
 
 	/**
@@ -208,7 +208,72 @@ final class Conflicts {
 	public static function entrance_values( array $settings ): array {
 		$effect = (string) ( $settings['nm_effect'] ?? 'fade-up' );
 
-		return Vocabulary::base( $effect );
+		return self::effect_values( Vocabulary::base( $effect ), 'entrance', $settings );
+	}
+
+	/**
+	 * An effect's values after extensions have had their say.
+	 *
+	 * Every Entrance and Hover/Click value passes through here, so the page's
+	 * attributes, the conflict rule and the canvas all read the same numbers:
+	 * an extension that changes them changes all three at once, and nothing
+	 * has to rewrite an attribute afterwards. The editor's twin is
+	 * `novaMotion.conflicts.effectValues()` (attributes/conflicts.js).
+	 *
+	 * @param array<string, int|float|string> $values   The preset's values.
+	 * @param string                          $layer    'entrance' or 'interaction'.
+	 * @param array<string, mixed>            $settings Element display settings.
+	 * @return array<string, int|float|string>
+	 */
+	private static function effect_values( array $values, string $layer, array $settings ): array {
+		/**
+		 * The resolved values of an element's Entrance or Hover/Click effect —
+		 * the effect's preset, as Vocabulary fields (opacity, x, y, scale,
+		 * rotate, rotate_x, rotate_y, skew_x, skew_y, blur, clip, origin_x,
+		 * origin_y). An extension that lets the buyer adjust an effect (NovaMotion
+		 * Pro's Customize) lays those values over the preset here.
+		 *
+		 * Return the whole set. Only the vocabulary's fields count, and only with
+		 * the right kind of value: a number for opacity, positions, scale,
+		 * rotations, skews and blur, text for clip and the two origins. A field
+		 * that is missing, unknown or the wrong kind keeps the preset's value; a
+		 * result that is not an array leaves the preset as it is.
+		 *
+		 * @param array<string, int|float|string> $values   The preset's values.
+		 * @param string                          $layer    'entrance' or 'interaction'.
+		 * @param array<string, mixed>            $settings The element's display settings.
+		 */
+		return self::checked_values( apply_filters( 'novamotion_effect_values', $values, $layer, $settings ), $values );
+	}
+
+	/**
+	 * The filtered values, field by field: each is kept only when it is a
+	 * vocabulary field of the right kind — an extension's mistake falls back
+	 * to the preset's value for that field, as checked() does for the rule.
+	 *
+	 * @param mixed                           $filtered What the filter returned.
+	 * @param array<string, int|float|string> $values   The preset's values.
+	 * @return array<string, int|float|string>
+	 */
+	private static function checked_values( mixed $filtered, array $values ): array {
+		if ( ! is_array( $filtered ) ) {
+			return $values;
+		}
+
+		$checked = array();
+
+		foreach ( $values as $field => $preset ) {
+			$value = $filtered[ $field ] ?? null;
+
+			// Text fields stay text; every other field is a finite number.
+			$fits = is_string( Vocabulary::NEUTRAL[ $field ] ?? null )
+				? is_string( $value )
+				: ( is_int( $value ) || ( is_float( $value ) && is_finite( $value ) ) );
+
+			$checked[ $field ] = $fits ? $value : $preset;
+		}
+
+		return $checked;
 	}
 
 	/**
