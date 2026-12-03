@@ -188,6 +188,12 @@ final class Mapper {
 			case 'off':
 				return is_string( $setting ) ? self::parse_off( $setting ) : null;
 
+			case 'list':
+				if ( '' === $setting || null === $setting ) {
+					return array();
+				}
+				return is_array( $setting ) ? array_values( $setting ) : null;
+
 			case 'json':
 				if ( '' === $setting || null === $setting ) {
 					return null;

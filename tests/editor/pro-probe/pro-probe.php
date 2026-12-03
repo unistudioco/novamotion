@@ -30,6 +30,15 @@ add_action(
 					'render_type' => 'none',
 				)
 			);
+			// Apply On's devices (what `nm_devices` will be): an array of strings, a Spec `list`.
+			$element->add_control(
+				'nm_devices',
+				array(
+					'type'        => \Elementor\Controls_Manager::HIDDEN,
+					'default'     => array(),
+					'render_type' => 'none',
+				)
+			);
 			return;
 		}
 		if ( 'scroll' !== $tab ) {
@@ -75,8 +84,9 @@ add_action(
 
 /**
  * Its parts in the Motion Spec (novamotion_spec_schema): the Scroll-tab
- * effect, and a child-level part with a cleaner of its own — tracks are a
- * list of [ seconds, value ] pairs, nothing else survives.
+ * effect, a child-level part with a cleaner of its own — tracks are a
+ * list of [ seconds, value ] pairs, nothing else survives — and `devices`, a
+ * `list` of the three device names.
  */
 add_filter(
 	'novamotion_spec_schema',
@@ -113,6 +123,12 @@ add_filter(
 				}
 				return $out;
 			},
+		);
+		$fields['devices']         = array(
+			'key'     => 'nm_devices',
+			'type'    => 'list',
+			'options' => array( 'desktop', 'tablet', 'mobile' ),
+			'pro'     => true,
 		);
 		return $fields;
 	}

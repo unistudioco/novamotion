@@ -9,7 +9,7 @@
  */
 
 const RESERVED = [ 'spec', 'element', 'children' ];
-const BASES = [ 'enum', 'number', 'int', 'bool', 'selector', 'text', 'color', 'slider', 'position', 'markers', 'off', 'json', 'effects' ];
+const BASES = [ 'enum', 'number', 'int', 'bool', 'selector', 'text', 'color', 'slider', 'position', 'markers', 'off', 'json', 'effects', 'list' ];
 const extra = new Map();
 
 const config = () => window.novaMotion?.config?.spec || {};
@@ -42,6 +42,8 @@ export const field = ( path ) => fields().get( path ) || null;
  *
  * @param {string} path  Dotted words, not under spec / element / children.
  * @param {Object} def   { key, type, base?, default?, min?, max?, options?: [ { value, label } ], pro?, clean?( value, field ) }
+ *                       A `list` names its choices as `options: [ 'desktop', 'tablet' ]`, strings, at least one.
+ *                       They are kept the way PHP prints an enum's: [ { value, label } ].
  * @return {boolean} Whether it was added.
  */
 export function register( path, def ) {
@@ -50,8 +52,16 @@ export function register( path, def ) {
 	const base = BASES.includes( def.type ) ? def.type : def.base;
 	if ( ! BASES.includes( base ) || [ 'position', 'effects' ].includes( base ) ) return false;
 	if ( fields().has( path ) && ! extra.has( path ) ) return false;
-	const d = undefined === def.default ? '' : def.default;
-	extra.set( path, Object.assign( { setting_default: d, on: 'yes' }, def, { path, base, default: '' === d ? null : d, pro: !! def.pro } ) );
+	let options = def.options;
+	let d = undefined === def.default ? '' : def.default;
+	if ( 'list' === base ) {
+		// Fields::checked(): a list has no control to read its choices from, so it names them.
+		if ( ! Array.isArray( options ) || ! options.length || options.some( ( o ) => 'string' !== typeof o || '' === o ) ) return false;
+		options = [ ...new Set( options ) ].map( ( value ) => ( { value, label: value } ) );
+		// Whatever the control calls its default, a list's is a list.
+		if ( ! Array.isArray( d ) ) d = [];
+	}
+	extra.set( path, Object.assign( { setting_default: d, on: 'yes' }, def, { path, base, default: '' === d ? null : d, pro: !! def.pro }, undefined === options ? {} : { options } ) );
 	return true;
 }
 

@@ -8,7 +8,7 @@
  * - A popover's toggle (Stagger) is a row that opens its controls.
  * - An easing is a list with a curve button (the easing view).
  * - What the panel does not edit itself is a row that shows the control in
- *   Elementor's panel.
+ *   Elementor's panel; a hidden control has no row at all.
  * - A row type registered with the panel (registry.js registerField) draws
  *   its row its own way.
  *
@@ -182,6 +182,11 @@ function row( container, name ) {
 		const own = ext.row( container, name, control );
 		return own ? Object.assign( base, own, { type: ext.type || own.type } ) : null;
 	}
+
+	// A hidden control (Elementor's HIDDEN) holds data and has no field to
+	// edit, in Elementor's panel either, so its row would be a link to nothing.
+	// An extension that gave it a row type of its own was served above.
+	if ( 'hidden' === control.type ) return null;
 
 	if ( 'popover_toggle' === control.type ) {
 		return Object.assign( base, { type: 'popover', on: !! get( container, name ), children: popoverChildren( controls, name ) } );

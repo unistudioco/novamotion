@@ -2978,9 +2978,11 @@ test( 'Spec: describe() lists every free effect, easing, loop and field from PHP
 	const f = Object.fromEntries( d.fields.map( ( x ) => [ x.path, x ] ) );
 	eq( [ f[ 'entrance.duration' ].min, f[ 'entrance.duration' ].max, f[ 'entrance.duration' ].default ], [ 0.1, 5, 0.8 ], 'limits from the control' );
 	eq( f[ 'timeline.trigger' ].options.map( ( o ) => o.value ), [ 'autoplay', 'visible' ], 'the free triggers' );
-	ok( d.fields.filter( ( x ) => x.key.startsWith( 'nm_probe' ) ).every( ( x ) => x.pro ), 'the probe’s parts are marked Pro' );
-	ok( d.fields.filter( ( x ) => ! x.key.startsWith( 'nm_probe' ) ).every( ( x ) => ! x.pro ), 'free fields are not' );
-	eq( d.pro, [ 'probe.on', 'probe.amount', 'probe.mode', 'entrance.tracks' ], 'the Pro list' );
+	const probes = ( x ) => x.key.startsWith( 'nm_probe' ) || 'nm_devices' === x.key;
+	ok( d.fields.filter( probes ).every( ( x ) => x.pro ), 'the probe’s parts are marked Pro' );
+	ok( d.fields.filter( ( x ) => ! probes( x ) ).every( ( x ) => ! x.pro ), 'free fields are not' );
+	eq( d.pro, [ 'probe.on', 'probe.amount', 'probe.mode', 'entrance.tracks', 'devices' ], 'the Pro list' );
+	eq( [ f.devices.base, f.devices.default, f.devices.options ], [ 'list', [], [ 'desktop', 'tablet', 'mobile' ].map( ( value ) => ( { value, label: value } ) ) ], 'a list: its base, an empty default, and its options like an enum’s' );
 	eq( f[ 'entrance.tracks' ].type, 'probe-tracks', 'a part with a type of its own' );
 	const registered = await spec( 'const r = s.register( "probe.note", { key: "nm_probe_note", type: "text", pro: true } ); return [ r, s.register( "entrance.type", { key: "nm_x", type: "text" } ), s.describe().pro.includes( "probe.note" ) ];' );
 	eq( registered, [ true, false, true ], 'a part claimed from JavaScript is listed; a free path cannot be taken' );
@@ -3056,6 +3058,7 @@ test( 'Spec: PHP and JS validate alike — the same Spec, cleaned the same, the 
 		scroll: { sticky: { on: true, offset: -10, z_index: '12' }, effects: [ { type: 'scale', dir: 'sideways', speed: 99, range: [ 80, 20 ] }, { type: 'y' }, { type: 'y', dir: 'down' }, { type: 'spin' }, { type: 'fade', dir: 'in-out', speed: '2.5', range: [ 10.4, 140 ] }, 'x' ], relative: 'moon' },
 		draw: { on: true, start: 'scrub', dir: 'in-out', duration: 99, delay: '0.5', ease: 'smooth', stagger: -1, fill: 'fade', once: false, target: '<b>x</b>.logo   path; "a" ' + 'z'.repeat( 150 ) },
 		off: { loop: 'yes', 'bad kind': 'x' },
+		devices: [ 'mobile', 'nope', 'desktop', 'mobile', 7, [ 'x' ], null ],
 		preview: false,
 		nope: { deep: 1 },
 		children: [ { element: 'ok1', entrance: { at: 0.333 } }, { entrance: {} }, 'x' ],
@@ -3066,13 +3069,87 @@ test( 'Spec: PHP and JS validate alike — the same Spec, cleaned the same, the 
 	eq( js.issues.map( ( i ) => i.path + ':' + i.code ).sort(), php.issues.map( ( i ) => i.path + ':' + i.code ).sort(), 'the same issues' );
 	eq( js.ok && php.ok, true, 'both read it' );
 	ok( js.issues.length > 15, 'and there are many: ' + js.issues.length );
+	eq( js.spec.devices, [ 'desktop', 'mobile' ], 'a list: the allowed strings, each once, in the options order (the same in PHP, above)' );
+
+	// A list that is not a list, and the lists that are fine, are told alike by both.
+	for ( const devices of [ 'desktop', 3, true, { a: 'desktop' }, [], [ 'tablet', 'desktop' ], [ 'desktop', 'tablet', 'mobile' ] ] ) {
+		const one = { spec: 1, devices };
+		const a = await spec( 'return s.validate( a );', one );
+		const b = phpSpec( 'validate', one );
+		eq( [ ordered( a.spec ), a.issues.map( ( i ) => i.path + ':' + i.code ) ], [ ordered( b.spec ), b.issues.map( ( i ) => i.path + ':' + i.code ) ], 'a list, PHP and JS alike: ' + JSON.stringify( devices ) );
+	}
 
 	// Read the same: an element's settings as PHP and JavaScript see them.
-	await setSettings( HEAD, { nm_position: '+=0.2', nm_loop_on: 'yes', nm_loop_amount: { unit: 'px', size: 3, sizes: [] }, nm_off: 'sticky:yes', nm_timeline_markers: '[{"t":1,"name":"M"}]', nm_mouse_tilt_glare: '', nm_scroll_fx: 'yes', nm_sfx_y: 'yes', nm_sfx_y_speed: 7, nm_sfx_fade: 'yes', nm_sfx_fade_dir: 'out-in', nm_sfx_fade_from: 15, nm_sfx_relative: 'page', nm_draw: 'yes', nm_draw_dir: 'out', nm_draw_duration: 2.5, nm_draw_stagger: 0.1, nm_draw_once: '', nm_draw_target: '.a path' } );
+	await setSettings( HEAD, { nm_position: '+=0.2', nm_loop_on: 'yes', nm_loop_amount: { unit: 'px', size: 3, sizes: [] }, nm_off: 'sticky:yes', nm_timeline_markers: '[{"t":1,"name":"M"}]', nm_mouse_tilt_glare: '', nm_scroll_fx: 'yes', nm_sfx_y: 'yes', nm_sfx_y_speed: 7, nm_sfx_fade: 'yes', nm_sfx_fade_dir: 'out-in', nm_sfx_fade_from: 15, nm_sfx_relative: 'page', nm_draw: 'yes', nm_draw_dir: 'out', nm_draw_duration: 2.5, nm_draw_stagger: 0.1, nm_draw_once: '', nm_draw_target: '.a path', nm_devices: [ 'mobile', 'desktop', 'gone' ] } );
 	const settings = await page.evaluate( ( i ) => elementor.getContainer( i ).settings.toJSON( { remove: [ 'default' ] } ), HEAD );
 	const jsRead = await spec( 'return s.read( a );', HEAD );
 	delete jsRead.element;
 	eq( ordered( jsRead ), ordered( phpSpec( 'from_settings', settings ) ), 'the same Spec from the same settings' );
+} );
+
+test( 'Panel rows: a hidden control gets no row — not even the "Edit in the panel" link — while a control Elementor shows still does', async () => {
+	await openPanel( PLAIN );
+	const names = () => panel( 'return d.sharedRows.map( ( r ) => [ r.name, r.type ] );' );
+	const before = await names();
+	ok( before.length > 0 && before.every( ( [ , type ] ) => 'panel' !== type ), 'the shared rows as they are: ' + JSON.stringify( before ) );
+	const kept = await page.evaluate( () => window.novaMotion.panel.sharedRows() );
+	try {
+		// nm_probe_tracks and nm_devices are HIDDEN controls (the probe's); nm_scroll_fx is a switch Elementor shows.
+		await page.evaluate( () => window.novaMotion.panel.sharedRows( ( list ) => list.concat( [ 'nm_probe_tracks', 'nm_devices', 'nm_scroll_fx' ] ) ) );
+		const after = await names();
+		eq( after.map( ( [ n ] ) => n ), before.map( ( [ n ] ) => n ).concat( [ 'nm_scroll_fx' ] ), 'only the visible control joined the rows' );
+		ok( await page.evaluate( () => 'hidden' === elementor.getContainer( 'a100003' ).settings.controls.nm_devices.type ), 'and nm_devices is a hidden control' );
+		await panel( 'd.go( "list" );' );
+		eq( await page.locator( '.nm-panel__fld--link' ).count(), 0, 'no "Edit in the panel" link is drawn for a hidden control' );
+	} finally {
+		await page.evaluate( ( list ) => window.novaMotion.panel.sharedRows( () => list ), kept );
+	}
+	eq( await names(), before, 'put back' );
+} );
+
+test( 'Spec: a list (devices, N-08) is the array setting — written in the options order, read back, copied and pasted, saved clean, and cleared again', async () => {
+	const written = await page.evaluate( ( id ) => window.novaMotion.spec.write( id, { spec: 1, devices: [ 'tablet', 'desktop', 'tablet', 'nope' ] }, { mode: 'merge' } ), BOX );
+	eq( [ written.ok, written.issues.map( ( i ) => i.path + ':' + i.code ) ], [ true, [ 'devices:cleaned' ] ], 'written; what it may not pick is reported' );
+	eq( await setting( BOX, 'nm_devices' ), [ 'desktop', 'tablet' ], 'the setting is the array, in the options order' );
+	eq( await spec( 'return s.read( a ).devices;', BOX ), [ 'desktop', 'tablet' ], 'read back as the same array' );
+
+	// The clipboard API, not the panel's Copy button: that one is for elements with an effect.
+	await page.evaluate( ( i ) => window.novaMotion.clipboard.copy( elementor.getContainer( i ) ), BOX );
+	const clip = await page.evaluate( () => elementorCommon.storage.get( 'novaMotionClipboard' ) );
+	eq( clip.spec.devices, [ 'desktop', 'tablet' ], 'the clipboard carries devices' );
+	await page.evaluate( ( i ) => window.novaMotion.clipboard.paste( [ elementor.getContainer( i ) ] ), PLAIN );
+	await until( ( i ) => elementor.getContainer( i ).settings.get( 'nm_devices' ).length, 'pasted', PLAIN );
+	eq( await setting( PLAIN, 'nm_devices' ), [ 'desktop', 'tablet' ], 'paste writes the same devices' );
+
+	// Garbage is refused and changes nothing; an empty list is a value.
+	const refused = await spec( 'return s.write( a, { spec: 1, devices: "desktop" }, { mode: "merge" } );', BOX );
+	eq( [ refused.issues.map( ( i ) => i.path + ':' + i.code ), await setting( BOX, 'nm_devices' ) ], [ [ 'devices:invalid' ], [ 'desktop', 'tablet' ] ], 'text is refused and the setting stays' );
+	await spec( 'return s.write( a, { spec: 1, devices: [] }, { mode: "merge" } );', BOX );
+	eq( await setting( BOX, 'nm_devices' ), [], 'an empty list clears it' );
+	await spec( 'return s.write( a, { spec: 1, devices: [ "mobile" ] }, { mode: "merge" } );', BOX );
+	await spec( 'return s.write( a, { spec: 1 } );', BOX );
+	eq( await setting( BOX, 'nm_devices' ), [], 'a whole write puts it back to the empty list' );
+
+	// Registered from JavaScript, a list names its options or is not registered.
+	eq( await spec( `return [
+		s.register( 'probe.list_none', { key: 'nm_probe_list_none', type: 'list' } ),
+		s.register( 'probe.list_empty', { key: 'nm_probe_list_empty', type: 'list', options: [] } ),
+		s.register( 'probe.list_mixed', { key: 'nm_probe_list_mixed', type: 'list', options: [ 'a', 1 ] } ),
+		s.register( 'probe.list_own', { key: 'nm_probe_list_own', type: 'probe-list', base: 'list' } ),
+		s.register( 'probe.list', { key: 'nm_probe_list', type: 'list', options: [ 'a', 'b', 'a' ], pro: true } ),
+	];` ), [ false, false, false, false, true ], 'a list without a non-empty list of strings as options is refused' );
+	eq( await spec( `const f = s.describe().fields.find( ( x ) => 'probe.list' === x.path );
+		return [ f.base, f.options, f.default, s.validate( { spec: 1, probe: { list: [ 'b', 'x', 'a', 'b' ] } } ).spec.probe.list, s.toSettings( { probe: { list: [ 'b' ] } }, { mode: 'merge' } ), s.fromSettings( { nm_probe_list: [ 'b', 'a' ] } ).probe.list ];` ),
+	[ 'list', [ { value: 'a', label: 'a' }, { value: 'b', label: 'b' } ], [], [ 'a', 'b' ], { nm_probe_list: [ 'b' ] }, [ 'a', 'b' ] ], 'a registered list: options like an enum’s, cleaned, written and read as the array' );
+
+	// Saved: what is invalid goes (the save guard), a valid list stays as stored.
+	await setSettings( BOX, { nm_devices: [ 'mobile', 'gone', 'desktop' ] } );
+	await setSettings( PLAIN, { nm_devices: [ 'tablet' ] } );
+	await saveDraft();
+	eq( [ stored( BOX ).nm_devices, stored( PLAIN ).nm_devices ], [ [ 'desktop', 'mobile' ], [ 'tablet' ] ], 'saved: the invalid list cleaned, the valid one as it was' );
+	eq( phpSpec( 'from_settings', stored( BOX ) ).devices, [ 'desktop', 'mobile' ], 'PHP reads the same array' );
+	await setSettings( BOX, { nm_devices: [] } );
+	await setSettings( PLAIN, { nm_devices: [] } );
 } );
 
 test( 'Spec: Scroll Effects write the stored settings, read back as written, copy and paste as a Spec, and clear again', async () => {

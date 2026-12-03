@@ -7,7 +7,8 @@
  * Each cleaner answers { keep, value, code }:
  *   ''         fine as it is
  *   'clamped'  a number brought into its range
- *   'cleaned'  text that lost characters it may not hold
+ *   'cleaned'  text that lost characters it may not hold, or a list that
+ *              lost what it may not pick
  *   'invalid'  not a value of this type: refused
  *   'unknown'  not one of the choices: refused (kept when `lenient` and a
  *              plain word — an extension that is switched off may own it)
@@ -131,6 +132,17 @@ function enumValue( field, value, lenient ) {
 	if ( options.includes( value ) || ( '' === value && '' === field.setting_default ) ) return ok( value );
 	if ( ( lenient || ! options.length ) && TOKEN.test( value ) ) return ok( value );
 	return { keep: false, value: null, code: 'unknown' };
+}
+
+/**
+ * Some of the field's choices — Clean::choices(): only the allowed strings,
+ * each once, in the order `options` lists them; empty is a value; anything
+ * that is not a list is refused.
+ */
+function listValue( field, value ) {
+	if ( ! Array.isArray( value ) ) return refused();
+	const options = Array.isArray( field.options ) ? field.options.map( ( o ) => String( o.value ) ) : [];
+	return changed( value, options.filter( ( option ) => value.includes( option ) ) );
 }
 
 function numberValue( field, value, whole ) {
@@ -283,6 +295,7 @@ export function clean( field, value, lenient = false ) {
 		case 'off': out = offValue( value ); break;
 		case 'json': out = jsonValue( value ); break;
 		case 'effects': out = effectsValue( field, value ); break;
+		case 'list': out = listValue( field, value ); break;
 		default: out = refused();
 	}
 

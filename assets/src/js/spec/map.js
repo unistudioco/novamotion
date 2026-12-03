@@ -63,6 +63,9 @@ export function toSpec( f, setting, ref = '' ) {
 		}
 		case 'off':
 			return 'string' === typeof setting ? parseOff( setting ) : null;
+		case 'list':
+			if ( '' === setting || null === setting || undefined === setting ) return [];
+			return Array.isArray( setting ) ? [ ...setting ] : null;
 		case 'json':
 			if ( '' === setting || null === setting || undefined === setting ) return null;
 			if ( 'string' !== typeof setting ) return setting;

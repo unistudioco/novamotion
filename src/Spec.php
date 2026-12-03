@@ -208,7 +208,10 @@ final class Spec {
 				$free           = is_array( $field['free'] ?? null ) ? array_map( 'strval', $field['free'] ) : null;
 				$out['options'] = array();
 
-				foreach ( $field['options'] as $value => $label ) {
+				// An enum's options are value => label; a list's are the values.
+				$choices = 'list' === $field['base'] ? array_combine( $field['options'], $field['options'] ) : $field['options'];
+
+				foreach ( $choices as $value => $label ) {
 					$option = array(
 						'value' => (string) $value,
 						'label' => (string) $label,

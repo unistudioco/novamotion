@@ -47,7 +47,7 @@ Defaults, ranges and choices come from the controls as Elementor registered
 them; `describe()` prints them all (with labels and the conditions under which
 each one applies, `when`). Types: `enum` (one of the choices), `number` /
 `int` (in range), `bool`, `selector`, `text`, `color`, `slider`, `markers`, `effects`,
-`off`, `position`.
+`off`, `position`, `list`.
 
 | Path | Setting | Type |
 |---|---|---|
@@ -87,6 +87,18 @@ each one applies, `when`). Types: `enum` (one of the choices), `number` /
 
 A colour is a CSS colour, or `{ "global": "globals/colors?id=…" }` for an
 Elementor global colour.
+
+A `list` is some of a field's own `options`, for a control that stores an array
+of strings (a multiple SELECT): `[ "desktop", "mobile" ]`. The field names its
+options itself, a non-empty list of strings: unlike an `enum`'s, they are not
+read from the control, and a `list` field without them is not registered. A
+list is cleaned to the allowed strings, each once, in the order of `options`,
+so two lists that pick the same choices are the same value; an empty list is a
+value (none picked) and is the default unless the control has another. A value
+that is not a list is refused (`invalid`); an item that is not an allowed string
+is dropped (`cleaned`).
+The setting is the same array. `describe()` prints the options like an `enum`'s,
+`[ { "value", "label" } ]`.
 
 A Spec is an exact image of the settings: a value that is set but not used
 right now (Split By on a Reveal, a loop's options while the loop is off) is
@@ -199,6 +211,11 @@ and, for its cleaner in the editor, `novaMotion.spec.registerType( 'tracks',
 or changed; `spec`, `element` and `children` are reserved. Choices an
 extension adds to a NovaMotion list (a trigger, an entrance type) come with its
 controls and are marked `pro` in `describe()`.
+
+A multiple SELECT is a `list`: `$fields['devices'] = array( 'key' => 'nm_devices',
+'type' => 'list', 'options' => array( 'desktop', 'tablet', 'mobile' ) )`, and in
+JavaScript `novaMotion.spec.register( 'devices', { key: 'nm_devices', type: 'list',
+options: [ 'desktop', 'tablet', 'mobile' ] } )`.
 
 ## Versions
 

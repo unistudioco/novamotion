@@ -797,6 +797,116 @@ novamotion_test_eq(
 $novamotion_back = Spec::to_settings( Spec::from_element( $novamotion_draw_page )['children'][1] );
 novamotion_test_eq( array( $novamotion_back['nm_draw'] ?? null, $novamotion_back['nm_draw_delay'] ?? null, $novamotion_back['nm_draw_ease'] ?? null ), array( 'yes', 1, 'linear' ), 'a Draw-only child writes back its Draw and its Delay' );
 
+// ── list: a multiple SELECT's array of strings (N-08) ──────────────────────
+
+// Registration: a list names its allowed strings, or it is not registered.
+$novamotion_list_bad = array(
+	'no options'      => array(),
+	'empty options'   => array( 'options' => array() ),
+	'text options'    => array( 'options' => 'desktop' ),
+	'a number inside' => array( 'options' => array( 'desktop', 7 ) ),
+	'an empty string' => array( 'options' => array( 'desktop', '' ) ),
+);
+
+add_filter(
+	'novamotion_spec_schema',
+	static function ( array $fields ) use ( $novamotion_list_bad ): array {
+		foreach ( $novamotion_list_bad as $name => $own ) {
+			$fields[ 'bad.' . str_replace( ' ', '_', $name ) ] = array(
+				'key'  => 'nm_bad_' . str_replace( ' ', '_', $name ),
+				'type' => 'list',
+			) + $own;
+		}
+		$fields['bad.own_type'] = array(
+			'key'  => 'nm_bad_own_type',
+			'type' => 'devices-type',
+			'base' => 'list',
+		);
+		$fields['devices']      = array(
+			'key'     => 'nm_devices',
+			'type'    => 'list',
+			'options' => array( 'desktop', 'tablet', 'mobile', 'tablet' ),
+			'pro'     => true,
+		);
+		return $fields;
+	}
+);
+Fields::flush();
+
+$novamotion_fields = Fields::all();
+novamotion_test_eq( array_values( array_filter( array_keys( $novamotion_fields ), static fn( string $path ): bool => str_starts_with( $path, 'bad.' ) ) ), array(), 'a list without a non-empty list of strings as options is not registered (also as a type of its own)' );
+novamotion_test_eq( $novamotion_fields['devices']['options'] ?? null, array( 'desktop', 'tablet', 'mobile' ), 'a list keeps its options, each once' );
+novamotion_test_eq( $novamotion_fields['devices']['default'] ?? null, array(), "a list with no control defaults to the empty list" );
+
+$novamotion_devices = static fn( $value ): array => Spec::validate( array( 'spec' => 1, 'devices' => $value ) );
+
+$novamotion_result = $novamotion_devices( array( 'mobile', 'nope', 'desktop', 'mobile', 7, array( 'x' ) ) );
+novamotion_test_eq( $novamotion_result['spec']['devices'] ?? null, array( 'desktop', 'mobile' ), 'clean: only the allowed strings, each once, in the options order' );
+novamotion_test_eq( novamotion_test_codes( $novamotion_result ), array( 'devices' => 'cleaned' ), 'clean: reported as cleaned' );
+novamotion_test_eq( $novamotion_devices( array( 'tablet', 'desktop' ) )['spec']['devices'] ?? null, array( 'desktop', 'tablet' ), 'clean: the same picks in another order are put in the options order' );
+
+$novamotion_result = $novamotion_devices( array( 'desktop', 'tablet', 'mobile' ) );
+novamotion_test_eq( array( $novamotion_result['spec']['devices'] ?? null, $novamotion_result['issues'] ), array( array( 'desktop', 'tablet', 'mobile' ), array() ), 'clean: a clean list is untouched' );
+
+$novamotion_result = $novamotion_devices( array() );
+novamotion_test_eq( array( $novamotion_result['spec']['devices'] ?? 'missing', $novamotion_result['issues'] ), array( array(), array() ), 'clean: an empty list is a value' );
+
+foreach ( array( 'a string' => 'desktop', 'a number' => 3, 'an object' => array( 'a' => 'desktop' ), 'true' => true ) as $novamotion_what => $novamotion_garbage ) {
+	$novamotion_result = $novamotion_devices( $novamotion_garbage );
+	novamotion_test_eq( array( isset( $novamotion_result['spec']['devices'] ), novamotion_test_codes( $novamotion_result ) ), array( false, array( 'devices' => 'invalid' ) ), "clean: $novamotion_what is refused" );
+}
+
+novamotion_test_ok( array_key_exists( 'devices', Spec::validate( array( 'spec' => 1, 'devices' => null ) )['spec'] ) && null === Spec::validate( array( 'spec' => 1, 'devices' => null ) )['spec']['devices'], 'null is kept as null (back to the default), as for every field' );
+
+// Settings ⇄ Spec: the setting is the array, and so is the Spec value.
+novamotion_test_eq( Spec::from_settings( array( 'nm_devices' => array( 'mobile', 'desktop' ) ) )['devices'] ?? null, array( 'desktop', 'mobile' ), 'from_settings: the stored array, cleaned into the options order' );
+novamotion_test_ok( ! isset( Spec::from_settings( array( 'nm_devices' => array() ) )['devices'] ), 'from_settings: none picked is the default, so not in the Spec' );
+novamotion_test_ok( ! isset( Spec::from_settings( array( 'nm_devices' => '' ) )['devices'] ), 'from_settings: an empty text (a control never set) is the default too' );
+novamotion_test_ok( ! isset( Spec::from_settings( array( 'nm_devices' => 'desktop' ) )['devices'] ), 'from_settings: text that is not an array cannot be read, so nothing is invented' );
+novamotion_test_eq( Spec::to_settings( array( 'devices' => array( 'tablet' ) ) )['nm_devices'] ?? null, array( 'tablet' ), 'to_settings: the setting is the array' );
+novamotion_test_eq( Spec::to_settings( array() )['nm_devices'] ?? null, array(), 'to_settings: a Spec that leaves it out resets it to the empty list' );
+novamotion_test_eq( Spec::to_settings( array( 'devices' => null ), array( 'mode' => 'merge' ) )['nm_devices'] ?? 'missing', array(), 'to_settings: null in merge mode is back to the default' );
+novamotion_test_ok( ! array_key_exists( 'nm_devices', Spec::to_settings( array( 'entrance' => array( 'type' => 'reveal' ) ), array( 'mode' => 'merge' ) ) ), 'to_settings: merge leaves it alone when the Spec does not name it' );
+novamotion_test_eq( Spec::to_settings( array( 'devices' => array() ), array( 'mode' => 'merge' ) )['nm_devices'] ?? 'missing', array(), 'to_settings: an empty list is written as the empty list' );
+
+$novamotion_stored = array( 'nm_devices' => array( 'tablet', 'mobile' ) );
+novamotion_test_eq( Spec::to_settings( Spec::from_settings( $novamotion_stored ) )['nm_devices'] ?? null, array( 'tablet', 'mobile' ), 'round trip: settings → Spec → settings keeps the array' );
+
+// The save guard: what is invalid goes, a valid value stays as it was.
+novamotion_test_eq( Spec::clean_settings( array( 'nm_devices' => array( 'mobile', 'x', 'desktop' ) ) ), array( 'nm_devices' => array( 'desktop', 'mobile' ) ), 'save: a list is cleaned to the allowed strings in order' );
+novamotion_test_eq( Spec::clean_settings( array( 'nm_devices' => array( 'desktop', 'mobile' ) ) ), array( 'nm_devices' => array( 'desktop', 'mobile' ) ), 'save: a valid list is untouched' );
+novamotion_test_eq( Spec::clean_settings( array( 'nm_devices' => array() ) ), array( 'nm_devices' => array() ), 'save: an empty list is untouched' );
+novamotion_test_eq( Spec::clean_settings( array( 'nm_devices' => '' ) ), array( 'nm_devices' => '' ), 'save: an empty text is untouched' );
+novamotion_test_eq( Spec::clean_settings( array( 'nm_devices' => 'desktop' ) ), array(), 'save: text that is not a list is removed (the default applies)' );
+
+// describe() presents the options as it does an enum's.
+$novamotion_row = null;
+foreach ( Spec::describe()['fields'] as $novamotion_candidate ) {
+	if ( 'devices' === $novamotion_candidate['path'] ) {
+		$novamotion_row = $novamotion_candidate;
+	}
+}
+novamotion_test_eq(
+	$novamotion_row['options'] ?? null,
+	array(
+		array(
+			'value' => 'desktop',
+			'label' => 'desktop',
+		),
+		array(
+			'value' => 'tablet',
+			'label' => 'tablet',
+		),
+		array(
+			'value' => 'mobile',
+			'label' => 'mobile',
+		),
+	),
+	'describe(): a list prints its options as { value, label }, like an enum'
+);
+novamotion_test_eq( array( $novamotion_row['base'] ?? null, $novamotion_row['default'] ?? 'missing', $novamotion_row['pro'] ?? null ), array( 'list', array(), true ), 'describe(): base list, empty default, Pro' );
+novamotion_test_ok( in_array( 'devices', Spec::describe()['pro'], true ), 'describe(): the Pro list names it' );
+
 $novamotion_failed = $GLOBALS['novamotion_failed'];
 $novamotion_ran    = $GLOBALS['novamotion_ran'];
 echo $novamotion_failed ? "\n$novamotion_failed of $novamotion_ran failed\n" : "\nall $novamotion_ran passed\n";

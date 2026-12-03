@@ -23,7 +23,8 @@ defined( 'ABSPATH' ) || exit;
  * Each cleaner answers with { keep, value, code }:
  *   code ''         the value is fine as it is
  *   code 'clamped'  a number was brought into its range
- *   code 'cleaned'  text lost characters it may not hold
+ *   code 'cleaned'  text lost characters it may not hold, or a list lost what
+ *                   it may not pick
  *   code 'invalid'  not a value of this type: refused (keep false)
  *   code 'unknown'  not one of the choices: refused — unless `lenient`, where
  *                   a plain word is kept (an extension that is switched off
@@ -85,6 +86,7 @@ final class Clean {
 			'off'      => self::off( $value ),
 			'json'     => self::json( $value ),
 			'effects'  => self::effects( $value ),
+			'list'     => self::choices( $field, $value ),
 			default    => self::refused(),
 		};
 
@@ -449,6 +451,28 @@ final class Clean {
 			'value' => $list,
 			'code'  => $code,
 		);
+	}
+
+	/**
+	 * Some of the field's choices: only the allowed strings, each once, in the
+	 * order `options` lists them (so two lists that pick the same choices are
+	 * the same value). Empty is a value: none picked. Anything that is not a
+	 * list is refused, as a marker or effect list is; an item that is not an
+	 * allowed string is dropped.
+	 *
+	 * @param array<string, mixed> $field The field.
+	 * @param mixed                $value The value.
+	 * @return array{keep: bool, value: mixed, code: string}
+	 */
+	private static function choices( array $field, mixed $value ): array {
+		if ( ! is_array( $value ) || ! array_is_list( $value ) ) {
+			return self::refused();
+		}
+
+		$options = is_array( $field['options'] ?? null ) ? array_map( 'strval', $field['options'] ) : array();
+		$kept    = array_values( array_filter( $options, static fn( string $option ): bool => in_array( $option, $value, true ) ) );
+
+		return self::changed( $value, $kept );
 	}
 
 	/**

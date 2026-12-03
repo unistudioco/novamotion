@@ -42,6 +42,8 @@ defined( 'ABSPATH' ) || exit;
  *   effects   Scroll Effects: [ { "type": "y", "dir": "up", "speed": 4, "range": [ 0, 100 ] } ]
  *             ⇄ the master switch and each row's switch, direction, speed and range
  *   json      any JSON value ⇄ JSON text (for an extension's parts)
+ *   list      some of the field's own `options` (a list of strings, required):
+ *             [ "desktop", "mobile" ] ⇄ the same array in a multiple SELECT
  * An extension's own type names one of these as its `base` and brings a
  * `clean` callable (PHP) and `novaMotion.spec.registerType()` (JS).
  */
@@ -50,7 +52,7 @@ final class Fields {
 	/**
 	 * The types NovaMotion knows.
 	 */
-	public const TYPES = array( 'enum', 'number', 'int', 'bool', 'selector', 'text', 'color', 'slider', 'position', 'markers', 'off', 'json', 'effects' );
+	public const TYPES = array( 'enum', 'number', 'int', 'bool', 'selector', 'text', 'color', 'slider', 'position', 'markers', 'off', 'json', 'effects', 'list' );
 
 	/**
 	 * Node keys that are not fields.
@@ -569,6 +571,24 @@ final class Fields {
 			unset( $field['clean'] );
 		}
 
+		// A list has no control to read its choices from (a multiple SELECT's
+		// options are not the Spec's), so the field must name them.
+		if ( 'list' === ( in_array( $type, self::TYPES, true ) ? $type : $field['base'] ) ) {
+			$options = $field['options'] ?? null;
+
+			if ( ! is_array( $options ) || array() === $options ) {
+				return null;
+			}
+
+			foreach ( $options as $option ) {
+				if ( ! is_string( $option ) || '' === $option ) {
+					return null;
+				}
+			}
+
+			$field['options'] = array_values( array_unique( $options ) );
+		}
+
 		$field['pro'] = ! empty( $field['pro'] );
 
 		return $field;
@@ -599,6 +619,11 @@ final class Fields {
 
 		if ( ! array_key_exists( 'default', $field ) ) {
 			$field['default'] = $control['default'] ?? self::empty_default( (string) $field['base'] );
+		}
+
+		// Whatever a control calls its default, a list's is a list.
+		if ( 'list' === $field['base'] && ! is_array( $field['default'] ) ) {
+			$field['default'] = array();
 		}
 
 		foreach ( array( 'min', 'max', 'step' ) as $limit ) {
@@ -716,6 +741,7 @@ final class Fields {
 				'size'  => '',
 				'sizes' => array(),
 			),
+			'list'   => array(),
 			default  => '',
 		};
 	}
