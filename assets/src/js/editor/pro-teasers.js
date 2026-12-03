@@ -6,11 +6,14 @@
  * shown outside NovaMotion's own panel.
  *
  * The list lives in PHP and nowhere else (Elementor\EditorAssets::pro_teasers()):
- * `novaMotion.config.pro.teasers`, each { id, label, icon, group, summary },
+ * `novaMotion.config.pro.teasers`, each { id, label, icon, group, summary, soon? },
  * through the `novamotion_editor_config` filter. NovaMotion Pro
  * empties the list, so with Pro active there are none; and when it registers
  * an effect kind with the same id as an entry (registry.js
  * registerEffectKind), the real one replaces that entry.
+ *
+ * An entry with `soon` is a feature Pro does not have yet: its row says "Soon"
+ * in place of the crown (editor/ui.js SOON_MARK), and is otherwise the same.
  */
 import { kindOf } from './registry.js';
 
@@ -22,7 +25,7 @@ export const proUrl = () => String( window.novaMotion?.config?.pro?.url || '' );
  * has a real effect kind for.
  *
  * @param {string} query What the Add list's search holds.
- * @return {{ id: string, label: string, icon: string, group: string, summary: string }[]}
+ * @return {{ id: string, label: string, icon: string, group: string, summary: string, soon: boolean }[]}
  */
 export function teasers( query = '' ) {
 	const list = window.novaMotion?.config?.pro?.teasers;
@@ -36,6 +39,7 @@ export function teasers( query = '' ) {
 			icon: String( p.icon || 'presets' ),
 			group: String( p.group || '' ),
 			summary: String( p.summary || '' ),
+			soon: true === p.soon,
 		} ) )
 		.filter( ( p ) => ! q || p.label.toLowerCase().includes( q ) );
 }

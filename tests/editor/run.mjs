@@ -910,10 +910,11 @@ test( 'Add list: Pro effects sit dimmed in their categories with a Pro crown on 
 	// Each: dimmed, aria-disabled but focusable, a crown on its right (D-59).
 	const rows = page.locator( '.nm-panel__pick--pro' );
 	eq( await rows.count(), PRO_ADD.length, 'fourteen Pro entries' );
-	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__pro' ).count(), PRO_ADD.length, 'each with a crown' );
+	// Create with AI is the owner's exception (N-05): "Soon" in the crown's place, below.
+	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__pro' ).count(), PRO_ADD.length - 1, 'each with a crown but Create with AI' );
 	eq( await page.locator( '.nm-panel__badge' ).count(), 0, 'and no text badge anywhere' );
-	eq( await rows.first().getByRole( 'img', { name: 'Pro', exact: true } ).count(), 1, 'the crown’s accessible name is "Pro"' );
-	const traits = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__pick--pro' ) ].map( ( b ) => {
+	eq( await rows.nth( 1 ).getByRole( 'img', { name: 'Pro', exact: true } ).count(), 1, 'the crown’s accessible name is "Pro"' );
+	const traits = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__pick--pro' ) ].filter( ( b ) => b.querySelector( '.nm-panel__pro' ) ).map( ( b ) => {
 		const name = b.querySelector( '.nm-panel__item-name' );
 		const icon = b.querySelector( '.nm-panel__item-icon' );
 		const crown = b.querySelector( '.nm-panel__pro' );
@@ -953,6 +954,44 @@ test( 'Add list: Pro effects sit dimmed in their categories with a Pro crown on 
 	ok( traits.every( ( t ) => t.gradient && t.masked && t.boxless ), 'the four-stop gradient cut to the crown by a mask; no fill, border, radius or shadow of its own: ' + JSON.stringify( [ traits[ 0 ].gradient, traits[ 0 ].masked, traits[ 0 ].boxless ] ) );
 	// Free entries are not dimmed.
 	eq( await page.evaluate( () => Number( getComputedStyle( document.querySelector( '.nm-panel__pick:not(.nm-panel__pick--pro) .nm-panel__item-name' ) ).opacity ) ), 1, 'free entries are plain' );
+	// Create with AI says "Soon" where the others show the crown: quiet text, named for assistive technology and as a tooltip.
+	const soon = await page.evaluate( () => {
+		const b = [ ...document.querySelectorAll( '.nm-panel__pick--pro' ) ].find( ( x ) => /Create with AI/.test( x.textContent ) );
+		const mark = b.querySelector( '.nm-panel__soon' );
+		const name = b.querySelector( '.nm-panel__item-name' );
+		const cs = getComputedStyle( mark );
+		const box = mark.getBoundingClientRect();
+		const label = name.getBoundingClientRect();
+		let painted = 1;
+		for ( let el = mark; el && el.id !== 'nm-panel'; el = el.parentElement ) painted *= Number( getComputedStyle( el ).opacity );
+		const token = document.createElement( 'span' );
+		token.style.color = 'var(--nm-panel-placeholder)';
+		mark.parentElement.appendChild( token );
+		const tokenColor = getComputedStyle( token ).color;
+		token.remove();
+		return {
+			crown: !! b.querySelector( '.nm-panel__pro' ),
+			text: mark.textContent.trim(),
+			role: mark.getAttribute( 'role' ),
+			label: mark.getAttribute( 'aria-label' ),
+			title: mark.getAttribute( 'title' ) || mark.dataset.nmTip || '',
+			aria: b.getAttribute( 'aria-disabled' ),
+			expanded: b.getAttribute( 'aria-expanded' ),
+			dimmed: Number( getComputedStyle( name ).opacity ) < 1,
+			painted,
+			quiet: 'rgba(0, 0, 0, 0)' === cs.backgroundColor && '0px' === cs.borderTopWidth && '0px' === cs.borderTopLeftRadius && '0px' === cs.paddingLeft && 'none' === cs.boxShadow && 'none' === cs.backgroundImage,
+			fromToken: cs.color === tokenColor,
+			right: box.left >= label.right - 1,
+			centred: Math.abs( ( box.top + box.height / 2 ) - ( label.top + label.height / 2 ) ) <= 1,
+			size: Math.round( box.height ),
+		};
+	} );
+	ok( ! soon.crown && 'Soon' === soon.text, 'Create with AI has "Soon", not the crown: ' + JSON.stringify( soon ) );
+	ok( 'img' === soon.role && 'Coming soon to NovaMotion Pro' === soon.label && 'Coming soon to NovaMotion Pro' === soon.title, 'named "Coming soon to NovaMotion Pro" for assistive technology and as a tooltip' );
+	ok( 'true' === soon.aria && 'false' === soon.expanded && soon.dimmed && 1 === soon.painted, 'still dimmed and aria-disabled; the word keeps its colour' );
+	ok( soon.quiet && soon.fromToken, 'plain text in a panel token: no fill, border, radius or shadow' );
+	ok( soon.right && soon.centred, 'on the right of the label, centred with it' );
+	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__soon' ).count(), 1, 'and no other entry has it' );
 	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'nothing open by itself' );
 	// The Add list as a whole (scrolled to its start, then to its end), the panel as tall as the window,
 	// in both themes (the crown's gradient reads on the light and the dark panel).
@@ -1032,6 +1071,18 @@ test( 'Add list: pressing a Pro entry opens one line and the Get Pro link under 
 	const entry = ( name ) => page.locator( '.nm-panel__entry.nm-panel__teaser', { hasText: name } );
 	const button = ( name ) => entry( name ).locator( '.nm-panel__pick--pro' );
 	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'closed to begin with' );
+	// Create with AI is not in Pro yet (N-05): the same press, the same link, a line in the future tense.
+	await button( 'Create with AI' ).click( FORCE );
+	eq( await button( 'Create with AI' ).getAttribute( 'aria-expanded' ), 'true', 'Create with AI: expanded' );
+	const soonBody = entry( 'Create with AI' ).locator( '.nm-panel__teaser-body' );
+	eq( ( await soonBody.locator( 'p' ).textContent() ).trim(), 'Coming to NovaMotion Pro: describe the motion you want, and the assistant builds it on the page, ready to adjust.', 'Create with AI: its line is in the future tense' );
+	const soonLink = soonBody.locator( 'a' );
+	eq( [ await soonLink.textContent().then( ( x ) => x.trim() ), await soonLink.getAttribute( 'href' ), await soonLink.getAttribute( 'target' ), await soonLink.getAttribute( 'rel' ) ], [ 'Get Pro', 'https://novamotion.unistudio.co/pro/', '_blank', 'noopener noreferrer' ], 'Create with AI: the same Get Pro link' );
+	eq( await button( 'Create with AI' ).getByRole( 'img', { name: 'Coming soon to NovaMotion Pro', exact: true } ).count(), 1, 'Create with AI: its accessible name' );
+	eq( [ await setting( PLAIN, 'nm_type' ), await setting( PLAIN, 'nm_loop_on' ) ], [ '', '' ], 'Create with AI: pressing it writes nothing' );
+	await shot( 'panel-add-soon-preview', '.nm-panel' );
+	await button( 'Create with AI' ).click( FORCE );
+	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'Create with AI: a second press closes it' );
 	await button( 'Scroll Pin' ).click( FORCE );
 	eq( await button( 'Scroll Pin' ).getAttribute( 'aria-expanded' ), 'true', 'expanded' );
 	const body = entry( 'Scroll Pin' ).locator( '.nm-panel__teaser-body' );
@@ -1112,7 +1163,8 @@ test( 'Pro teasers: crown, a short preview on request and a link — none when P
 	await panel( 'd.go( "add" );' );
 	const names = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__pick--pro .nm-panel__item-name' ) ].map( ( n ) => n.textContent.trim() ) );
 	eq( names, PRO_ADD, 'the teasers, in the Add list’s order' );
-	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__pro' ).count(), PRO_ADD.length, 'each with its crown' );
+	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__pro' ).count(), PRO_ADD.length - 1, 'each with its crown, but Create with AI (it says "Soon")' );
+	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__soon' ).count(), 1, 'one "Soon"' );
 	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'nothing open by itself' );
 	await page.locator( '.nm-panel__teaser .nm-panel__pick', { hasText: 'Create with AI' } ).click( FORCE );
 	const body = page.locator( '.nm-panel__teaser-body' );

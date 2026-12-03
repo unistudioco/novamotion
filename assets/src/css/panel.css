@@ -1576,6 +1576,19 @@ body.nm-panel-moving #elementor-panel {
 	mask: url("../icons/crown-simple.svg") center / contain no-repeat;
 }
 
+/* "Soon" (the one entry Pro does not have yet): in the crown's place, plain
+   quiet text from the panel's own tokens, never a button or a pill — no
+   fill, border or radius — and not dimmed with the label, so it stays
+   readable in both themes. */
+.nm-panel__soon {
+	flex: none;
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 16px;
+	letter-spacing: 0.01em;
+	color: var(--nm-panel-placeholder);
+}
+
 .nm-panel__teaser-body {
 	padding: 2px 8px 10px 32px;
 	font-size: 11.5px;

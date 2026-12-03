@@ -187,18 +187,20 @@ final class EditorAssets {
 	 * The Pro features the panel shows, dimmed with the Pro crown (D-42, D-52, D-59),
 	 * and the single place that lists them.
 	 *
-	 * Each is { id, label, icon, group, summary }: `group` is the Add list
+	 * Each is { id, label, icon, group, summary, soon? }: `group` is the Add list
 	 * category it sits in (`appear`, `sequence`, `interaction`, `scroll`, or ''
 	 * for the top of the list); `icon` names one of the panel's own icons;
-	 * `summary` is the one line shown when the entry is pressed. Nothing here is
-	 * a control: pressed, an entry shows its line and a link, never a popup,
-	 * never on its own.
+	 * `summary` is the one line shown when the entry is pressed. `soon` marks a
+	 * feature that is not in NovaMotion Pro yet: its row says "Soon" where the
+	 * others show the crown, and its line is in the future tense, so nothing
+	 * reads as available that is not. Nothing here is a control: pressed, an
+	 * entry shows its line and a link, never a popup, never on its own.
 	 *
 	 * When NovaMotion Pro registers an effect kind with the same id as an entry
 	 * (`novaMotion.panel.registerEffectKind`), the real one replaces the entry;
 	 * with Pro active the whole list is empty (`novamotion_editor_config`).
 	 *
-	 * @return array<int, array<string, string>>
+	 * @return array<int, array<string, string|bool>>
 	 */
 	private static function pro_teasers(): array {
 		return array(
@@ -207,7 +209,8 @@ final class EditorAssets {
 				'label'   => __( 'Create with AI', 'novamotion' ),
 				'icon'    => 'sparkle',
 				'group'   => '',
-				'summary' => __( 'Describe the motion you want; the assistant builds it on the page, ready to adjust.', 'novamotion' ),
+				'summary' => __( 'Coming to NovaMotion Pro: describe the motion you want, and the assistant builds it on the page, ready to adjust.', 'novamotion' ),
+				'soon'    => true,
 			),
 			array(
 				'id'      => 'custom',

@@ -36,7 +36,7 @@ import { PICKER, colorMixin } from './color.js';
 import { TIP, tipMixin, watchTips } from './tooltip.js';
 import { EASE_VIEW, easeMixin } from './views/ease.js';
 import { allViews, addList, attach, emit, kindOf, presetList, routeFor, sectionsAt, sharedRows, viewOf } from './registry.js';
-import { PRO_MARK, ROWS, btn, q, t } from './ui.js';
+import { PRO_MARK, ROWS, SOON_MARK, btn, q, t } from './ui.js';
 
 /**
  * The Alpine already in the editor's window, if another script brought one
@@ -152,7 +152,8 @@ function template() {
 							</template>
 							<template x-if="it.pro">
 								<button type="button" class="nm-panel__pick nm-panel__pick--pro" aria-disabled="true" :aria-expanded="teaser === it.id" @click="teaser = teaser === it.id ? '' : it.id">
-									<span class="nm-panel__item-icon" x-html="ico( it.icon )"></span><span class="nm-panel__item-name" x-text="it.label"></span>${ PRO_MARK() }
+									<span class="nm-panel__item-icon" x-html="ico( it.icon )"></span><span class="nm-panel__item-name" x-text="it.label"></span>
+									<template x-if="! it.soon">${ PRO_MARK() }</template><template x-if="it.soon">${ SOON_MARK() }</template>
 								</button>
 							</template>
 							<template x-if="it.pro && teaser === it.id"><div class="nm-panel__teaser-body">
