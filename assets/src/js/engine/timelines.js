@@ -343,9 +343,21 @@ function layoutOnto( tl, undo, timelineEl, children, splits, o ) {
     if ( repeats && ( o.hold > 0 || o.fade > 0 ) ) {
         const end = content + o.hold;
         if ( o.fade > 0 ) {
+            // The wrapper's resting opacity, read once, before NovaMotion wrote
+            // any: a rebuild during the Hold or the fade (an edit, a re-split)
+            // must not take the fade's leftover for it (N-17).
+            if ( ! ( '_nmRestOpacity' in timelineEl ) ) timelineEl._nmRestOpacity = timelineEl.style.opacity;
+            timelineEl.style.opacity = timelineEl._nmRestOpacity;
             const own = Number( getComputedStyle( timelineEl ).opacity );
-            tl.add( timelineEl, { opacity: { from: Number.isFinite( own ) ? own : 1, to: 0 }, duration: o.fade, ease: 'power1.in' }, end );
-            undo.push( () => timelineEl.style.removeProperty( 'opacity' ) );
+            const rest = Number.isFinite( own ) ? own : 1;
+            // The round starts at rest, so a seek to before the fade (a new
+            // round, the dock's scrub) never shows it part faded.
+            tl.set( timelineEl, { opacity: rest }, 0 );
+            tl.add( timelineEl, { opacity: { from: rest, to: 0 }, duration: o.fade, ease: 'power1.in' }, end );
+            undo.push( () => {
+                timelineEl.style.opacity = timelineEl._nmRestOpacity;
+                delete timelineEl._nmRestOpacity;
+            } );
         } else {
             tl.call( () => {}, end );
         }
@@ -413,8 +425,9 @@ function build( timelineEl, base ) {
     const player = createPlayer( { settles: 'once' === mode } );
     let built = null;
 
+    let handle = null;
     const publish = () => {
-        const handle = timelineHandle( built.tl );
+        handle = timelineHandle( built.tl );
         timelineEl._nmTimelinePlayer = player;
         timelineEl._nmTimeline = handle;
         // What plays when, for the editor's Timeline dock — read, never written back.
@@ -445,6 +458,7 @@ function build( timelineEl, base ) {
         player.snapshot();
         ownSpeed?.();
         ownSpeed = null;
+        handle?.release();
         built.tl.revert();
         built.undo.forEach( ( fn ) => fn() );
     };
@@ -532,6 +546,8 @@ function build( timelineEl, base ) {
         stopWatching?.();
         listeners.forEach( ( [ event, handler ] ) => ( event ? timelineEl.removeEventListener( event, handler ) : handler() ) );
         ownSpeed?.();
+        handle?.release();
+        player.detach();
         built.tl.revert();
         built.undo.forEach( ( fn ) => fn() );
         splits.forEach( ( split ) => split.release() );

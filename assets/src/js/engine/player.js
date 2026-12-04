@@ -60,6 +60,14 @@ export function createPlayer( { settles = false } = {} ) {
         },
         get animation() { return anim; },
 
+        /** Let go of the animation (reverted, torn down): from now on nothing moves. */
+        detach() {
+            anim = null;
+            playing = false;
+            saved = null;
+            return player;
+        },
+
         play() {
             if ( settles && prefersReducedMotion() ) return player.finish();
             playing = true;

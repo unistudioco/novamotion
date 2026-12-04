@@ -16,29 +16,40 @@
  * @return {Object}
  */
 export function timelineHandle( tl ) {
+    // Released when its timeline is reverted (a rebuild, a teardown): a
+    // caller still holding it (the editor's dock) then moves nothing, so a
+    // stale seek never writes the old tweens' values back onto the page.
+    let alive = true;
     const handle = {
         raw: tl,
+        release() {
+            alive = false;
+            return handle;
+        },
+        get released() { return ! alive; },
         time( t ) {
             if ( undefined === t ) return tl.iterationCurrentTime;
-            tl.seek( t );
+            if ( alive ) tl.seek( t );
             return handle;
         },
         paused( p ) {
             if ( undefined === p ) return tl.paused;
+            if ( ! alive ) return handle;
             if ( p ) tl.pause();
             else tl.play();
             return handle;
         },
         progress( p ) {
             if ( undefined === p ) return tl.duration ? tl.currentTime / tl.duration : 0;
-            tl.seek( p * tl.duration );
+            if ( alive ) tl.seek( p * tl.duration );
             return handle;
         },
         play() {
-            tl.play();
+            if ( alive ) tl.play();
             return handle;
         },
         pause( t ) {
+            if ( ! alive ) return handle;
             tl.pause();
             if ( undefined !== t ) tl.seek( t );
             return handle;
@@ -50,7 +61,7 @@ export function timelineHandle( tl ) {
             return handle;
         },
         restart() {
-            tl.restart();
+            if ( alive ) tl.restart();
             return handle;
         },
         duration: () => tl.duration,

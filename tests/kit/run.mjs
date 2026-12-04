@@ -3332,6 +3332,61 @@ test( 'Engine: playerOf( el ) gives a Timeline’s player, from the Timeline or 
     return page;
 } );
 
+test( 'Timeline fade-out: a seek back to the start leaves the wrapper at full opacity (N-17)', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="tl" data-nm-timeline="delay: 0; repeat: -1; hold: 1; fade: 1">${ child( "from: {opacity: 0}; duration: 1; ease: 'linear'", 'a' ) }</div>` );
+    await startTimelines( page );
+    const op = () => page.evaluate( () => [ $( '#tl' ).style.opacity, +getComputedStyle( $( '#tl' ) ).opacity ] );
+    // Content 1 s, Hold 1 s, fade 1 s: 2.5 s is halfway through the fade.
+    await page.evaluate( () => window.novaMotion.engine.playerOf( $( '#tl' ) ).pause().seek( 2.5 ) );
+    const mid = await op();
+    ok( mid[ 1 ] > 0.05 && mid[ 1 ] < 0.95, 'halfway through the fade the wrapper is part faded: ' + mid );
+    await page.evaluate( () => window.novaMotion.engine.playerOf( $( '#tl' ) ).seek( 0 ) );
+    near( ( await op() )[ 1 ], 1, 0.001, 'a seek back to the start shows it whole' );
+
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+    return page;
+} );
+
+test( 'Timeline fade-out: a stale handle or player seeked after a rebuild writes nothing onto the wrapper (N-17)', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="tl" data-nm-timeline="delay: 0; repeat: -1; hold: 1; fade: 1">${ child( "from: {opacity: 0}; duration: 1; ease: 'linear'", 'a' ) }</div>` );
+    await startTimelines( page );
+    const r = await page.evaluate( () => {
+        const el = $( '#tl' );
+        const oldHandle = el._nmTimeline;
+        const oldPlayer = el._nmTimelinePlayer;
+        oldHandle.pause( 2.5 );
+        // An edit while it fades: the Timeline is rebuilt.
+        window.novaMotion.engine.destroyScoped( $( '#stage' ) );
+        window.novaMotion.engine.initScoped( $( '#stage' ) );
+        window.novaMotion.engine.playerOf( el ).pause().seek( 0.5 );
+        // The dock still holds the old ones and seeks them.
+        oldHandle.time( 2.6 );
+        oldHandle.pause( 2.8 );
+        oldPlayer.seek( 2.7 );
+        return { inline: el.style.opacity, opacity: +getComputedStyle( el ).opacity, released: oldHandle.released, fresh: el._nmTimeline !== oldHandle };
+    } );
+    ok( r.released && r.fresh, 'the old handle is released, a new one published' );
+    near( r.opacity, 1, 0.001, 'the wrapper stays whole before its fade: ' + JSON.stringify( r ) );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+    return page;
+} );
+
+test( 'Timeline fade-out: torn down mid-fade, the wrapper keeps no opacity of NovaMotion’s (N-17)', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="tl" data-nm-timeline="delay: 0; repeat: -1; hold: 0.5; fade: 1">${ child( "from: {opacity: 0}; duration: 0.5; ease: 'linear'", 'a' ) }</div>` );
+    await startTimelines( page );
+    await page.evaluate( () => window.novaMotion.engine.playerOf( $( '#tl' ) ).pause().seek( 1.5 ) );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( $( '#stage' ) ) );
+    eq( await page.evaluate( () => $( '#tl' ).style.opacity ), '', 'no inline opacity left' );
+    await page.evaluate( () => window.novaMotion.engine.initScoped( $( '#stage' ) ) );
+    await page.evaluate( () => window.novaMotion.engine.playerOf( $( '#tl' ) ).pause().seek( 0.2 ) );
+    near( await page.evaluate( () => +getComputedStyle( $( '#tl' ) ).opacity ), 1, 0.001, 'started again, it is whole before its fade' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+    return page;
+} );
+
 test( 'Bad selector: a 3D Tilt depth selector that is not CSS tilts without depth layers, the tilts after it still run', async () => {
     const page = await fresh();
     const seen = consoleOf( page );
