@@ -44,6 +44,7 @@ const NAME = /^[a-z][a-z0-9_.:-]*$/;
 
 const extensions = [];
 const mediaHooks = [];
+const triggerHooks = [];
 
 const config = () => window.novaMotion?.config?.canvas || {};
 
@@ -128,6 +129,33 @@ export function mediaQuery( fn ) {
 	};
 }
 
+/**
+ * The canvas twin of an extension's Timeline trigger (NovaMotion Pro's On
+ * Scroll…): `fn( trigger, settings )` gets the Timeline's trigger value and
+ * its display settings, and returns the `key: value;` fields to write in
+ * `data-nm-timeline` for it ('' for none). While any function answers, the
+ * Timeline does not get free's default autoplay, so the editor preview does
+ * not play a trigger it cannot show.
+ *
+ * @api Used by NovaMotion Pro; keep the signature (a change is announced in the changelog).
+ *
+ * @param {Function} fn
+ * @return {() => void} Remove it again.
+ */
+export function timelineTrigger( fn ) {
+	if ( 'function' !== typeof fn ) return () => {};
+	triggerHooks.push( fn );
+	return () => {
+		const at = triggerHooks.indexOf( fn );
+		if ( at > -1 ) triggerHooks.splice( at, 1 );
+	};
+}
+
+/** The registered Timeline trigger functions, in order (a copy). */
+export function timelineTriggers() {
+	return triggerHooks.slice();
+}
+
 /** The registered media query functions, in order (a copy). */
 export function mediaQueries() {
 	return mediaHooks.slice();
@@ -145,7 +173,7 @@ export function canvasAttributes( container, over ) {
 	const { vocab, mobileQuery } = config();
 	if ( ! s || ! vocab ) return null;
 
-	const options = { vocab, container: isContainer( container ), canvas: true, mobileQuery, rules: rules(), effectValues: effectValues(), mediaQueries: mediaQueries() };
+	const options = { vocab, container: isContainer( container ), canvas: true, mobileQuery, rules: rules(), effectValues: effectValues(), mediaQueries: mediaQueries(), timelineTriggers: timelineTriggers() };
 	const ctx = context( s, options );
 	const attrs = attributes( s, { ...options, context: ctx } );
 

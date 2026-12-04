@@ -18,7 +18,7 @@
  */
 import { __ } from '../lib/i18n.js';
 import { controlsOf, get, optionsOf, visible } from './elementor.js';
-import { fieldFor } from './registry.js';
+import { fieldFor, rowHidden } from './registry.js';
 
 /** The panel's shorter words for some controls. */
 const LABELS = () => ( {
@@ -254,6 +254,7 @@ export function rows( container, names ) {
 	const out = [];
 	for ( let i = 0; i < names.length; i++ ) {
 		const name = names[ i ];
+		if ( rowHidden( container, name ) ) continue;
 		if ( '@repeat' === name ) {
 			out.push( { name, type: 'repeat', label: __( 'Repeat', 'novamotion' ), help: __( 'Off plays it once. Loop starts it over each time; Alternate plays it forward, then back.', 'novamotion' ) } );
 			continue;
@@ -275,7 +276,7 @@ export function rows( container, names ) {
 
 		// X and Y: one row.
 		const twin = name.endsWith( '_x' ) ? name.slice( 0, -2 ) + '_y' : null;
-		const next = twin && names[ i + 1 ] === twin ? row( container, twin ) : null;
+		const next = twin && names[ i + 1 ] === twin && ! rowHidden( container, twin ) ? row( container, twin ) : null;
 		if ( next && 'number' === r.type && 'number' === next.type ) {
 			out.push( { type: 'pair', name, label: r.label.replace( /\s+X$/, '' ), a: r, b: next } );
 			i++;

@@ -106,9 +106,20 @@ function revealValue( vocab, s, resolved, isSplit, canvas, effects ) {
 }
 
 /** EntranceTab::timeline_value(). */
-function timelineValue( s ) {
+function timelineValue( s, triggers = [] ) {
 	const parts = [];
 	const trigger = toText( s.nm_timeline_trigger ?? 'autoplay' );
+	// A trigger an extension brought (NovaMotion Pro's On Scroll…): its own fields.
+	const own = [];
+	triggers.forEach( ( fn ) => {
+		try {
+			const text = toText( fn( trigger, s ) ).trim();
+			if ( text ) own.push( text.replace( /;+\s*$/, '' ) );
+		} catch ( error ) {
+			// eslint-disable-next-line no-console
+			console.error( 'NovaMotion: a canvas timeline trigger hook failed', error );
+		}
+	} );
 	const repeat = toInt( s.nm_timeline_repeat ?? 0 );
 	const yoyo = 'yes' === ( s.nm_timeline_yoyo ?? '' );
 
@@ -137,6 +148,9 @@ function timelineValue( s ) {
 		if ( 'first' === ( s.nm_timeline_replay ?? '' ) ) parts.push( "replay: 'first'" );
 	}
 
+	parts.push( ...own );
+
+	// With a trigger of an extension's, the Timeline does not autoplay (free's default).
 	return '' === join( parts ) ? 'autoplay: true;' : join( parts );
 }
 
@@ -211,7 +225,7 @@ function loopValue( vocab, s, resolved, canvas ) {
 }
 
 /** EntranceTab::apply(). */
-function entranceTab( vocab, s, resolved, media, canvas, effects ) {
+function entranceTab( vocab, s, resolved, media, canvas, effects, triggers ) {
 	const attrs = {};
 	const type = toText( s.nm_type ?? '' );
 	const starts = toText( s.nm_starts ?? 'view' );
@@ -223,7 +237,7 @@ function entranceTab( vocab, s, resolved, media, canvas, effects ) {
 			if ( '' !== value ) attrs[ 'split' === type ? 'data-nm-split' : 'data-nm-motion' ] = withMedia( value, media );
 		}
 	} else if ( 'timeline' === type ) {
-		attrs[ 'data-nm-timeline' ] = withMedia( timelineValue( s ), media );
+		attrs[ 'data-nm-timeline' ] = withMedia( timelineValue( s, triggers ), media );
 	}
 
 	const looped = loopValue( vocab, s, resolved, canvas );
@@ -450,11 +464,14 @@ export function context( s, { vocab, container = false, mobileQuery = '', rules 
  * @param {Function[]} [options.mediaQueries] The canvas twins of the
  *                                       `novamotion_media_query` filter, in order:
  *                                       fn( query, settings ) → the query to use.
+ * @param {Function[]} [options.timelineTriggers] Extensions' Timeline trigger functions,
+ *                                       fn( trigger, settings ) → `key: value;` fields for
+ *                                       `data-nm-timeline` ('' for none).
  * @param {Object}  [options.context]     What context() gave for these settings, so it
  *                                       is not worked out twice.
  * @return {Record<string, string>}
  */
-export function attributes( s, { vocab, container = false, canvas = false, mobileQuery = '', rules = [], effectValues = [], mediaQueries = [], context: given = null } = {} ) {
+export function attributes( s, { vocab, container = false, canvas = false, mobileQuery = '', rules = [], effectValues = [], mediaQueries = [], timelineTriggers = [], context: given = null } = {} ) {
 	if ( ! vocab || ! s || 'object' !== typeof s ) return {};
 
 	const { resolved, media } = given || context( s, { vocab, container, mobileQuery, rules, effectValues, mediaQueries } );
@@ -462,7 +479,7 @@ export function attributes( s, { vocab, container = false, canvas = false, mobil
 	const preview = ! canvas || 'yes' === ( s.nm_editor_preview ?? 'yes' );
 
 	return {
-		...( preview ? entranceTab( vocab, s, resolved, media, canvas, effectValues ) : {} ),
+		...( preview ? entranceTab( vocab, s, resolved, media, canvas, effectValues, timelineTriggers ) : {} ),
 		...( preview ? drawTab( vocab, s, media ) : {} ),
 		...( preview ? interactionTab( vocab, s, resolved, media, effectValues ) : {} ),
 		...scrollTab( vocab, s, resolved, media, preview ),

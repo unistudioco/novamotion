@@ -19,6 +19,11 @@
  *                                   fn( query, settings ) returns the query an
  *                                   element's motion runs under; returns a
  *                                   function that removes it
+ *   novaMotion.canvas.timelineTrigger( fn ) the canvas twin of an extension's Timeline
+ *                                   trigger: fn( trigger, settings ) returns the
+ *                                   `key: value;` fields for data-nm-timeline ('' for
+ *                                   none; any answer stops the default autoplay);
+ *                                   returns a function that removes it
  *   novaMotion.canvas.attributes( settings, { container } )
  *                                   what PHP writes on the page for these
  *                                   display settings (attributes/build.js)
@@ -43,7 +48,7 @@
  */
 import { attributes } from './attributes/build.js';
 import { displaySettings } from './attributes/settings.js';
-import { apply, effectValues, extend, mediaQuery, mediaQueries, rules } from './canvas/bridge.js';
+import { apply, effectValues, extend, mediaQuery, mediaQueries, rules, timelineTrigger, timelineTriggers } from './canvas/bridge.js';
 import { flush, preview, rebuildNow, startDriver } from './canvas/driver.js';
 
 const novaMotion = window.novaMotion || ( window.novaMotion = {} );
@@ -51,9 +56,10 @@ const novaMotion = window.novaMotion || ( window.novaMotion = {} );
 novaMotion.canvas = Object.assign( novaMotion.canvas || {}, {
 	extend,
 	mediaQuery,
+	timelineTrigger,
 	attributes: ( settings, { container = false } = {} ) => {
 		const { vocab, mobileQuery } = novaMotion.config?.canvas || {};
-		return attributes( settings, { vocab, container, mobileQuery, rules: rules(), effectValues: effectValues(), mediaQueries: mediaQueries() } );
+		return attributes( settings, { vocab, container, mobileQuery, rules: rules(), effectValues: effectValues(), mediaQueries: mediaQueries(), timelineTriggers: timelineTriggers() } );
 	},
 	settings: ( container ) => displaySettings( container ),
 	preview,

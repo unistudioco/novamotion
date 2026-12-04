@@ -210,6 +210,26 @@ export function playFrom( id ) {
 }
 
 /**
+ * Play the shown Timeline from `from` to `to` seconds, then stop there.
+ *
+ * @api Used by NovaMotion Pro; keep the signature (a change is announced in the changelog).
+ *
+ * @param {number} from
+ * @param {number} to
+ * @return {boolean} false when no Timeline is shown (nothing happens).
+ */
+export function playSpan( from, to ) {
+	const a = Number( from );
+	const b = Number( to );
+	if ( ! state.shown || ! tl() || ! Number.isFinite( a ) || ! Number.isFinite( b ) ) return false;
+	seek( Math.max( 0, a ) );
+	togglePlay();
+	state.stopAt = Math.min( Math.max( a, b ), state.map.round );
+	tick();
+	return true;
+}
+
+/**
  * Before an edit lands: the playhead to where the row starts, so the canvas
  * rebuilds the Timeline on the element's first pose (not its last); with
  * `play`, the row plays once the rebuilt Timeline is here (update()).

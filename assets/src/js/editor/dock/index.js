@@ -14,6 +14,8 @@
  *   seekTo( t )          the playhead to t, the canvas posed there
  *   rowStart( id )       where an element's row starts on the clock, or null
  *   playFrom( id )       play one element's row; true when the dock had it
+ *   playSpan( from, to ) play the shown Timeline from `from` to `to` seconds, then
+ *                        stop; false when none is shown
  *   cueRow( id, play )   the playhead to a row's start before an edit lands
  *   motionMode( on )     the Motion panel opened or closed: dock follows
  *   registerPart, registerMode, registerTool, registerMenu
@@ -37,7 +39,7 @@
  * copy / paste timing), picks.js.
  */
 import '../../../css/dock.css';
-import { cueRow, playFrom, seek, tick } from './clock.js';
+import { cueRow, playFrom, playSpan, seek, tick } from './clock.js';
 import { close, motionMode, reopen, start, update } from './follow.js';
 import { registerMenu, registerMode, registerPart, registerTool } from './registry.js';
 import { leadOf } from './span.js';
@@ -68,6 +70,7 @@ export const dockApi = {
 		return lead ? lead[ 0 ] : null;
 	},
 	playFrom,
+	playSpan,
 	cueRow,
 	motionMode,
 	registerPart,

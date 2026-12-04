@@ -84,6 +84,28 @@ const TIMELINE = '[data-nm-timeline]';
 const views = new WeakMap();
 
 /**
+ * A built Timeline's rows, read-only: each child's start and end in
+ * seconds on the Timeline's own clock, and its length. Null when `el` is
+ * not a started Timeline. A copy: changing it changes nothing.
+ *
+ * @api Used by NovaMotion Pro; keep the shape (a change is announced in the changelog).
+ *
+ * @param {Element} el A Timeline element.
+ * @return {{ duration: number, rows: Array<{ el: Element, start: number, end: number }>, labels: Object }|null}
+ */
+export function timelineMapOf( el ) {
+    const map = el?.matches?.( TIMELINE ) ? el._nmTimelineMap : null;
+    if ( ! map ) return null;
+    const rows = ( map.rows || [] )
+        .map( ( row ) => {
+            const span = row.in || row.draw || null;
+            return span ? { el: row.el, start: Number( span[ 0 ] ), end: Number( span[ 1 ] ) } : null;
+        } )
+        .filter( ( row ) => row && Number.isFinite( row.start ) && Number.isFinite( row.end ) );
+    return { duration: map.round, rows, labels: {} };
+}
+
+/**
  * The player of the Timeline an element is, or sits in (the nearest), as a
  * small stable view: seek( t ), play(), pause(), and currentTime, duration
  * and paused to read. Null when there is none (not a Timeline, not started,

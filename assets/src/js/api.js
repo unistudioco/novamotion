@@ -25,6 +25,7 @@
  *   novaMotion.engine.helpers          frozen: the engine's own building blocks, so an
  *                                      extension's runtime reuses them instead of
  *                                      copying them (see `helpers` below)
+ *   novaMotion.timelines.mapOf( el )   a started Timeline's { duration, rows: [ { el, start, end } ], labels }, or null
  *   novaMotion.timelines.extend( extension )   add to every Timeline
  *                                      (child kinds, row extras, triggers…:
  *                                      engine/timelines.js)
@@ -64,7 +65,7 @@
  */
 import * as kit from './kit/index.js';
 import { registerType, typeNames, initMotionEngine, initMotionEngineScoped, destroyMotionEngineScoped, initMotionEngineCopy } from './engine/index.js';
-import { extendTimelines, timelinePlayerOf } from './engine/timelines.js';
+import { extendTimelines, timelineMapOf, timelinePlayerOf } from './engine/timelines.js';
 import { queryScoped, queryAll, queryOne, closestOne, eachSafely, resolveTarget, splitTarget, outsideCopies, killTransition } from './engine/dom.js';
 import { entranceParams, clearPose, handBackNone, splitVars, RENAME } from './engine/props.js';
 import { parseMotionAttr, parseModuleAttr } from './engine/dsl.js';
@@ -164,6 +165,7 @@ export const novaMotion = Object.assign( existing, {
 	},
 	timelines: {
 		extend: extendTimelines,
+		mapOf: timelineMapOf,
 	},
 	on,
 } );

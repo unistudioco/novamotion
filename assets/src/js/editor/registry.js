@@ -54,6 +54,9 @@
  *                                     (after every view: a side drawer, e.g. a chat)
  *   registerIcon( name, svgInner )     an icon for the above (16x16, currentColor)
  *   sharedRows( names )                more rows under the effects (also: ( list ) => list)
+ *   hideRow( ( container, name ) => boolean )   hide a row of NovaMotion's own for an
+ *                                     element (display only; returns a function that
+ *                                     takes it back)
  *   on( 'open' | 'close' | 'select' | 'change', fn )
  *   open( at?, effect? ), close(), refresh()
  *   go( view )                         show a view ('list', or a registered one) — e.g.
@@ -208,6 +211,43 @@ export function registerEase( owner, def ) {
 
 export const easeFor = ( owner ) => eases.get( owner ) || null;
 
+const hiders = [];
+
+/**
+ * Hide one of NovaMotion's own rows in the Motion panel, for a reason
+ * Elementor's `condition` cannot say (the parent: a Timeline another
+ * extension plays by the scroll owns its children's timing). `fn( container,
+ * name )` returns true to hide the row `name` (an `@` row too: `@repeat`) for
+ * that element. Display only: nothing stored changes, and the value is kept.
+ * A function that throws hides nothing.
+ *
+ * @api Used by NovaMotion Pro; keep the signature (a change is announced in the changelog).
+ *
+ * @param {Function} fn ( container, name ) => boolean
+ * @return {() => void} Take it back.
+ */
+export function hideRow( fn ) {
+	if ( ! isFn( fn ) ) return () => {};
+	hiders.push( fn );
+	host?.touch();
+	return () => {
+		const at = hiders.indexOf( fn );
+		if ( at > -1 ) hiders.splice( at, 1 );
+		host?.touch();
+	};
+}
+
+/** Whether a registered function hides this row for this element. */
+export function rowHidden( container, name ) {
+	return hiders.some( ( fn ) => {
+		try {
+			return true === fn( container, name );
+		} catch ( e ) {
+			return false;
+		}
+	} );
+}
+
 export function sharedRows( names ) {
 	if ( isFn( names ) ) shared = names( shared.slice() ) || shared;
 	else if ( Array.isArray( names ) ) names.forEach( ( n ) => ! shared.includes( n ) && shared.push( n ) );
@@ -281,6 +321,7 @@ export function api( ui ) {
 		registerSection,
 		registerIcon,
 		sharedRows,
+		hideRow,
 		on,
 		open: ( at, effect ) => host?.open( at, effect ),
 		go: ( id ) => host?.go?.( id ),

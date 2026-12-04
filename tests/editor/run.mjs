@@ -1489,6 +1489,51 @@ test( 'Editor options (N-11): novaMotion.editor.optionsOf and optionLabel read a
 	eq( r.unknown, [ [], '' ], 'an unknown control or value has none' );
 } );
 
+test( 'Seams for Pro (N-18, N-20, N-21): hideRow hides a panel row and gives it back, timelineTrigger writes a trigger in the canvas, mapOf reads a Timeline', async () => {
+	// N-21: a row hidden for one element only, display only.
+	await setSettings( PLAIN, { nm_type: 'reveal', nm_effect: 'fade-up', nm_plays: 'every' } );
+	await openPanel( PLAIN, 'appear' );
+	const rowsOf = () => page.evaluate( ( i ) => window.novaMotion.panel.sharedRows ? [ ...document.querySelectorAll( '#elementor-panel .nm-panel__row, .nm-panel .nm-panel__row' ) ].map( ( r ) => r.textContent.trim() ).join( '|' ) : '', PLAIN );
+	const before = await rowsOf();
+	ok( /Plays/i.test( before ), 'the Plays row shows: ' + before.slice( 0, 160 ) );
+	await page.evaluate( () => { window.__hide = window.novaMotion.panel.hideRow( ( c, name ) => 'nm_plays' === name ); } );
+	await until( () => ! [ ...document.querySelectorAll( '.nm-panel__row' ) ].some( ( r ) => /Plays/i.test( r.textContent ) ), 'the Plays row to go' );
+	eq( await setting( PLAIN, 'nm_plays' ), 'every', 'its value is kept' );
+	await page.evaluate( () => window.__hide() );
+	await until( () => [ ...document.querySelectorAll( '.nm-panel__row' ) ].some( ( r ) => /Plays/i.test( r.textContent ) ), 'the Plays row back' );
+	await setSettings( PLAIN, { nm_type: '', nm_effect: 'fade-up', nm_plays: 'once' } );
+
+	// N-18: a trigger of an extension's is written, and free does not autoplay it.
+	const t = await inCanvas( `
+		const c = w.novaMotion.canvas;
+		const s = { nm_type: 'timeline', nm_timeline_trigger: 'scroll', nm_timeline_repeat: 0 };
+		const before = c.attributes( s )[ 'data-nm-timeline' ];
+		const off = c.timelineTrigger( ( trigger, settings ) => ( 'scroll' === trigger ? 'scroll: true; scrub: 1;' : '' ) );
+		const bad = c.timelineTrigger( () => { throw new Error( 'boom' ); } );
+		const hooked = c.attributes( s )[ 'data-nm-timeline' ];
+		const other = c.attributes( { nm_type: 'timeline', nm_timeline_trigger: 'autoplay' } )[ 'data-nm-timeline' ];
+		off(); bad();
+		return { before, hooked, other, after: c.attributes( s )[ 'data-nm-timeline' ] };
+	` );
+	eq( [ t.before, t.hooked, t.other, t.after ], [ 'autoplay: true;', 'scroll: true; scrub: 1;', 'autoplay: true;', 'autoplay: true;' ], 'the hook writes its fields, others keep autoplay, removing it goes back' );
+	for ( let i = errors.length - 1; i >= 0; i-- ) if ( errors[ i ].includes( 'a canvas timeline trigger hook failed' ) ) errors.splice( i, 1 );
+
+	// N-20 and N-16 need a built Timeline and the dock.
+	await openDock();
+	await pause( 600 );
+	const map = await inCanvas( `const el = w.document.querySelector( '.elementor-element-' + a ); const m = w.novaMotion.timelines.mapOf( el );
+		return m && { d: m.duration > 0, rows: m.rows.map( ( r ) => [ !! r.el, r.start, r.end ] ), labels: typeof m.labels, none: w.novaMotion.timelines.mapOf( w.document.body ) };`, DOCK );
+	ok( map && map.d && map.rows.length >= 2 && map.rows.every( ( [ e, a, b ] ) => e && b > a ) && 'object' === map.labels && null === map.none, 'mapOf gives the rows with start < end, null for a non-Timeline: ' + JSON.stringify( map ) );
+	const played = await page.evaluate( () => {
+		const d = window.novaMotion.dock;
+		return { ok: d.playSpan( 0.2, 0.6 ), bad: d.playSpan( 'x', 1 ) };
+	} );
+	eq( played, { ok: true, bad: false }, 'playSpan plays a span, and refuses a bad one' );
+	await until( () => window.novaMotion.dock.time() >= 0.55, 'the playhead to reach the span end' );
+	await pause( 400 );
+	ok( await page.evaluate( () => window.novaMotion.dock.time() < 0.75 ), 'and it stops there' );
+} );
+
 test( 'Canvas extend context (N-10b): an extension is told the conflict rule, the media query and whether it is a Container, as PHP’s novamotion_resolve is', async () => {
 	await inCanvas( `
 		w.__ctxOff = w.novaMotion.canvas.extend( ( container, settings, attrs, ctx ) => {
