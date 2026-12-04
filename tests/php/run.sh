@@ -13,9 +13,16 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 [[ -f "$ROOT/.dev.env" ]] && source "$ROOT/.dev.env"
 [[ -n "${NOVAMOTION_WP_PATH:-}" ]] || { echo "No dev site: run bin/dev-site.sh first." >&2; exit 2; }
 
+# As in bin/plugin-check.sh: a Local (localwp.com) site runs MySQL on its own
+# socket, which WP-CLI has to be told about.
+WP=(wp)
+if [[ -n "${NOVAMOTION_MYSQL_SOCKET:-}" ]]; then
+	WP=(php -d "mysqli.default_socket=${NOVAMOTION_MYSQL_SOCKET}" -d memory_limit=1G "$(command -v wp)")
+fi
+
 status=0
 for test in "$ROOT"/tests/php/*-test.php; do
 	echo "== $(basename "$test")"
-	wp --path="$NOVAMOTION_WP_PATH" --allow-root --exec='define( "REST_REQUEST", true );' eval-file "$test" || status=1
+	"${WP[@]}" --path="$NOVAMOTION_WP_PATH" --allow-root --exec='define( "REST_REQUEST", true );' eval-file "$test" || status=1
 done
 exit $status

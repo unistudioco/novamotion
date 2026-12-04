@@ -18,5 +18,6 @@ export { splitText } from './split.js';
 export { layoutOf } from './layout.js';
 export { whenMedia } from './media.js';
 export { scramble, scrambleStep } from './text.js';
+export { drawable, drawSegment, drawEase, hasStroke, motionPath, morphTo } from './svg.js';
 export { timelineHandle } from './handle.js';
 export { introPending, whenIntro } from './intro.js';

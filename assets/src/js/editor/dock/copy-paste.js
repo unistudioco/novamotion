@@ -23,16 +23,19 @@
  * Timing is every row's place and length, in order, from one Timeline to
  * another: the second plays to the first's rhythm, keeping its own looks.
  *
- * A part Pro registered takes part through registerPart (registry.js):
+ * A registered part (SVG Draw, draw-part.js; Pro's) takes part through
+ * registerPart (registry.js): `spec: { scope }` (kept as that part of a
+ * Motion Spec, as the In and the Loop are: SVG Draw is the Spec's `draw`) or
  * `copy( entry ) -> { keys, on }` (the settings that make it up, and
  * settings to force on when pasted), `remove( entry ) -> settings` (what
  * deleting it writes), `timing( entry )` (what to keep of it with the
- * timing) and `pasteTiming( entry, data, settings )`.
+ * timing) and `pasteTiming( entry, data, settings, target )`. A row with no
+ * In (only a Draw) is timed by its Draw.
  *
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
  * lines 5413-5496 (clipboard, partKeys, copyPart, pastePart), 5622-5630
  * (deletePart) and 5933-5979 (timingRows, timingClip, copyTiming,
- * pasteTiming). Scroll Animation and Out are NovaMotion Pro's.
+ * pasteTiming). Scroll Keyframes and Out are NovaMotion Pro's.
  */
 import { __ } from '../../lib/i18n.js';
 import { batch, nameOf, setting, write } from './glue.js';
@@ -40,6 +43,7 @@ import { nodeOf, settingsFor } from '../../spec/index.js';
 import { validate } from '../../spec/validate.js';
 import { partEntries, partOf } from './registry.js';
 import { settingsOf } from './commit.js';
+import { leadOf } from './span.js';
 import { state, ui } from './state.js';
 import { round } from './util.js';
 
@@ -73,7 +77,13 @@ const SPEC_PARTS = {
 	loop: { scope: [ 'loop' ] },
 };
 
-/** A free part as a Spec: the In's `entrance` (no `at`), or the `loop`, switched on. */
+/**
+ * How a part is written back from a Spec: a free one's above, or a registered
+ * part's own `spec` ({ scope: [ 'draw' ] }: SVG Draw is the Spec's `draw`).
+ */
+const specPart = ( part ) => SPEC_PARTS[ part ] || partOf( part )?.spec || null;
+
+/** A part as a Spec: the In's `entrance` (no `at`), or its object (`loop`, `draw`), switched on. */
 function partSpec( entry, part ) {
 	const node = nodeOf( entry.container );
 	if ( 'in' === part ) {
@@ -83,12 +93,13 @@ function partSpec( entry, part ) {
 		return { spec: 1, entrance };
 	}
 	// Turning a part on travels with it: a loop that was off when copied still pastes as on.
-	return { spec: 1, loop: Object.assign( {}, node.loop || {}, { on: true } ) };
+	const key = specPart( part ).scope[ 0 ];
+	return { spec: 1, [ key ]: Object.assign( {}, node[ key ] || {}, { on: true } ) };
 }
 
 /** A registered part's settings, from its copy(): the keys that make it up, and what to switch on. */
-function partSettings( entry, part ) {
-	const own = partOf( part )?.copy?.( entry );
+function partSettings( entry, part, bar ) {
+	const own = partOf( part )?.copy?.( entry, bar );
 	const settings = {};
 	( own && Array.isArray( own.keys ) ? own.keys : [] ).forEach( ( key ) => {
 		const value = setting( entry.container, key );
@@ -97,10 +108,10 @@ function partSettings( entry, part ) {
 	return Object.assign( settings, ( own && own.on ) || {} );
 }
 
-export function copyPart( entry, part ) {
+export function copyPart( entry, part, bar = null ) {
 	const clip = { part, from: nameOf( entry.container ) };
-	if ( SPEC_PARTS[ part ] ) clip.spec = partSpec( entry, part );
-	else clip.settings = partSettings( entry, part );
+	if ( specPart( part ) ) clip.spec = partSpec( entry, part );
+	else clip.settings = partSettings( entry, part, bar );
 
 	try {
 		window.localStorage.setItem( CLIP, JSON.stringify( clip ) );
@@ -111,9 +122,9 @@ export function pastePart( entry ) {
 	const clip = clipboard();
 	if ( ! clip ) return;
 	let settings = clip.settings || null;
-	if ( clip.spec && SPEC_PARTS[ clip.part ] ) {
+	if ( clip.spec && specPart( clip.part ) ) {
 		const checked = validate( clip.spec );
-		settings = checked.ok ? settingsFor( entry.container, checked.spec, SPEC_PARTS[ clip.part ] ) : null;
+		settings = checked.ok ? settingsFor( entry.container, checked.spec, specPart( clip.part ) ) : null;
 	}
 	if ( ! settings ) return;
 	write( entry.container, settings );
@@ -121,26 +132,26 @@ export function pastePart( entry ) {
 }
 
 /** In: the element leaves the sequence (no entrance). Then Loop: switched off. */
-export function deletePart( entry, part ) {
+export function deletePart( entry, part, bar = null ) {
 	let settings = null;
 	if ( 'in' === part ) settings = { nm_type: '' };
 	else if ( 'loop' === part ) settings = { nm_loop_on: '' };
-	else settings = partOf( part )?.remove?.( entry ) || null;
+	else settings = partOf( part )?.remove?.( entry, bar ) || null;
 	if ( ! settings ) return;
 	write( entry.container, settings );
 	state.active = null;
 }
 
-/** Whether a part can be copied and pasted: the free two, and the registered that say so. */
-export const copyable = ( part ) => 'in' === part || 'loop' === part || 'function' === typeof partOf( part )?.copy;
+/** Whether a part can be copied and pasted: the free two, and the registered that say so (a `spec` or a `copy`). */
+export const copyable = ( part ) => 'in' === part || 'loop' === part || !! partOf( part )?.spec || 'function' === typeof partOf( part )?.copy;
 
 // ── A Timeline's timing ──────────────────────────────────────────────────
 
-/** The rows of the Timeline shown, in order, that have a bar of their own to time. */
+/** The rows of the Timeline shown, in order, that have a bar of their own to time (an In, or a Draw-only row's Draw). */
 function timingRows() {
 	return ( state.map ? state.map.rows : [] )
 		.map( ( row ) => Object.values( ui.rows ).find( ( e ) => e.row === row ) || null )
-		.filter( ( entry ) => entry && entry.row.in && ! entry.row.sceneHead && ! entry.row.scroll );
+		.filter( ( entry ) => entry && leadOf( entry.row ) && ! entry.row.sceneHead && ! entry.row.scroll );
 }
 
 /** What was copied, { from, rows }, or null. */
@@ -155,7 +166,7 @@ export function timingClip() {
 
 export function copyTiming() {
 	const rows = timingRows().map( ( entry ) => {
-		const row = { in: entry.row.in.slice() };
+		const row = { in: entry.row.in ? entry.row.in.slice() : null };
 		partEntries().forEach( ( [ name, part ] ) => {
 			try {
 				const data = part.timing?.( entry );
@@ -177,11 +188,14 @@ export function pasteTiming() {
 	batch( () => {
 		timingRows().forEach( ( entry, i ) => {
 			const from = clip.rows[ i ];
-			if ( ! from || ! Array.isArray( from.in ) ) return;
-			const settings = settingsOf( { part: 'in', mode: 'both', entry, from: entry.row.in.slice(), now: [ round( from.in[ 0 ] ), round( from.in[ 1 ] ) ] } );
+			if ( ! from ) return;
+			// The In's place and length, where both rows have an In.
+			const both = Array.isArray( from.in ) && entry.row.in;
+			const inNow = both ? [ round( from.in[ 0 ] ), round( from.in[ 1 ] ) ] : entry.row.in;
+			const settings = both ? settingsOf( { part: 'in', mode: 'both', entry, from: entry.row.in.slice(), now: inNow } ) : {};
 			Object.keys( from.parts || {} ).forEach( ( name ) => {
 				try {
-					partOf( name )?.pasteTiming?.( entry, from.parts[ name ], settings );
+					partOf( name )?.pasteTiming?.( entry, from.parts[ name ], settings, { in: inNow || null } );
 				} catch ( e ) {}
 			} );
 			if ( Object.keys( settings ).length ) write( entry.container, settings );

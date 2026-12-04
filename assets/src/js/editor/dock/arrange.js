@@ -12,6 +12,7 @@
 import { __, sprintf } from '../../lib/i18n.js';
 import { moveRows } from './commit.js';
 import { pickedIds } from './picks.js';
+import { leadOf } from './span.js';
 import { hooks, save, state, ui } from './state.js';
 import { el, round } from './util.js';
 
@@ -40,11 +41,12 @@ export function arrangeIcon( paths ) {
  * @param {string} how 'starts', 'ends', 'spread', 'cascade' or 'chain'.
  */
 export function arrange( how ) {
-	const ids = pickedIds().filter( ( id ) => ! ui.rows[ id ].row.sceneHead && ui.rows[ id ].row.in );
+	// Each row by the bar that stands for its element: its In, or a Draw-only row's Draw (span.js).
+	const ids = pickedIds().filter( ( id ) => ! ui.rows[ id ].row.sceneHead && leadOf( ui.rows[ id ].row ) );
 	if ( ids.length < 2 ) return;
 
 	const rows = ids
-		.map( ( id ) => ( { id, a: ui.rows[ id ].row.in[ 0 ], b: ui.rows[ id ].row.in[ 1 ] } ) )
+		.map( ( id ) => ( { id, a: leadOf( ui.rows[ id ].row )[ 0 ], b: leadOf( ui.rows[ id ].row )[ 1 ] } ) )
 		.sort( ( p, q ) => p.a - q.a );
 	const deltas = {};
 

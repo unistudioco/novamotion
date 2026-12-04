@@ -9,6 +9,8 @@ declare( strict_types = 1 );
 
 namespace NovaMotion\Spec;
 
+use NovaMotion\Elementor\ScrollEffects;
+
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -40,6 +42,15 @@ final class Mapper {
 
 			if ( 'position' === $field['base'] ) {
 				self::read_position( $node, $field, $settings[ $key ] ?? '' );
+				continue;
+			}
+
+			if ( 'effects' === $field['base'] ) {
+				$clean = Clean::value( $field, self::read_effects( $settings ), true );
+
+				if ( $clean['keep'] && array() !== $clean['value'] ) {
+					self::put( $node, $path, $clean['value'] );
+				}
 				continue;
 			}
 
@@ -111,6 +122,11 @@ final class Mapper {
 
 			$value = $present ? self::get( $node, $path ) : null;
 
+			if ( 'effects' === $field['base'] ) {
+				$out = array_merge( $out, self::write_effects( is_array( $value ) ? $value : array() ) );
+				continue;
+			}
+
 			$out[ $key ] = null === $value ? $field['default'] : self::to_setting( $field, $value );
 
 			if ( 'color' === $field['base'] ) {
@@ -159,6 +175,9 @@ final class Mapper {
 				}
 				return is_string( $setting ) ? $setting : null;
 
+			case 'effects':
+				return array();
+
 			case 'markers':
 				if ( '' === $setting || null === $setting ) {
 					return array();
@@ -168,6 +187,12 @@ final class Mapper {
 
 			case 'off':
 				return is_string( $setting ) ? self::parse_off( $setting ) : null;
+
+			case 'list':
+				if ( '' === $setting || null === $setting ) {
+					return array();
+				}
+				return is_array( $setting ) ? array_values( $setting ) : null;
 
 			case 'json':
 				if ( '' === $setting || null === $setting ) {
@@ -217,6 +242,11 @@ final class Mapper {
 				return implode( ',', $pairs );
 
 			case 'json':
+				// A control that stores an array keeps the array (an empty one
+				// for no value); the others keep JSON text.
+				if ( 'array' === ( $field['store'] ?? null ) ) {
+					return is_array( $value ) ? $value : array();
+				}
 				return null === $value || '' === $value ? '' : self::json_text( $value );
 
 			default:
@@ -393,6 +423,62 @@ final class Mapper {
 		}
 
 		return is_int( $at ) || is_float( $at ) ? Clean::seconds( (float) $at ) : '';
+	}
+
+	/**
+	 * The Scroll Effects that are on, as the Spec's list: the rows that run
+	 * (ScrollEffects::rows(): the master switch, a row's switch, clean values).
+	 *
+	 * @param array<string, mixed> $settings The element's settings.
+	 * @return list<array{type: string, dir: string, speed: int|float, range: array{int, int}}>
+	 */
+	public static function read_effects( array $settings ): array {
+		$list = array();
+
+		foreach ( ScrollEffects::rows( $settings ) as $row => $values ) {
+			$list[] = array(
+				'type'  => $row,
+				'dir'   => $values['dir'],
+				'speed' => Clean::num( (float) $values['speed'] ),
+				'range' => array( $values['from'], $values['to'] ),
+			);
+		}
+
+		return $list;
+	}
+
+	/**
+	 * A (clean) list of Scroll Effects as the settings their controls store:
+	 * the master switch, and for every row its switch and its direction,
+	 * speed and range — a row the list leaves out is off, at its defaults.
+	 *
+	 * @param array<mixed> $effects The Spec's `scroll.effects`.
+	 * @return array<string, mixed>
+	 */
+	public static function write_effects( array $effects ): array {
+		$by_type = array();
+
+		foreach ( $effects as $item ) {
+			if ( is_array( $item ) && is_string( $item['type'] ?? null ) ) {
+				$by_type[ $item['type'] ] = $item;
+			}
+		}
+
+		$out = array( 'nm_scroll_fx' => array() !== $by_type ? 'yes' : '' );
+
+		foreach ( ScrollEffects::ROWS as $row => $directions ) {
+			$key  = 'nm_sfx_' . $row;
+			$item = $by_type[ $row ] ?? null;
+			$span = is_array( $item['range'] ?? null ) ? array_values( $item['range'] ) : array();
+
+			$out[ $key ]            = null === $item ? '' : 'yes';
+			$out[ $key . '_dir' ]   = $item['dir'] ?? $directions[0];
+			$out[ $key . '_speed' ] = $item['speed'] ?? ScrollEffects::DEFAULT_SPEED;
+			$out[ $key . '_from' ]  = $span[0] ?? 0;
+			$out[ $key . '_to' ]    = $span[1] ?? 100;
+		}
+
+		return $out;
 	}
 
 	/**

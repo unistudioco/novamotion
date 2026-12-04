@@ -27,6 +27,8 @@ final class Dsl {
 	 * like "Client's" losing its apostrophe.
 	 *
 	 * @param string $value Free text from a control.
+	 *
+	 * @api Used by NovaMotion Pro; keep the signature (a change is a breaking change, announced in the changelog).
 	 */
 	public static function safe( string $value ): string {
 		return str_replace( array( "'", '"', ';' ), '', $value );
@@ -36,6 +38,8 @@ final class Dsl {
 	 * A `key: value;` list from parts, ready for an attribute.
 	 *
 	 * @param array<int, string> $parts `key: value` strings.
+	 *
+	 * @api Used by NovaMotion Pro; keep the signature (a change is a breaking change, announced in the changelog).
 	 */
 	public static function join( array $parts ): string {
 		return array() === $parts ? '' : implode( '; ', $parts ) . ';';
@@ -49,6 +53,8 @@ final class Dsl {
 	 *
 	 * @param string $value The built attribute value.
 	 * @param string $media Media query, or '' for no gate.
+	 *
+	 * @api Used by NovaMotion Pro; keep the signature (a change is a breaking change, announced in the changelog).
 	 */
 	public static function with_media( string $value, string $media ): string {
 		return '' === $media ? $value : $value . " media: '" . $media . "';";
@@ -59,6 +65,8 @@ final class Dsl {
 	 * or a CSS custom property (an Elementor global colour). '' otherwise.
 	 *
 	 * @param string $value Raw colour from a COLOR control.
+	 *
+	 * @api Used by NovaMotion Pro; keep the signature (a change is a breaking change, announced in the changelog).
 	 */
 	public static function color( string $value ): string {
 		$value = trim( $value );

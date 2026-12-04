@@ -25,7 +25,7 @@
  */
 import { scene, to, kill, whenMedia, queueRefresh } from '../kit/index.js';
 import { parseMotionAttr } from './dsl.js';
-import { outsideCopies, killTransition, adminBarFixedHeight } from './dom.js';
+import { outsideCopies, killTransition, adminBarFixedHeight, queryOne, eachSafely } from './dom.js';
 
 const STICKY_Z = 10;
 
@@ -65,7 +65,8 @@ function build( el, config ) {
     const line = () => offset + adminBarFixedHeight();
 
     let end;
-    const boundary = config.boundary ? document.querySelector( config.boundary ) : null;
+    // A boundary that is not valid CSS finds nothing: it sticks within its parent.
+    const boundary = config.boundary ? queryOne( document, config.boundary ) : null;
     let endTrigger;
     if ( boundary && 'top' === config.boundaryEnd ) {
         endTrigger = boundary;
@@ -138,7 +139,7 @@ function build( el, config ) {
  * @param {Document|Element} [root]
  */
 export function initSticky( root = document ) {
-    root.querySelectorAll( '[data-nm-sticky]' ).forEach( ( el ) => {
+    eachSafely( Array.from( root.querySelectorAll( '[data-nm-sticky]' ) ), 'sticky', ( el ) => {
         if ( ! outsideCopies( root )( el ) || el._nmStickyStop ) return;
         const config = parseMotionAttr( el.getAttribute( 'data-nm-sticky' ) );
         el._nmStickyStop = config.media

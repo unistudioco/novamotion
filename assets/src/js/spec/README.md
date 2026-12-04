@@ -46,8 +46,8 @@ grouped by what they do, and a safe way to write them.
 Defaults, ranges and choices come from the controls as Elementor registered
 them; `describe()` prints them all (with labels and the conditions under which
 each one applies, `when`). Types: `enum` (one of the choices), `number` /
-`int` (in range), `bool`, `selector`, `text`, `color`, `slider`, `markers`,
-`off`, `position`.
+`int` (in range), `bool`, `selector`, `text`, `color`, `slider`, `markers`, `effects`,
+`off`, `position`, `list`.
 
 | Path | Setting | Type |
 |---|---|---|
@@ -68,14 +68,37 @@ each one applies, `when`). Types: `enum` (one of the choices), `number` /
 | `loop.on`, `.motion`, `.shine`, `.duration`, `.strength`, `.reverse`, `.gap`, `.count`, `.offset`, `.random`, `.organic`, `.origin_x`, `.origin_y`, `.play`, `.wave`, `.wave_delay` | `nm_loop_*` | Then Loop |
 | `interaction.type`, `.by`, `.effect`, `.hidden`, `.hidden_touch`, `.duration`, `.ease`, `.selector` | `nm_interaction*` | Hover / Click |
 | `mouse.follow.*`, `mouse.tilt.*`, `mouse.magnet.*` | `nm_mouse_*` | Mouse Follow, 3D Tilt, Magnetic |
+| `scroll.effects` | `nm_scroll_fx`, `nm_sfx_{row}`, `_dir`, `_speed`, `_from`, `_to` | Scroll Effects: `[ { "type": "y", "dir": "up", "speed": 4, "range": [ 0, 100 ] } ]`. `type` is a row (`y`, `x`, `fade`, `blur`, `rot`, `scale`), `dir` one of its directions, `speed` 0–10, `range` `[ from, to ]` in percent (from below to). One item per row, in the rows' order; what an item leaves out takes the control's default; a row that is not in the list is off. `describe()` prints the rows, their directions and every stored setting. |
+| `scroll.relative` | `nm_sfx_relative` | Scroll Effects: `viewport` or `page` |
 | `scroll.sticky.*` | `nm_sticky*` | Sticky |
 | `scroll.velocity.on` / `.max` | `nm_velocity_skew` / `_max` | Scroll Speed |
+| `draw.on` | `nm_draw` | SVG Draw: the master switch (`true` / `false`). Nothing below plays while it is off |
+| `draw.start` | `nm_draw_start` | `view` (default) or `load` |
+| `draw.dir` | `nm_draw_dir` | `in` (default), `out` or `in-out` |
+| `draw.duration` · `draw.delay` | `nm_draw_duration`, `nm_draw_delay` | Seconds: duration 0.1–10 (1.5), delay 0–10 (0) |
+| `draw.ease` | `nm_draw_ease` | `smooth` (default), `in-out`, `expo`, `sharp`, `overshoot`, `elastic`, `bounce`, `linear` |
+| `draw.stagger` | `nm_draw_stagger` | Seconds between paths, 0–2; 0 is off |
+| `draw.fill` | `nm_draw_fill` | `none` (default) or `fade` |
+| `draw.once` | `nm_draw_once` | `true` (default) plays once; `false` draws again each time it enters |
+| `draw.target` | `nm_draw_target` | CSS selector for the shapes, at most 120 characters, no tags, quotes, `;` or braces. Empty draws every shape in the element |
 | `off` | `nm_off` | the eye: `{ "loop": "yes" }` — effects hidden, and the value that shows each again |
 | `mobile_off` | `nm_mobile_off` | bool |
 | `preview` | `nm_editor_preview` | bool (Live Preview in Editor) |
 
 A colour is a CSS colour, or `{ "global": "globals/colors?id=…" }` for an
 Elementor global colour.
+
+A `list` is some of a field's own `options`, for a control that stores an array
+of strings (a multiple SELECT): `[ "desktop", "mobile" ]`. The field names its
+options itself, a non-empty list of strings: unlike an `enum`'s, they are not
+read from the control, and a `list` field without them is not registered. A
+list is cleaned to the allowed strings, each once, in the order of `options`,
+so two lists that pick the same choices are the same value; an empty list is a
+value (none picked) and is the default unless the control has another. A value
+that is not a list is refused (`invalid`); an item that is not an allowed string
+is dropped (`cleaned`).
+The setting is the same array. `describe()` prints the options like an `enum`'s,
+`[ { "value", "label" } ]`.
 
 A Spec is an exact image of the settings: a value that is set but not used
 right now (Split By on a Reveal, a loop's options while the loop is off) is
@@ -107,7 +130,15 @@ numbers on read would change stored data on the next write-back; keeping the
 raw text alone would leave writers to guess what `"<"` means. Both together
 give an exact round trip *and* a time anyone can compute with. To know when a
 child that follows plays, read `context( id )`: a Timeline's `timeline.rows`
-are the engine's own map (`in: [ start, end ]`).
+are the engine's own map (`in: [ start, end ]`, and `draw: [ start, end ]` for
+an SVG Draw; a child with only a Draw has `in: null`).
+
+SVG Draw inside a Timeline plays on the Timeline's clock: `draw.delay` counts
+from the element's In start (`in[ 0 ]`), or from the Timeline's start for a
+child with only a Draw, and the Draw lasts `draw.duration` (plus its stagger
+across the shapes and a fill fade). `draw.start` and `draw.once` are not used
+there: the Timeline decides when it plays. A Draw does not move the child
+that follows; the Timeline's round runs to its end.
 
 ## Writing a Spec
 
@@ -180,6 +211,17 @@ and, for its cleaner in the editor, `novaMotion.spec.registerType( 'tracks',
 or changed; `spec`, `element` and `children` are reserved. Choices an
 extension adds to a NovaMotion list (a trigger, an entrance type) come with its
 controls and are marked `pro` in `describe()`.
+
+A `json` part is kept in its setting as JSON text. A control that stores an
+array instead (an extension's repeater-like data) names `store => 'array'`
+(`store: 'array'` in JavaScript): the setting is then the array itself, an
+empty one for no value, and it is read back from either form, so text a
+version before stored still reads.
+
+A multiple SELECT is a `list`: `$fields['devices'] = array( 'key' => 'nm_devices',
+'type' => 'list', 'options' => array( 'desktop', 'tablet', 'mobile' ) )`, and in
+JavaScript `novaMotion.spec.register( 'devices', { key: 'nm_devices', type: 'list',
+options: [ 'desktop', 'tablet', 'mobile' ] } )`.
 
 ## Versions
 

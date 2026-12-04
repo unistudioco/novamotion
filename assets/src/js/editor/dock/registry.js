@@ -6,22 +6,41 @@
  * through these, never by editing the dock:
  *
  *   registerPart( name, { draw( lane, row, entry, kit ), legend, ... } )
- *       A kind of bar on a row (Out, clips, keyframes). `draw` runs for every
- *       row, after the In and Loop bars, and appends to the row's `lane`;
- *       `row` is the engine's map row (`_nmTimelineMap.rows`), `entry` is
- *       { line, row, container, in }, `kit` is { el, x, position, lab, fmt,
- *       round, state }. `legend` ({ key, label }) adds an entry to the
- *       footer's key (class nm-dock__swatch--{key}). `label` names the part
- *       in menus. `ease( entry )` lets it open the easing picker.
+ *       A kind of bar on a row (SVG Draw, which the free dock registers
+ *       itself in draw-part.js; Pro's Out, clips, keyframes). `draw` runs for
+ *       every row, after the In and Loop bars, and appends to the row's
+ *       `lane`; `row` is the engine's map row (`_nmTimelineMap.rows`),
+ *       `entry` is { line, row, container, in, lane } (`in` is null on a row
+ *       with no In), `kit` is { el, x, position, lab, fmt, round, state }.
+ *       `legend` ({ key, label, optional }) adds an entry to the footer's
+ *       key (class nm-dock__swatch--{key}); `optional`: shown only while a
+ *       row has the part's bar (`span`). `label` names the part in menus.
+ *       Every hook that is about one bar gets that bar's element as its
+ *       last argument (`bar`, null when no bar of the part is meant): a part
+ *       that draws several bars on a row (clips) tells them apart by an id
+ *       of its own in `bar.dataset.key`.
+ *       `ease( entry, bar )` -> { current, set( value ), title, defaults, key }
+ *       lets it open the easing picker (`key`: the control whose choices it
+ *       offers, `nm_ease` when left out); the right-click menu then offers
+ *       "Easing…" and a double-click on the bar opens it, as for the In.
+ *       `facts( entry, bar )` -> [ { label, text } | { text } ] adds to the
+ *       footer's account of the selected row (`bar`: its marked bar, when
+ *       that is one of this part's).
+ *       `span( row )` -> [ from, to ] | null: the part's time on a map row.
+ *       On a row with no In bar, the first part with a span stands for the
+ *       element (span.js): Previous / Next, align, distribute, cascade,
+ *       nudge, a group drag and Copy timing use it.
  *       The editing tools reach a part through these (all optional; a bar
  *       is `.nm-dock__bar[data-part="{name}"]`, with `.nm-dock__grip--start`
  *       / `--end` grips if its length can change):
- *         drag( entry ) -> [ from, to ] | null
+ *         drag( entry, bar ) -> [ from, to ] | null
  *             the span of the part's bar when it may be dragged (the dock
  *             does the pointer, snapping and the one undo step).
+ *         limits( entry, bar ) -> { min }
+ *             the earliest its start may be dragged to (default 0).
  *         commit( d, settings )
  *             runs for EVERY drag with d = { part, mode: 'move' | 'start' |
- *             'end' | 'both', entry, from, now }; add the part's settings
+ *             'end' | 'both', entry, from, now, bar }; add the part's settings
  *             to `settings` when d.part is its own, or adjust what the In
  *             bar's will write (stretching tracks with it).
  *         shift( entry, delta, settings )
@@ -29,13 +48,14 @@
  *             align / distribute / cascade): add what moves with it.
  *         magnet( entry ) -> number[]
  *             times of this row that other bars' edges lock onto.
- *         copy( entry ) -> { keys, on } / remove( entry ) -> settings
+ *         copy( entry, bar ) -> { keys, on } / remove( entry, bar ) -> settings
  *             Copy, Paste and Delete of the part: the settings that make it
  *             up (and some to force on when pasted), and what deleting it
  *             writes.
- *         timing( entry ) / pasteTiming( entry, data, settings )
+ *         timing( entry ) / pasteTiming( entry, data, settings, target )
  *             what to keep of it with a Timeline's copied timing, and how
- *             to put it back (adding to `settings`).
+ *             to put it back (adding to `settings`); `target.in` is the
+ *             row's In span once the paste has landed (null: no In).
  *   registerMode( name, { match( selection ), map( host ), label( t ), step,
  *                         commit( d ), shift( entry, delta ) } )
  *       Another thing the dock follows besides a Timeline (a section's scroll
@@ -50,7 +70,8 @@
  *       A button in the header's tools.
  *   registerMenu( ( entry, part, extra ) => [ { label, icon, keys, action,
  *       danger, disabled, title } | 'sep' ] )
- *       Items for the right-click menu of a bar.
+ *       Items for the right-click menu of a bar (`extra.bar`: the bar
+ *       pressed, null on the lane; `extra.t`: the time under the pointer).
  *
  * Each returns a function that takes the registration back. A registration
  * after the dock is built redraws it (`changed`).
@@ -101,5 +122,25 @@ export const partList = () => Array.from( parts.values() );
 /** [ name, definition ] for every registered part. */
 export const partEntries = () => Array.from( parts.entries() );
 export const partOf = ( name ) => parts.get( String( name ) ) || null;
+
+/**
+ * One bar of a part on a row: the one whose `data-key` is `key` (a part that
+ * draws several bars on a row, as Pro's clips do, gives each its own id
+ * there), else the part's first bar. Null when the row has none.
+ *
+ * @param {Object} entry { line, … }
+ * @param {string} part  The part's name.
+ * @param {string} [key] The bar's `data-key`.
+ * @return {HTMLElement|null}
+ */
+export function barFor( entry, part, key = '' ) {
+	const line = entry?.line;
+	if ( ! line || ! part ) return null;
+	const bars = Array.from( line.querySelectorAll( '.nm-dock__bar[data-part]' ) ).filter( ( b ) => b.dataset.part === String( part ) );
+	return ( key ? bars.find( ( b ) => b.dataset.key === String( key ) ) : null ) || bars[ 0 ] || null;
+}
+
+/** What the dock remembers of a pressed bar: its element, part and key. */
+export const activeOf = ( id, bar ) => ( { id, part: bar.dataset.part, key: bar.dataset.key || '' } );
 export const toolList = () => Array.from( tools.values() );
 export const menuList = () => menus.slice();

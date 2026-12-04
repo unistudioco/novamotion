@@ -23,6 +23,26 @@ ADDING AN ICON
 NovaMotion Pro brings its own icons through novaMotion.panel.registerIcon(),
 never by adding files here.
 
+PHOSPHOR ICONS
+
+Most effect icons are Phosphor Icons (MIT, (c) Phosphor Icons; the licence is
+assets/src/icons/PHOSPHOR-LICENSE.txt and readme.txt credits it). Each is the
+"bold" weight, redrawn from Phosphor's 256 grid to this 16x16 artboard (every
+coordinate divided by 16, so a 24-unit stroke is the 1.5px the other icons
+have) and kept as one filled path. horizontal-track is mouse-scroll turned 90
+degrees, the turn baked into the path. The id is Phosphor's name, except
+motion-path (Phosphor's `path`) and horizontal-track; scroll-effects is
+Phosphor's hand-withdraw. wave-sine (the Easing row's curve button),
+bounding-box (Morph) and diamonds-four (Keyframes) are Phosphor's own names.
+scroll-text is the ns-framework drawing. dock-icons/scribble.svg is the same
+Phosphor scribble as icons/scribble.svg: the Timeline dock's SVG Draw bar.
+
+crown-simple is the exception: the "regular" weight, so it reads as an outline
+(1px at 16px). It is the Pro marker (D-59), shown through a CSS mask over a
+gradient (.nm-panel__pro in panel.css) rather than as an icon() in
+currentColor; the same one-path conversion applies (arc flags and rotations
+are not scaled, everything else is divided by 16).
+
 WHAT IT DOES TO EACH SVG
 
 - Keeps the shapes, in currentColor, so an icon takes the colour of the text

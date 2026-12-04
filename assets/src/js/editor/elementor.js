@@ -197,9 +197,22 @@ export function optionsOf( control ) {
 	return out;
 }
 
+/**
+ * A control's choices on an element, as [ value, label ] pairs — optionsOf()
+ * for `novaMotion.editor`, which names the control the way get() and write()
+ * do. An unknown control has none.
+ *
+ * @param {Object} container An Elementor container.
+ * @param {string} name      The control's name.
+ * @return {Array<[string, string]>}
+ */
+export function controlOptions( container, name ) {
+	return optionsOf( controlsOf( container )[ name ] );
+}
+
 /** The label a select or choose shows for a value. */
 export function optionLabel( container, name, value ) {
-	const found = optionsOf( controlsOf( container )[ name ] ).find( ( [ v ] ) => String( v ) === String( value ) );
+	const found = controlOptions( container, name ).find( ( [ v ] ) => String( v ) === String( value ) );
 	return found ? found[ 1 ] : '';
 }
 

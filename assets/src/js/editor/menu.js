@@ -11,7 +11,7 @@
  */
 import { __ } from '../lib/i18n.js';
 import { selected } from './elementor.js';
-import { effectsOf } from './effects.js';
+import { effectsOf, hasMotionSet } from './effects.js';
 import { clipboardApi as clip } from './copy-paste.js';
 import { viewOf } from './registry.js';
 
@@ -117,9 +117,9 @@ function contextMenu( groups, view ) {
 			shortcut: '⌥M',
 			callback: () => openFor( view ),
 		},
-		{ name: 'novamotion_copy', title: __( 'Copy effects', 'novamotion' ), shortcut: '⌥⇧C', isEnabled: () => effectsOf( view.getContainer() ).length > 0, callback: () => clip.copy( view.getContainer() ) },
+		{ name: 'novamotion_copy', title: __( 'Copy effects', 'novamotion' ), shortcut: '⌥⇧C', isEnabled: () => hasMotionSet( view.getContainer() ), callback: () => clip.copy( view.getContainer() ) },
 		{ name: 'novamotion_paste', title: __( 'Paste effects', 'novamotion' ), shortcut: '⌥⇧V', isEnabled: () => clip.has() && targets().length > 0, callback: () => clip.paste( targets() ) },
-		{ name: 'novamotion_remove', title: __( 'Remove effects', 'novamotion' ), shortcut: '⌥⇧⌫', isEnabled: () => targets().some( ( c ) => effectsOf( c ).length > 0 ), callback: () => clip.reset( targets() ) },
+		{ name: 'novamotion_remove', title: __( 'Remove effects', 'novamotion' ), shortcut: '⌥⇧⌫', isEnabled: () => targets().some( ( c ) => hasMotionSet( c ) ), callback: () => clip.reset( targets() ) },
 	];
 	const at = groups.findIndex( ( g ) => 'clipboard' === g.name );
 	groups.splice( at > -1 ? at + 1 : groups.length, 0, { name: 'novamotion', actions } );

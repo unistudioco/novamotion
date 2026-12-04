@@ -20,7 +20,7 @@
  */
 import { timeline, to, set, scene, after as afterTime, whenMedia, whenIntro, prefersReducedMotion, ease, easeFunction } from '../kit/index.js';
 import { parseMotionAttr } from './dsl.js';
-import { queryScoped, killTransition } from './dom.js';
+import { queryScoped, killTransition, eachSafely } from './dom.js';
 import { RENAME } from './props.js';
 import { S, REST, opacityOf, shimmerBand, loopSpec, loopTargets, loopStart, random } from './loop-presets.js';
 
@@ -356,7 +356,7 @@ function build( el, config, spec ) {
  */
 export function initLoops( root = document ) {
     if ( prefersReducedMotion() ) return;
-    queryScoped( root, LOOP ).forEach( ( el ) => {
+    eachSafely( queryScoped( root, LOOP ), 'loop', ( el ) => {
         if ( inTimeline( el ) || el._nmLoopStop ) return;
         const config = parseMotionAttr( el.getAttribute( 'data-nm-loop' ) );
         const spec = loopSpec( config );

@@ -24,6 +24,16 @@
  *       a layer of an extension's own: the JavaScript twin of the
  *       `novamotion_conflict_rules` filter. The canvas reads the same rules
  *       (canvas/bridge.js), so register once, in the editor's window.
+ *   effectValues( ( values, layer, settings ) => values )
+ *       the values of an element's Entrance ('entrance') or Hover/Click
+ *       ('interaction') effect, for an extension that lets the buyer adjust
+ *       them: the JavaScript twin of the `novamotion_effect_values` filter.
+ *       Return the whole set (the Vocabulary fields: opacity, x, y, scale,
+ *       rotate, rotate_x, rotate_y, skew_x, skew_y, blur, clip, origin_x,
+ *       origin_y); a field that is unknown or the wrong kind keeps the
+ *       preset's value. The canvas reads the same functions
+ *       (canvas/bridge.js), so register once, in the editor's window.
+ *       Returns a function that removes it again.
  *   warn( ( settings, resolved, isContainer ) => ( { entrance: [], interaction: [], scroll: [] } ) )
  *       lines of its own; a line is plain text, or { template, args } with
  *       `%1$s`-style placeholders whose args are shown in bold
@@ -31,22 +41,25 @@
  *       mark a tab as in use
  *   label( layer, name )   the name a layer is called by in the lines
  *   rules()                the registered rules
+ *   effectValueHooks()     the registered effect values functions
  *   explain( container )   { warnings, inUse } for an element
  *
  * Rewritten from ns-framework assets/dist/js/motion-panel.js (@62ac893),
  * resolve(), warnings(), inUse(), paint() and open(), against the free rule:
  * Sticky is the only pin. Customize placeholders, "Customize follows the
- * effect", Scroll Animation recipes and every Pro layer are NovaMotion Pro's,
+ * effect", Scroll Keyframes recipes and every Pro layer are NovaMotion Pro's,
  * which adds them through the points above.
  */
 import { __ } from '../lib/i18n.js';
 import { entranceProps, interactionValues, loopProps, loopType, resolve } from '../attributes/conflicts.js';
 import { props } from '../attributes/vocabulary.js';
+import { props as scrollFxProps } from '../attributes/scroll-effects.js';
 import { displaySettings, isContainer as containerIs } from '../attributes/settings.js';
 
 const TABS = [ 'entrance', 'interaction', 'scroll' ];
 
 const rules = [];
+const effectHooks = [];
 const warners = [];
 const users = [];
 const labels = {};
@@ -62,6 +75,7 @@ function layerName( key ) {
 		track: __( 'Mouse Follow', 'novamotion' ),
 		tilt: __( '3D Tilt', 'novamotion' ),
 		interaction: __( 'Hover / Click', 'novamotion' ),
+		scroll_fx: __( 'Scroll Effects', 'novamotion' ),
 		loop: __( 'Loop', 'novamotion' ),
 		entrance: __( 'the Entrance', 'novamotion' ),
 		velocity_skew: __( 'Scroll Speed', 'novamotion' ),
@@ -128,9 +142,10 @@ function skipInfo( v, s, r ) {
 		magnet: Object.values( v.mouse.magnet || {} ),
 		track: Object.values( v.mouse.track || {} ),
 		tilt: Object.values( v.mouse.tilt || {} ),
-		interaction: props( v, interactionValues( v, s ) ),
+		interaction: props( v, interactionValues( v, s, effectHooks ) ),
+		scroll_fx: scrollFxProps( v, s ),
 		loop: loopProps( v, s ),
-		entrance: entranceProps( v, s ),
+		entrance: entranceProps( v, s, effectHooks ),
 	};
 	const out = {};
 	Object.keys( r.skip || {} ).forEach( ( layer ) => {
@@ -139,7 +154,7 @@ function skipInfo( v, s, r ) {
 		out[ layer ] = {
 			lost,
 			by: ( r.blocked && r.blocked[ lost[ 0 ] ] ) || r.pin || '',
-			// The Entrance only ever loses its movement to a pin; its fade still plays.
+			// The Entrance only ever loses what a pin or Scroll Effects hold; the rest still plays.
 			whole: 'entrance' !== layer && !! all[ layer ] && lost.length >= all[ layer ].length,
 		};
 	} );
@@ -148,18 +163,36 @@ function skipInfo( v, s, r ) {
 
 /** Every line, by tab — the free rule's, then the extensions'. */
 function warningsFor( v, s, container ) {
-	const r = resolve( v, s, container, rules );
+	const r = resolve( v, s, container, rules, effectHooks );
 	const skip = skipInfo( v, s, r );
 	const out = { entrance: [], interaction: [], scroll: [] };
 	const pinBy = r.pin ? layerName( r.pin ) : '';
 
 	if ( skip.entrance ) {
-		/* translators: 1: the pinning effect, e.g. Sticky. 2: what is skipped, e.g. "vertical position and scale". */
-		const template = __( '%1$s owns this element’s position, so the entrance skips its %2$s — fading and clipping still play. Put %1$s on the parent container to keep both.', 'novamotion' );
-		const pinned = line( template, pinBy, plain( propNames( skip.entrance.lost ) ) );
-		out.entrance.push( pinned );
-		out.scroll.push( pinned );
+		// Split by who holds it: a pin takes the position, Scroll Effects one property each.
+		const heldBy = ( layer ) => skip.entrance.lost.filter( ( p ) => ( r.blocked?.[ p ] ?? '' ) === layer );
+		const byFx = heldBy( 'scroll_fx' );
+		const byPin = skip.entrance.lost.filter( ( p ) => ! byFx.includes( p ) );
+
+		if ( byPin.length ) {
+			/* translators: 1: the pinning effect, e.g. Sticky. 2: what is skipped, e.g. "vertical position and scale". */
+			const template = __( '%1$s owns this element’s position, so the entrance skips its %2$s — fading and clipping still play. Put %1$s on the parent container to keep both.', 'novamotion' );
+			const pinned = line( template, pinBy, plain( propNames( byPin ) ) );
+			out.entrance.push( pinned );
+			out.scroll.push( pinned );
+		}
+
+		if ( byFx.length ) {
+			/* translators: 1: Scroll Effects. 2: what the Scroll Effect keeps, e.g. "opacity". */
+			const template = __( '%1$s keeps this element’s %2$s while the page scrolls, so the entrance skips just that — its other motion still plays.', 'novamotion' );
+			const kept = line( template, layerName( 'scroll_fx' ), plain( propNames( byFx ) ) );
+			out.entrance.push( kept );
+			out.scroll.push( kept );
+		}
 	}
+
+	// A Scroll Effect that yields to a pin, Mouse or Hover / Click on the same property.
+	if ( skip.scroll_fx ) out.scroll.push( skippedLine( 'scroll_fx', skip.scroll_fx ) );
 
 	if ( skip.loop ) out.entrance.push( skippedLine( 'loop', skip.loop ) );
 
@@ -230,9 +263,9 @@ function warningsFor( v, s, container ) {
 /** Which tabs have something set — the free effects', then the extensions'. */
 function inUseFor( v, s, container ) {
 	const used = {
-		entrance: !! ( s.nm_type || loopType( v, s ) ),
+		entrance: !! ( s.nm_type || loopType( v, s ) || 'yes' === s.nm_draw ),
 		interaction: !! ( s.nm_interaction || 'yes' === s.nm_mouse_track || 'yes' === s.nm_mouse_tilt || 'yes' === s.nm_mouse_magnet ),
-		scroll: 'yes' === s.nm_sticky || 'yes' === s.nm_velocity_skew,
+		scroll: 'yes' === s.nm_sticky || 'yes' === s.nm_velocity_skew || scrollFxProps( v, s ).length > 0,
 	};
 	users.forEach( ( fn ) => {
 		try {
@@ -342,6 +375,16 @@ export const conflictsApi = {
 		if ( isFn( fn ) ) rules.push( fn );
 		schedule();
 	},
+	effectValues( fn ) {
+		if ( ! isFn( fn ) ) return () => {};
+		effectHooks.push( fn );
+		schedule();
+		return () => {
+			const at = effectHooks.indexOf( fn );
+			if ( at > -1 ) effectHooks.splice( at, 1 );
+			schedule();
+		};
+	},
 	warn( fn ) {
 		if ( isFn( fn ) ) warners.push( fn );
 		schedule();
@@ -354,5 +397,6 @@ export const conflictsApi = {
 		if ( layer && name ) labels[ String( layer ) ] = String( name );
 	},
 	rules: () => rules.slice(),
+	effectValueHooks: () => effectHooks.slice(),
 	explain,
 };

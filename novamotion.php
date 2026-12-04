@@ -1,9 +1,9 @@
 <?php
 /**
- * Plugin Name:       NovaMotion
+ * Plugin Name:       NovaMotion – Timeline Animations & Scroll Effects for Elementor
  * Plugin URI:        https://novamotion.unistudio.co/
  * Description:       Timeline, entrance, hover and scroll animation for Elementor, in a visual motion panel.
- * Version:           0.1.0
+ * Version:           1.0.0
  * Requires at least: 6.5
  * Requires PHP:      8.1
  * Requires Plugins:  elementor
@@ -26,7 +26,7 @@ if ( version_compare( PHP_VERSION, '8.1', '<' ) ) {
 	return;
 }
 
-define( 'NOVAMOTION_VERSION', '0.1.0' );
+define( 'NOVAMOTION_VERSION', '1.0.0' );
 define( 'NOVAMOTION_FILE', __FILE__ );
 define( 'NOVAMOTION_PATH', plugin_dir_path( __FILE__ ) );
 define( 'NOVAMOTION_URL', plugin_dir_url( __FILE__ ) );

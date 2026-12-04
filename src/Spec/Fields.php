@@ -9,6 +9,7 @@ declare( strict_types = 1 );
 
 namespace NovaMotion\Spec;
 
+use NovaMotion\Elementor\Draw;
 use NovaMotion\Elementor\Vocabulary;
 use NovaMotion\Support\Easing;
 
@@ -38,7 +39,13 @@ defined( 'ABSPATH' ) || exit;
  *   position  Sequence Position: `at` (seconds) plus its stored text
  *   markers   the dock's markers: [ { "t": 1.2, "name": "Click" } ] ⇄ JSON text
  *   off       the eye: { "loop": "yes" } ⇄ "loop:yes"
- *   json      any JSON value ⇄ JSON text (for an extension's parts)
+ *   effects   Scroll Effects: [ { "type": "y", "dir": "up", "speed": 4, "range": [ 0, 100 ] } ]
+ *             ⇄ the master switch and each row's switch, direction, speed and range
+ *   json      any JSON value ⇄ JSON text (for an extension's parts); with
+ *             `store => 'array'`, the setting is the array itself, for a
+ *             control that stores one (read back from either)
+ *   list      some of the field's own `options` (a list of strings, required):
+ *             [ "desktop", "mobile" ] ⇄ the same array in a multiple SELECT
  * An extension's own type names one of these as its `base` and brings a
  * `clean` callable (PHP) and `novaMotion.spec.registerType()` (JS).
  */
@@ -47,7 +54,7 @@ final class Fields {
 	/**
 	 * The types NovaMotion knows.
 	 */
-	public const TYPES = array( 'enum', 'number', 'int', 'bool', 'selector', 'text', 'color', 'slider', 'position', 'markers', 'off', 'json' );
+	public const TYPES = array( 'enum', 'number', 'int', 'bool', 'selector', 'text', 'color', 'slider', 'position', 'markers', 'off', 'json', 'effects', 'list' );
 
 	/**
 	 * Node keys that are not fields.
@@ -335,7 +342,16 @@ final class Fields {
 				'type' => 'number',
 			),
 
-			// Scroll: Sticky, Scroll Speed (ScrollTab).
+			// Scroll: Scroll Effects (one list, the master switch is its key; Relative to
+			// is a field of its own), Sticky, Scroll Speed (ScrollTab).
+			'scroll.effects'            => array(
+				'key'  => 'nm_scroll_fx',
+				'type' => 'effects',
+			),
+			'scroll.relative'           => array(
+				'key'  => 'nm_sfx_relative',
+				'type' => 'enum',
+			),
 			'scroll.sticky.on'          => array(
 				'key'  => 'nm_sticky',
 				'type' => 'bool',
@@ -382,6 +398,49 @@ final class Fields {
 			'scroll.velocity.max'       => array(
 				'key'  => 'nm_velocity_skew_max',
 				'type' => 'number',
+			),
+
+			// SVG Draw (Elementor\Draw): one object, `draw`; `on` is its master switch.
+			'draw.on'                   => array(
+				'key'  => 'nm_draw',
+				'type' => 'bool',
+			),
+			'draw.start'                => array(
+				'key'  => 'nm_draw_start',
+				'type' => 'enum',
+			),
+			'draw.dir'                  => array(
+				'key'  => 'nm_draw_dir',
+				'type' => 'enum',
+			),
+			'draw.duration'             => array(
+				'key'  => 'nm_draw_duration',
+				'type' => 'number',
+			),
+			'draw.delay'                => array(
+				'key'  => 'nm_draw_delay',
+				'type' => 'number',
+			),
+			'draw.ease'                 => array(
+				'key'  => 'nm_draw_ease',
+				'type' => 'enum',
+			),
+			'draw.stagger'              => array(
+				'key'  => 'nm_draw_stagger',
+				'type' => 'number',
+			),
+			'draw.fill'                 => array(
+				'key'  => 'nm_draw_fill',
+				'type' => 'enum',
+			),
+			'draw.once'                 => array(
+				'key'  => 'nm_draw_once',
+				'type' => 'bool',
+			),
+			'draw.target'               => array(
+				'key'        => 'nm_draw_target',
+				'type'       => 'selector',
+				'max_length' => Draw::TARGET_MAX,
 			),
 
 			// Below the tabs.
@@ -505,13 +564,37 @@ final class Fields {
 
 		if ( ! in_array( $type, self::TYPES, true ) ) {
 			$base = $field['base'] ?? '';
-			if ( ! is_string( $base ) || ! in_array( $base, self::TYPES, true ) || 'position' === $base ) {
+			if ( ! is_string( $base ) || ! in_array( $base, self::TYPES, true ) || in_array( $base, array( 'position', 'effects' ), true ) ) {
 				return null;
 			}
 		}
 
 		if ( isset( $field['clean'] ) && ! is_callable( $field['clean'] ) ) {
 			unset( $field['clean'] );
+		}
+
+		// A list has no control to read its choices from (a multiple SELECT's
+		// options are not the Spec's), so the field must name them.
+		if ( 'list' === ( in_array( $type, self::TYPES, true ) ? $type : $field['base'] ) ) {
+			$options = $field['options'] ?? null;
+
+			if ( ! is_array( $options ) || array() === $options ) {
+				return null;
+			}
+
+			foreach ( $options as $option ) {
+				if ( ! is_string( $option ) || '' === $option ) {
+					return null;
+				}
+			}
+
+			$field['options'] = array_values( array_unique( $options ) );
+		}
+
+		// How a json field's value is kept in its setting: JSON text, or with
+		// `store => 'array'` the array itself. Anything else is text.
+		if ( 'array' !== ( $field['store'] ?? null ) || 'json' !== ( in_array( $type, self::TYPES, true ) ? $type : $field['base'] ) ) {
+			unset( $field['store'] );
 		}
 
 		$field['pro'] = ! empty( $field['pro'] );
@@ -546,6 +629,11 @@ final class Fields {
 			$field['default'] = $control['default'] ?? self::empty_default( (string) $field['base'] );
 		}
 
+		// Whatever a control calls its default, a list's is a list.
+		if ( 'list' === $field['base'] && ! is_array( $field['default'] ) ) {
+			$field['default'] = array();
+		}
+
 		foreach ( array( 'min', 'max', 'step' ) as $limit ) {
 			if ( ! isset( $field[ $limit ] ) && isset( $control[ $limit ] ) && is_numeric( $control[ $limit ] ) ) {
 				$field[ $limit ] = 0 + $control[ $limit ];
@@ -570,6 +658,10 @@ final class Fields {
 		}
 
 		$when = self::when( $control['condition'] ?? null, $paths );
+
+		// Scroll Effects is a list: "when it is on" cannot be said in a Spec path.
+		unset( $when['scroll.effects'], $when['scroll.effects!'] );
+
 		if ( array() !== $when ) {
 			$field['when'] = $when;
 		}
@@ -657,6 +749,7 @@ final class Fields {
 				'size'  => '',
 				'sizes' => array(),
 			),
+			'list'   => array(),
 			default  => '',
 		};
 	}

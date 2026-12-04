@@ -10,9 +10,11 @@
  * PHP (Vocabulary::export(), the mobile query); the composing below mirrors
  *
  *   EntranceTab::apply()     data-nm-motion / -split, -timeline, -loop
+ *   Draw::apply()            data-nm-draw (SVG Draw; Live Preview gates it like the Entrance)
  *   InteractionTab::apply()  data-nm-trigger, -trigger-anim, the
  *                            nm-reveal-hidden class, data-nm-mouse
- *   ScrollTab::apply()       data-nm-sticky, data-nm-velocity-skew
+ *   ScrollTab::apply()       data-nm-scroll (Scroll Effects), data-nm-sticky,
+ *                            data-nm-velocity-skew
  *
  * — keep them in step. `canvas: true` is the canvas's version: the
  * "Live Preview in Editor" switch applies (Module::previews()), and an
@@ -23,6 +25,8 @@
 import { has, isNumeric, join, number, safe, toFloat, toInt, toText, trim, withMedia } from './php.js';
 import { ease, literal, loopUndirected, motionVars, presetEase } from './vocabulary.js';
 import { entranceValues, interactionValues, loopProps, loopType, loopWave, resolve } from './conflicts.js';
+import { value as scrollEffectsValue } from './scroll-effects.js';
+import { value as drawValue } from './draw.js';
 
 /** Remove what a layer lost from a set of vars (skew is both skews). */
 function without( vars, lost ) {
@@ -41,8 +45,8 @@ const lostOf = ( resolved, layer ) => {
 // ── Entrance tab ────────────────────────────────────────────────────────────
 
 /** EntranceTab::entrance_vars(). */
-function entranceVars( vocab, s, resolved ) {
-	const state = motionVars( vocab, entranceValues( vocab, s ) );
+function entranceVars( vocab, s, resolved, effects ) {
+	const state = motionVars( vocab, entranceValues( vocab, s, effects ) );
 	const lost = lostOf( resolved, 'entrance' );
 	without( state.vars, lost );
 	without( state.to, lost );
@@ -56,10 +60,10 @@ function entranceEase( vocab, s ) {
 }
 
 /** EntranceTab::reveal_value(). */
-function revealValue( vocab, s, resolved, isSplit, canvas ) {
+function revealValue( vocab, s, resolved, isSplit, canvas, effects ) {
 	if ( 'none' === toText( s.nm_effect ?? 'fade-up' ) ) return '';
 
-	const state = entranceVars( vocab, s, resolved );
+	const state = entranceVars( vocab, s, resolved, effects );
 	const parts = [ 'from: ' + literal( state.vars ) ];
 
 	if ( Object.keys( state.to ).length ) parts.push( 'to: ' + literal( state.to ) );
@@ -207,7 +211,7 @@ function loopValue( vocab, s, resolved, canvas ) {
 }
 
 /** EntranceTab::apply(). */
-function entranceTab( vocab, s, resolved, media, canvas ) {
+function entranceTab( vocab, s, resolved, media, canvas, effects ) {
 	const attrs = {};
 	const type = toText( s.nm_type ?? '' );
 	const starts = toText( s.nm_starts ?? 'view' );
@@ -215,7 +219,7 @@ function entranceTab( vocab, s, resolved, media, canvas ) {
 	if ( [ 'reveal', 'split' ].includes( type ) ) {
 		// An item start is played by the extension's host, which writes its own attributes.
 		if ( 'stage' !== starts ) {
-			const value = revealValue( vocab, s, resolved, 'split' === type, canvas );
+			const value = revealValue( vocab, s, resolved, 'split' === type, canvas, effects );
 			if ( '' !== value ) attrs[ 'split' === type ? 'data-nm-split' : 'data-nm-motion' ] = withMedia( value, media );
 		}
 	} else if ( 'timeline' === type ) {
@@ -228,11 +232,22 @@ function entranceTab( vocab, s, resolved, media, canvas ) {
 	return attrs;
 }
 
+// ── SVG Draw ────────────────────────────────────────────────────────────────
+
+/**
+ * Draw::apply(). Same value in the canvas as on the page: an element in view
+ * draws at once, and one scrolled to draws as it enters, as it will on the page.
+ */
+function drawTab( vocab, s, media ) {
+	const value = drawValue( vocab, s );
+	return '' === value ? {} : { 'data-nm-draw': withMedia( value, media ) };
+}
+
 // ── Interaction tab ─────────────────────────────────────────────────────────
 
 /** InteractionTab::interaction_value(). */
-function interactionValue( vocab, s, resolved ) {
-	const vars = motionVars( vocab, interactionValues( vocab, s ) ).vars;
+function interactionValue( vocab, s, resolved, effects ) {
+	const vars = motionVars( vocab, interactionValues( vocab, s, effects ) ).vars;
 
 	// Hidden until triggered: the end state is fully visible.
 	if ( 'yes' === ( s.nm_interaction_hidden ?? '' ) ) vars.opacity = 1;
@@ -292,19 +307,24 @@ function mouseValue( s, resolved ) {
 }
 
 /** InteractionTab::apply(). */
-function interactionTab( vocab, s, resolved, media ) {
+function interactionTab( vocab, s, resolved, media, effects ) {
 	const attrs = {};
 	const type = toText( s.nm_interaction ?? '' );
 
 	if ( [ 'hover', 'click' ].includes( type ) ) {
-		const value = interactionValue( vocab, s, resolved );
+		const value = interactionValue( vocab, s, resolved, effects );
 
 		if ( '' !== value ) {
 			attrs[ 'data-nm-trigger' ] = type;
 			attrs[ 'data-nm-trigger-anim' ] = withMedia( value, media );
 
 			if ( 'yes' === ( s.nm_interaction_hidden ?? '' ) ) {
-				attrs.class = 'yes' === ( s.nm_interaction_hidden_touch ?? '' ) ? 'nm-reveal-hidden nm-reveal-touch' : 'nm-reveal-hidden';
+				// "Turn off on mobile" (media): CSS hides it only while the interaction runs.
+				attrs.class = [
+					'nm-reveal-hidden',
+					'yes' === ( s.nm_interaction_hidden_touch ?? '' ) ? 'nm-reveal-touch' : '',
+					'' !== media ? 'nm-reveal-gated' : '',
+				].filter( Boolean ).join( ' ' );
 			}
 		}
 	}
@@ -345,10 +365,16 @@ function stickyValue( s ) {
 	return join( parts );
 }
 
-/** ScrollTab::apply(). */
-function scrollTab( s, resolved, media ) {
+/**
+ * ScrollTab::apply(). Scroll Effects are written only where they play
+ * (`effects`, Module::previews()): Sticky and Velocity Skew always.
+ */
+function scrollTab( vocab, s, resolved, media, effects ) {
 	const attrs = {};
 	const off = resolved.off && 'object' === typeof resolved.off ? resolved.off : {};
+
+	const scrollFx = effects ? scrollEffectsValue( vocab, s, resolved ) : '';
+	if ( '' !== scrollFx ) attrs[ 'data-nm-scroll' ] = withMedia( scrollFx, media );
 
 	if ( 'yes' === ( s.nm_sticky ?? '' ) && ! off.sticky ) attrs[ 'data-nm-sticky' ] = withMedia( stickyValue( s ), media );
 
@@ -363,6 +389,50 @@ function scrollTab( s, resolved, media ) {
 // ── Module ──────────────────────────────────────────────────────────────────
 
 /**
+ * The query every motion of an element runs under ('' = everywhere), as
+ * Module::media_query() works it out: "Turn off on mobile", then each
+ * extension's answer in turn (NovaMotion Pro's Apply On), each given the
+ * query so far and the settings. Like PHP's (string) cast, the answer is
+ * text; an extension that throws is skipped, so the query stays as it was.
+ *
+ * @param {Object}     s            Display settings.
+ * @param {string}     mobileQuery  Module::mobile_query().
+ * @param {Function[]} mediaQueries Extensions' functions, in order.
+ * @return {string}
+ */
+function mediaQuery( s, mobileQuery, mediaQueries ) {
+	let query = 'yes' === ( s.nm_mobile_off ?? '' ) ? toText( mobileQuery ) : '';
+	( Array.isArray( mediaQueries ) ? mediaQueries : [] ).forEach( ( fn ) => {
+		try {
+			query = toText( fn( query, s ) );
+		} catch ( error ) {
+			// eslint-disable-next-line no-console
+			console.error( 'NovaMotion: a canvas media query hook failed', error );
+		}
+	} );
+	return query;
+}
+
+/**
+ * What NovaMotion works out for an element before writing its attributes —
+ * the fourth argument of `novamotion_resolve` (Module::apply_attributes()):
+ * the conflict rule after the extensions' rules, the media query every
+ * `media:` key carries ('' for none) after the extensions' media query
+ * functions, and whether it is a Container.
+ *
+ * @param {Object} s       The element's display settings.
+ * @param {Object} options The same as attributes()'s (vocab, container, mobileQuery, rules, effectValues, mediaQueries).
+ * @return {{ resolved: { pin: string, off: Object, skip: Object, blocked: Object }, media: string, container: boolean }}
+ */
+export function context( s, { vocab, container = false, mobileQuery = '', rules = [], effectValues = [], mediaQueries = [] } = {} ) {
+	return {
+		resolved: resolve( vocab, s, container, rules, effectValues ),
+		media: mediaQuery( s, mobileQuery, mediaQueries ),
+		container: !! container,
+	};
+}
+
+/**
  * An element's NovaMotion attributes, name => value — Module::apply_attributes()
  * before the `novamotion_resolve` filter (the canvas runs its extensions
  * after this: canvas/bridge.js).
@@ -374,19 +444,27 @@ function scrollTab( s, resolved, media ) {
  * @param {boolean} [options.canvas]      The editor canvas's version (see above).
  * @param {string}  [options.mobileQuery] Module::mobile_query(): what "Turn off on mobile" runs under.
  * @param {Function[]} [options.rules]    Extensions' conflict rules.
+ * @param {Function[]} [options.effectValues] Extensions' effect values functions, in
+ *                                       order: fn( values, layer, settings ) → values
+ *                                       (the twin of `novamotion_effect_values`).
+ * @param {Function[]} [options.mediaQueries] The canvas twins of the
+ *                                       `novamotion_media_query` filter, in order:
+ *                                       fn( query, settings ) → the query to use.
+ * @param {Object}  [options.context]     What context() gave for these settings, so it
+ *                                       is not worked out twice.
  * @return {Record<string, string>}
  */
-export function attributes( s, { vocab, container = false, canvas = false, mobileQuery = '', rules = [] } = {} ) {
+export function attributes( s, { vocab, container = false, canvas = false, mobileQuery = '', rules = [], effectValues = [], mediaQueries = [], context: given = null } = {} ) {
 	if ( ! vocab || ! s || 'object' !== typeof s ) return {};
 
-	const resolved = resolve( vocab, s, container, rules );
-	const media = 'yes' === ( s.nm_mobile_off ?? '' ) ? toText( mobileQuery ) : '';
+	const { resolved, media } = given || context( s, { vocab, container, mobileQuery, rules, effectValues, mediaQueries } );
 	// Module::previews(): the page always plays; the canvas while Live Preview is on.
 	const preview = ! canvas || 'yes' === ( s.nm_editor_preview ?? 'yes' );
 
 	return {
-		...( preview ? entranceTab( vocab, s, resolved, media, canvas ) : {} ),
-		...( preview ? interactionTab( vocab, s, resolved, media ) : {} ),
-		...scrollTab( s, resolved, media ),
+		...( preview ? entranceTab( vocab, s, resolved, media, canvas, effectValues ) : {} ),
+		...( preview ? drawTab( vocab, s, media ) : {} ),
+		...( preview ? interactionTab( vocab, s, resolved, media, effectValues ) : {} ),
+		...scrollTab( vocab, s, resolved, media, preview ),
 	};
 }

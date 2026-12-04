@@ -69,20 +69,26 @@ export function initAnchors( cfg = {} ) {
     const instant = window.matchMedia?.( '(prefers-reduced-motion: reduce)' ).matches;
 
     document.addEventListener( 'click', ( e ) => {
-        if ( e.defaultPrevented || 0 !== e.button || e.metaKey || e.ctrlKey ) return;
+        // The browser's own ways of opening a link elsewhere (a new tab or window, a download) are left alone.
+        if ( e.defaultPrevented || 0 !== e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey ) return;
 
         const link = e.target.closest?.( 'a[href*="#"]' );
-        if ( ! link || link.target === '_blank' ) return;
+        if ( ! link ) return;
+
+        // Read as attributes: an <a> inside an SVG has no string .target.
+        const target_window = link.getAttribute( 'target' );
+        if ( ( target_window && '_self' !== target_window.toLowerCase() ) || link.hasAttribute( 'download' ) ) return;
 
         let url;
 
         try {
-            url = new URL( link.href, window.location.href );
+            url = new URL( link.href?.baseVal ?? link.href, window.location.href ); // An SVG link's href is an object holding the text.
         } catch ( err ) {
             return;
         }
 
-        if ( url.origin !== window.location.origin || url.pathname !== window.location.pathname || ! url.hash || '#' === url.hash ) return;
+        // The same page: address and query string. `?b=2#section` while on `?a=1` is another page, and navigates.
+        if ( url.origin !== window.location.origin || url.pathname !== window.location.pathname || url.search !== window.location.search || ! url.hash || '#' === url.hash ) return;
         // A tab's own link switches the tab; it is not a jump.
         if ( link.matches( '[role="tab"]' ) ) return;
 

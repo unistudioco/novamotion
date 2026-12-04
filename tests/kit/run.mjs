@@ -14,7 +14,9 @@
  * of the kit itself. Tests of NovaMotion widgets stayed there; tests of the
  * Timeline, Interactions and Scroll runtimes return as those are ported.
  * The Mouse and Velocity Skew tests are new: the source had none; so are the
- * tests of the hold, smooth scrolling and smooth anchor links.
+ * tests of the hold, smooth scrolling and smooth anchor links. The Animated Text
+ * tests are the source's, plus new ones for hover, delay, Gradient Sweep, reduced
+ * motion, destroy() and the lazy chunk.
  */
 import { createRequire } from 'node:module';
 import { spawn, execSync, execFileSync } from 'node:child_process';
@@ -105,6 +107,11 @@ function near( actual, expected, tol, what ) {
 function ok( cond, what ) {
     if ( ! cond ) throw new Error( what );
 }
+function eq( actual, expected, what ) {
+    const a = JSON.stringify( actual );
+    const e = JSON.stringify( expected );
+    if ( a !== e ) throw new Error( `${ what }: expected ${ e }, got ${ a }` );
+}
 
 // In-page helpers, installed per page.
 const HELPERS = `
@@ -171,9 +178,14 @@ test( 'ease: NovaMotion words are the curves Motion always used', async () => {
 test( 'defaults: 0.4 s with out(4)', async () => {
     const page = await fresh();
     await setup( page, '<div class="box" id="b"></div>' );
-    await page.evaluate( () => void window.kit.to( '#b', { x: 100 } ) );
+    await page.evaluate( () => { window.anim = window.kit.to( '#b', { x: 100 } ); } );
     await step( page, 0.2 );
-    near( await page.evaluate( () => tx( '#b' ) ), 100 * ( 1 - Math.pow( 0.5, 4 ) ), 0.6, 'x at 0.2 s' );
+    // The animation starts on the next frame, so at "0.2 s" its own clock can be
+    // a few ms either side (Q-082): check the curve at the time it reports.
+    const at = await page.evaluate( () => ( { x: tx( '#b' ), t: window.anim.currentTime, d: window.anim.duration } ) );
+    near( at.d, 0.4, 1e-9, 'duration 0.4 s by default' );
+    near( at.t, 0.2, 0.034, 'about 0.2 s in (within two frames)' );
+    near( at.x, 100 * ( 1 - Math.pow( 1 - at.t / 0.4, 4 ) ), 0.6, `x follows out(4) at ${ at.t } s` );
     await step( page, 0.25 );
     near( await page.evaluate( () => tx( '#b' ) ), 100, 0.01, 'x at the end' );
     return page;
@@ -186,6 +198,31 @@ test( 'reduced motion: animations finish almost at once', async () => {
     await frames( page, 3 );
     near( await page.evaluate( () => tx( '#b' ) ), 100, 0.01, 'x after 3 frames' );
     ok( await page.evaluate( () => window.kit.prefersReducedMotion() ), 'prefersReducedMotion()' );
+    return page;
+} );
+
+test( 'player settles: under reduced motion play() lands on the end, also when it comes before the animation (fonts still loading)', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, '<div class="box" id="a"></div><div class="box" id="b"></div><div class="box" id="c"></div>' );
+    const at = await page.evaluate( () => {
+        const anim = ( sel ) => window.kit.to( sel, { x: [ 0, 100 ], duration: 1, ease: 'linear', autoplay: false } );
+        // Attached, then played.
+        const a = window.createPlayer( { settles: true } );
+        a.attach( anim( '#a' ) );
+        a.play();
+        // Played first: a Split entrance whose fonts are still loading.
+        const b = window.createPlayer( { settles: true } );
+        b.play();
+        b.attach( anim( '#b' ) );
+        // Without settles nothing changes: attached and played, it is on its way.
+        const c = window.createPlayer();
+        c.attach( anim( '#c' ) );
+        c.play();
+        return { a: tx( '#a' ), b: tx( '#b' ), c: tx( '#c' ) };
+    } );
+    near( at.a, 100, 0.01, 'attached then played: at the end at once' );
+    near( at.b, 100, 0.01, 'played before attach: the new animation lands on the end' );
+    ok( at.c < 100, 'without settles the animation is not jumped (x ' + at.c + ')' );
     return page;
 } );
 
@@ -521,11 +558,22 @@ test( 'split: narrowing the element re-splits and re-runs the effect on fresh pi
         window.runs = 0;
         window.kit.splitText( $( '#p' ), { type: 'words', mask: 'lines' } ).effect( () => { window.runs++; } );
     } );
-    await frames( page, 3 );
-    const before = await page.evaluate( () => ( { runs: window.runs, lines: document.querySelectorAll( '#p .nm-split-line' ).length } ) );
+    // The first split waits for document.fonts.ready and a re-split for the
+    // browser's ResizeObserver, then Anime's 150 ms debounce: the observer is
+    // delivered on real frames, the debounce on the paused clock. So let real
+    // frames through and step the clock until each has happened (Q-057).
+    const read = () => page.evaluate( () => ( { runs: window.runs, lines: document.querySelectorAll( '#p .nm-split-line' ).length } ) );
+    const until = async ( done ) => {
+        for ( let i = 0; i < 20 && ! done( await read() ); i++ ) {
+            await realFrames( page );
+            await step( page, 0.2 );
+        }
+        return read();
+    };
+    const before = await until( ( r ) => r.runs > 0 && r.lines > 0 );
+    ok( before.runs > 0, 'the first split ran' );
     await page.evaluate( () => { $( '#p' ).style.width = '200px'; } );
-    await step( page, 1 );
-    const after = await page.evaluate( () => ( { runs: window.runs, lines: document.querySelectorAll( '#p .nm-split-line' ).length } ) );
+    const after = await until( ( r ) => r.runs > before.runs );
     ok( after.lines > before.lines, `more lines when narrower (${ before.lines } → ${ after.lines })` );
     ok( after.runs > before.runs, `effect re-ran (${ before.runs } → ${ after.runs })` );
     return page;
@@ -878,7 +926,7 @@ test( 'Engine registry: a registered type runs, a broken one does not stop the o
         console.error = original;
         return { types: window.novaMotion.engine.types(), ran: window.ran, errors, hold: document.documentElement.classList.contains( 'nm-motion-hold' ) };
     } );
-    ok( r.types.join() === 'timelines,sticky,probe-broken,entrances,interactions,loops,mouse,probe,velocity', 'run order: ' + r.types.join() );
+    ok( r.types.join() === 'timelines,sticky,probe-broken,entrances,draw,animated-text,interactions,scroll-effects,loops,mouse,probe,velocity', 'run order: ' + r.types.join() );
     ok( r.ran[ 0 ] === true, 'the probe type ran on the document' );
     ok( 1 === r.errors.length && /probe-broken/.test( r.errors[ 0 ] ), 'the broken type is reported: ' + r.errors.join( ' | ' ) );
     ok( ! r.hold, 'the first-paint hold is lifted' );
@@ -888,6 +936,52 @@ test( 'Engine registry: a registered type runs, a broken one does not stop the o
     return page;
 } );
 
+
+test( 'API: novaMotion.engine.helpers is frozen and carries every listed helper (N-03)', async () => {
+    const page = await fresh();
+    await setup( page, '<div id="h"><p class="t">x</p></div>' );
+    const r = await page.evaluate( async () => {
+        const h = window.novaMotion.engine.helpers;
+        const names = {
+            dom: [ 'queryScoped', 'queryAll', 'queryOne', 'closestOne', 'eachSafely', 'resolveTarget', 'splitTarget', 'outsideCopies', 'killTransition' ],
+            props: [ 'entranceParams', 'clearPose', 'handBackNone', 'splitVars' ],
+            dsl: [ 'parseMotionAttr', 'parseModuleAttr' ],
+            player: [ 'createPlayer' ],
+            draw: [ 'parseDraw', 'selectShapes' ],
+        };
+        const missing = [];
+        for ( const [ group, list ] of Object.entries( names ) ) {
+            for ( const n of list ) if ( 'function' !== typeof h[ group ]?.[ n ] ) missing.push( group + '.' + n );
+        }
+        const frozen = [ h, h.dom, h.props, h.dsl, h.player, h.entrances, h.draw, h.props.RENAME ].every( Object.isFrozen );
+        let swapped = false;
+        try { h.dom.queryAll = () => []; } catch ( e ) { /* strict mode in modules throws; either way it must not change */ }
+        swapped = h.dom.queryAll.length === 0 && 'function' === typeof h.dom.queryAll && h.dom.queryAll.toString() === '() => []';
+        const v = await h.velocity();
+        return {
+            missing, frozen, swapped,
+            selector: h.entrances.ENTRANCE_SELECTOR,
+            rename: h.props.RENAME.rotation,
+            bad: h.dom.queryAll( document, '.card >' ).length,
+            found: h.dom.queryOne( document.getElementById( 'h' ), '.t' )?.textContent,
+            parsed: h.dsl.parseModuleAttr( 'max: 8; dir: up;' ),
+            speed: 'number' === typeof v.speed.v && 'function' === typeof v.onSpeed,
+            fillFade: h.draw.FILL_FADE,
+            drawDefaults: h.draw.parseDraw( {} ).dir,
+            shapes: h.draw.selectShapes( document.getElementById( 'h' ), '' ).length,
+        };
+    } );
+    ok( 0 === r.missing.length, 'every helper is there: missing ' + r.missing.join( ', ' ) );
+    ok( r.frozen, 'the helpers, each group and RENAME are frozen' );
+    ok( ! r.swapped, 'an extension cannot swap a helper out' );
+    ok( '[data-nm-motion], [data-nm-split]' === r.selector, 'ENTRANCE_SELECTOR' );
+    ok( 'rotate' === r.rename, 'RENAME maps rotation → rotate' );
+    ok( 0 === r.bad && 'x' === r.found, 'queryAll/queryOne behave as the engine\'s own' );
+    ok( 8 === Number( r.parsed.max ) && 'up' === r.parsed.dir, 'parseModuleAttr: ' + JSON.stringify( r.parsed ) );
+    ok( r.speed, 'velocity() resolves to the shared { speed, onSpeed }' );
+    ok( 'number' === typeof r.fillFade && 'string' === typeof r.drawDefaults && 0 === r.shapes, 'draw: FILL_FADE, parseDraw defaults, selectShapes (N-03b): ' + JSON.stringify( [ r.fillFade, r.drawDefaults, r.shapes ] ) );
+    return page;
+} );
 
 test( 'Motion map: V4 elements get their motion by interaction id, every copy, data-nm-* only', async () => {
     const page = await fresh();
@@ -1070,13 +1164,933 @@ test( 'Mouse and Velocity Skew stay still for visitors who prefer less motion', 
     return page;
 } );
 
+// ── Scroll Effects (engine/scroll-effects.js) ──────────────────────────────
+// New code, not a port. Expected numbers are worked out here from the
+// definitions (the constants are written out again on purpose, so changing
+// the module's constants fails these tests until the owner re-decides them):
+// speed 1 = 100 px of travel (not relative to vh), 100 deg, 0.1 scale swing, 1 px blur, 0.1 opacity.
+// Stage: 1000 px of space, the 200 px element (document top 1000), then 4000 px
+// of page, in a 1200 x 800 viewport: the pass runs from scrollY 200 (top at the
+// viewport's bottom) to 1200 (bottom at its top), rest at 700.
+
+const SFX_PAGE = ( attr, spacer = 1000 ) => `<div style="height:${ spacer }px"></div><div id="e" style="height:200px;background:#5b4bea" data-nm-scroll="${ attr }"></div><div class="tall"></div>`;
+
+/** The scroll-effects chunk, watched from here. */
+function sfxFetches( page ) {
+    if ( ! page.sfxFetches ) {
+        page.sfxFetches = [];
+        page.on( 'requestfinished', ( r ) => {
+            if ( /engine\/scroll-effects\.js/.test( r.url() ) ) page.sfxFetches.push( r.url() );
+        } );
+    }
+    return page.sfxFetches;
+}
+
+/** Start the engine and wait for the Scroll Effects chunk (the page's own timers wait on the paused clock). */
+async function startScrollEffects( page ) {
+    const loaded = sfxFetches( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    for ( let i = 0; i < 100 && ! loaded.length; i++ ) await page.waitForTimeout( 50 );
+    await page.waitForTimeout( 100 );
+    await frames( page, 1 );
+}
+
+/** An element's pose, read from its computed style. */
+const poseOf = ( page, sel = '#e' ) => page.evaluate( ( s ) => {
+    const cs = getComputedStyle( document.querySelector( s ) );
+    const m = new DOMMatrixReadOnly( cs.transform );
+    const blur = /blur\(([\d.]+)px\)/.exec( cs.filter );
+    return { x: m.m41, y: m.m42, rot: Math.atan2( m.b, m.a ) * 180 / Math.PI, scale: Math.hypot( m.a, m.b ), opacity: Number( cs.opacity ), blur: blur ? Number( blur[ 1 ] ) : 0 };
+}, sel );
+
+const sfxScenes = ( page ) => page.evaluate( () => window.kit.allScenes().length );
+
+/** Settle the scrub after a scroll. */
+const settle = ( page ) => step( page, 1.5 );
+
+test( 'Scroll Effects parseRows: clamps, drops what it does not know, reads relative', async () => {
+    const page = await fresh();
+    await page.evaluate( () => window.loadScrollEffects() );
+    const r = await page.evaluate( () => {
+        const { parseRows } = window.scrollEffects;
+        const attr = ( cfg ) => parseRows( cfg );
+        return {
+            plain: attr( { y: 'up 4 0 100', fade: 'in 4 20 80', relative: 'page' } ),
+            clamped: attr( { y: 'down 99 -5 500', rot: 'ccw -3 99 100', x: 'right 5 70 20' } ),
+            unknown: attr( { y: 'sideways 4 0 100', bogus: 'up 4 0 100', keyframes: 'a b c', media: '(min-width: 1px)', scale: 'up-down 2 10 90' } ),
+            defaults: attr( { blur: 'out-in' } ),
+            none: attr( {} ),
+        };
+    } );
+    ok( 2 === r.plain.length && 'y' === r.plain[ 0 ].row && 'fade' === r.plain[ 1 ].row, 'known rows read' );
+    ok( JSON.stringify( r.plain[ 1 ] ) === JSON.stringify( { row: 'fade', dir: 'in', speed: 4, from: 20, to: 80 } ), 'a row reads as {row,dir,speed,from,to}' );
+    const c = Object.fromEntries( r.clamped.map( ( x ) => [ x.row, x ] ) );
+    ok( 10 === c.y.speed && 0 === c.y.from && 100 === c.y.to, 'speed 99 -> 10, from -5 -> 0, to 500 -> 100' );
+    ok( 0 === c.rot.speed && 99 === c.rot.from && 100 === c.rot.to, 'speed -3 -> 0, from 99 kept, to 100' );
+    ok( c.x.to > c.x.from, `to never ends before from (${ c.x.from }..${ c.x.to })` );
+    ok( 1 === r.unknown.length && 'scale' === r.unknown[ 0 ].row, 'unknown direction, row and keys (keyframes, media) dropped' );
+    ok( 0 === r.none.length, 'nothing in, nothing out' );
+    ok( 4 === r.defaults[ 0 ].speed && 0 === r.defaults[ 0 ].from && 100 === r.defaults[ 0 ].to, 'missing numbers fall back to 4, 0, 100' );
+    return page;
+} );
+
+test( 'Scroll Effects valueAt: every row and direction at p = 0, 0.5, 1', async () => {
+    const page = await fresh();
+    await page.evaluate( () => window.loadScrollEffects() );
+    // speed 5: travel 5 x 100 = 500 px (+-250), rotation 500 deg (+-250),
+    // scale a = 0.5 (up/down 1 -+ a/2, up-down/down-up 1 -+ a), fade d = 0.5, blur b = 5 px.
+    const table = [
+        [ 'y', 'up', [ 250, 0, -250 ] ], [ 'y', 'down', [ -250, 0, 250 ] ],
+        [ 'x', 'left', [ 250, 0, -250 ] ], [ 'x', 'right', [ -250, 0, 250 ] ],
+        [ 'rot', 'cw', [ -250, 0, 250 ] ], [ 'rot', 'ccw', [ 250, 0, -250 ] ],
+        [ 'scale', 'up', [ 0.75, 1, 1.25 ] ], [ 'scale', 'down', [ 1.25, 1, 0.75 ] ],
+        [ 'scale', 'up-down', [ 0.5, 1, 0.5 ] ], [ 'scale', 'down-up', [ 1.5, 1, 1.5 ] ],
+        [ 'fade', 'in', [ 0.5, 0.75, 1 ] ], [ 'fade', 'out', [ 1, 0.75, 0.5 ] ],
+        [ 'fade', 'in-out', [ 0.5, 1, 0.5 ] ], [ 'fade', 'out-in', [ 1, 0.5, 1 ] ],
+        [ 'blur', 'in', [ 5, 2.5, 0 ] ], [ 'blur', 'out', [ 0, 2.5, 5 ] ],
+        [ 'blur', 'in-out', [ 5, 0, 5 ] ], [ 'blur', 'out-in', [ 0, 5, 0 ] ],
+    ];
+    const got = await page.evaluate( ( rows ) => rows.map( ( [ row, dir ] ) => [ 0, 0.5, 1 ].map( ( p ) => window.scrollEffects.valueAt( row, dir, 5, p, 800 ) ) ), table );
+    table.forEach( ( [ row, dir, want ], i ) => want.forEach( ( v, k ) => near( got[ i ][ k ], v, 1e-9, `${ row } ${ dir } at p=${ [ 0, 0.5, 1 ][ k ] }` ) ) );
+    // Speed 0 is rest everywhere; the travel does not depend on the viewport height; the middle quarter is linear.
+    const more = await page.evaluate( () => ( {
+        still: [ 'y', 'x', 'rot' ].map( ( r ) => window.scrollEffects.valueAt( r, r === 'y' ? 'up' : r === 'x' ? 'left' : 'cw', 0, 0, 800 ) ),
+        tall: window.scrollEffects.valueAt( 'y', 'down', 1, 1, 1000 ),
+        quarter: window.scrollEffects.valueAt( 'y', 'up', 5, 0.25, 800 ),
+    } ) );
+    ok( more.still.every( ( v ) => 0 === Math.abs( v ) ), 'speed 0: no movement' );
+    near( more.tall, 50, 1e-9, 'speed 1: 100 px travel, +50 at the end' );
+    near( more.quarter, 125, 1e-9, 'a quarter in: half-way to the first pose' );
+    // Same y travel on an 800 px and a 1000 px viewport (px per step, not a share of vh).
+    const vhs = await page.evaluate( () => [ 800, 1000 ].map( ( vh ) => [ 0, 0.5, 1 ].map( ( q ) => window.scrollEffects.valueAt( 'y', 'up', 3, q, vh ) ) ) );
+    vhs[ 0 ].forEach( ( v, k ) => near( v, [ 150, 0, -150 ][ k ], 1e-9, `y up 3, 800 px viewport, q index ${ k }` ) );
+    vhs[ 1 ].forEach( ( v, k ) => near( v, vhs[ 0 ][ k ], 1e-9, `y up 3: 1000 px viewport equals 800 px, q index ${ k }` ) );
+    return page;
+} );
+
+test( 'Engine: a Scroll Effect leaves the entrance alone, an extension\'s scroll scene does not (D-44)', async () => {
+    const page = await fresh();
+    const both = ( id, scroll ) => `<div class="box" id="${ id }" data-nm-scroll="${ scroll }" data-nm-motion="from: {x: 100}; duration: 0.5; ease: 'linear'"></div>`;
+    await setup( page, [
+        both( 'fx', 'y: up 4 0 100;' ),
+        both( 'rel', 'relative: page; fade: in 4 0 100;' ),
+        both( 'scene', "keyframes: 'a'; scrub: true;" ),
+        `<div data-nm-scroll="y: up 4 0 100;"><div class="box" id="kid" data-nm-motion="from: {x: 100}; duration: 0.5; ease: 'linear'"></div></div>`,
+        `<div data-nm-scroll="pin: true; keyframes: 'a'"><div class="box" id="sceneKid" data-nm-motion="from: {x: 100}; duration: 0.5; ease: 'linear'"></div></div>`,
+    ].join( '' ) );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await frames( page, 2 );
+    const has = await page.evaluate( () => [ 'fx', 'rel', 'scene', 'kid', 'sceneKid' ].map( ( id ) => !! document.getElementById( id )._nmEntrance ) );
+    ok( has[ 0 ] && has[ 1 ], 'an element with a Scroll Effect still gets its entrance' );
+    ok( has[ 3 ], 'and so does a child of one' );
+    ok( ! has[ 2 ] && ! has[ 4 ], 'a keyframes scene still builds its own, no entrance of ours' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+} );
+
+test( 'Engine: Scroll Effects load only on a page that uses them', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="box" id="m" data-nm-motion="from: {x: 100}; duration: 0.5; ease: 'linear'"></div>` );
+    const loaded = sfxFetches( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await page.waitForTimeout( 300 );
+    ok( 0 === loaded.length, 'not fetched without data-nm-scroll: ' + loaded.join( ', ' ) );
+    ok( 0 === await sfxScenes( page ), 'and no scene' );
+    await page.evaluate( ( h ) => window.stage( h ), SFX_PAGE( 'y: up 4 0 100;' ) );
+    await startScrollEffects( page );
+    ok( 1 === loaded.length, 'fetched once it is used: ' + loaded.join( ', ' ) );
+    ok( 1 === await sfxScenes( page ), 'one scene for the element' );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await frames( page, 2 );
+    ok( 1 === await sfxScenes( page ), 'a second init does not stack' );
+    return page;
+} );
+
+test( 'Scroll Effects: range start = first pose, middle = rest, end = last pose', async () => {
+    const page = await fresh();
+    // Every row at once, on shapes that are at rest in the middle (speed 4: travel 400 px; rot speed 1: 100 deg so atan2 does not wrap; a 0.4, d 0.4, b 4 px).
+    await setup( page, SFX_PAGE( 'y: up 4 0 100; x: left 4 0 100; rot: cw 1 0 100; scale: up-down 4 0 100; fade: in-out 4 0 100; blur: in-out 4 0 100;' ) );
+    await startScrollEffects( page );
+    let p = await poseOf( page );
+    near( p.y, 200, 0.01, 'start: y' ); near( p.x, 200, 0.01, 'start: x' ); near( p.rot, -50, 0.01, 'start: rot' );
+    near( p.scale, 0.6, 0.001, 'start: scale' ); near( p.opacity, 0.6, 0.001, 'start: opacity' ); near( p.blur, 4, 0.001, 'start: blur' );
+    await scrollTo( page, 700 );
+    await settle( page );
+    p = await poseOf( page );
+    near( p.y, 0, 0.01, 'middle: y' ); near( p.x, 0, 0.01, 'middle: x' ); near( p.rot, 0, 0.01, 'middle: rot' );
+    near( p.scale, 1, 0.001, 'middle: scale' ); near( p.opacity, 1, 0.001, 'middle: opacity' ); near( p.blur, 0, 0.001, 'middle: blur' );
+    await scrollTo( page, 1200 );
+    await settle( page );
+    p = await poseOf( page );
+    near( p.y, -200, 0.01, 'end: y' ); near( p.x, -200, 0.01, 'end: x' ); near( p.rot, 50, 0.01, 'end: rot' );
+    near( p.scale, 0.6, 0.001, 'end: scale' ); near( p.opacity, 0.6, 0.001, 'end: opacity' ); near( p.blur, 4, 0.001, 'end: blur' );
+    // Past the pass it holds the last pose.
+    await scrollTo( page, 2000 );
+    await settle( page );
+    near( ( await poseOf( page ) ).y, -200, 0.01, 'past the end: holds' );
+    ok( 1 === await sfxScenes( page ), 'all six rows in one scene' );
+    return page;
+} );
+
+test( 'Scroll Effects: y, fade and scale together, one-way shapes, a row\'s own range', async () => {
+    const page = await fresh();
+    // y up 4 (+-200), fade in 4 (0.6 -> 1), scale down 2 (1.1 -> 0.9), all over 20..80 % of the viewport.
+    // Range in progress: starts 0.2 x 800 / 1000 = 0.16, ends 1 - 0.2 x 800 / 1000 = 0.84 (scrollY 360 .. 1040).
+    await setup( page, SFX_PAGE( 'y: up 4 20 80; fade: in 4 20 80; scale: down 2 20 80;' ) );
+    await startScrollEffects( page );
+    let p = await poseOf( page );
+    near( p.y, 200, 0.01, 'before the range: first pose, y' ); near( p.opacity, 0.6, 0.001, 'opacity' ); near( p.scale, 1.1, 0.001, 'scale' );
+    await scrollTo( page, 360 );
+    await settle( page );
+    p = await poseOf( page );
+    near( p.y, 200, 0.01, 'at its start: y' ); near( p.opacity, 0.6, 0.001, 'opacity' ); near( p.scale, 1.1, 0.001, 'scale' );
+    await scrollTo( page, 700 );
+    await settle( page );
+    p = await poseOf( page );
+    near( p.y, 0, 0.01, 'half-way: y at rest' ); near( p.opacity, 0.8, 0.001, 'opacity half-way' ); near( p.scale, 1, 0.001, 'scale at rest' );
+    await scrollTo( page, 1040 );
+    await settle( page );
+    p = await poseOf( page );
+    near( p.y, -200, 0.01, 'at its end: y' ); near( p.opacity, 1, 0.001, 'opacity' ); near( p.scale, 0.9, 0.001, 'scale' );
+    await scrollTo( page, 530 ); // a quarter into the range: 360 + 170
+    await settle( page );
+    p = await poseOf( page );
+    near( p.y, 100, 0.01, 'a quarter in: y' ); near( p.opacity, 0.7, 0.001, 'a quarter in: opacity' ); near( p.scale, 1.05, 0.001, 'a quarter in: scale' );
+    return page;
+} );
+
+test( 'Scroll Effects: a page opened already scrolled starts at the right pose, no flash', async () => {
+    const page = await fresh();
+    await setup( page, SFX_PAGE( 'y: up 4 0 100; fade: in 4 0 100;' ) );
+    await scrollTo( page, 500 ); // p = 0.3
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    const loaded = sfxFetches( page );
+    for ( let i = 0; i < 100 && ! loaded.length; i++ ) await page.waitForTimeout( 50 );
+    await page.waitForTimeout( 100 );
+    await frames( page, 1 ); // one frame: nothing has had time to glide
+    const p = await poseOf( page );
+    near( p.y, 80, 0.01, 'y for p = 0.3: 200 x 0.4' );
+    near( p.opacity, 0.72, 0.001, 'opacity for p = 0.3: 0.6 + 0.4 x 0.3' );
+    return page;
+} );
+
+test( 'scrub: a scene created mid-range starts at the current progress, not at rest', async () => {
+    const page = await fresh();
+    await setup( page, '<div style="height:1000px"></div><div class="box" id="b"></div><div class="tall"></div>' );
+    await scrollTo( page, 700 );
+    await page.evaluate( () => {
+        const anim = window.kit.to( '#b', { x: [ 0, 1000 ], ease: 'linear', duration: 1, autoplay: false } );
+        window.sc = window.kit.scene( { trigger: $( '#b' ), start: 'top bottom', end: 'bottom top', scrub: 1, animation: anim } );
+    } );
+    await frames( page, 1 ); // one frame: asserted before anything has settled
+    const target = await page.evaluate( () => window.sc.progress * 1000 );
+    ok( target > 100 && target < 900, `the page is mid-range (got ${ target })` );
+    near( await page.evaluate( () => tx( '#b' ) ), target, 1, 'first frame already at the current progress' );
+    return page;
+} );
+
+test( 'Scroll Effects: the first frame of a page opened mid-range has the whole pose, under Elementor\'s transform transition', async () => {
+    const page = await fresh();
+    // Elementor gives containers `transition: transform .4s`; it must not ease the scrub's writes.
+    await setup( page, '<div style="height:1000px"></div><div id="e" style="height:200px;background:#5b4bea;transition:transform .4s" data-nm-scroll="y: up 4 0 100; rot: cw 4 0 100; scale: up 4 0 100; fade: in 4 0 100;"></div><div class="tall"></div>' );
+    await scrollTo( page, 500 );
+    const loaded = sfxFetches( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    for ( let i = 0; i < 100 && ! loaded.length; i++ ) await page.waitForTimeout( 50 );
+    await frames( page, 1 );
+    const first = await poseOf( page );
+    await settle( page );
+    await page.waitForTimeout( 600 ); // a CSS transition runs on the real clock
+    const done = await poseOf( page );
+    ok( Math.abs( done.y ) > 1 && Math.abs( done.rot ) > 1 && Math.abs( done.scale - 1 ) > 0.005, 'the settled pose is off rest, or the test proves nothing' );
+    near( first.y, done.y, 0.01, 'y on the first frame' );
+    near( first.rot, done.rot, 0.01, 'rotation on the first frame' );
+    near( first.scale, done.scale, 0.0005, 'scale on the first frame' );
+    near( first.opacity, done.opacity, 0.001, 'opacity on the first frame' );
+    return page;
+} );
+
+test( 'Scroll Effects: relative to the page measures the whole document', async () => {
+    const page = await fresh();
+    // The page is 5200 px high: scrollY runs 0 .. 4400.
+    await setup( page, SFX_PAGE( 'y: up 4 0 100; relative: page;' ) );
+    await startScrollEffects( page );
+    near( ( await poseOf( page ) ).y, 200, 0.01, 'top of the page: first pose' );
+    await scrollTo( page, 2200 );
+    await settle( page );
+    near( ( await poseOf( page ) ).y, 0, 0.01, 'half-way down the page: rest' );
+    await scrollTo( page, 4400 );
+    await settle( page );
+    near( ( await poseOf( page ) ).y, -200, 0.01, 'bottom of the page: last pose' );
+    return page;
+} );
+
+test( 'Scroll Effects: the viewport height is read again when the page is measured again', async () => {
+    const page = await fresh( { height: 800 } );
+    await setup( page, SFX_PAGE( 'y: up 5 0 100;' ) );
+    await startScrollEffects( page );
+    near( ( await poseOf( page ) ).y, 250, 0.01, '800 px viewport: travel 500 px, +250' );
+    await page.setViewportSize( { width: 1200, height: 600 } );
+    await realFrames( page );
+    await step( page, 1 );
+    // Still at the first pose (scrollY 0, pass now starts at 1000 - 600); the travel is in px, so the same 500 px, +250.
+    near( ( await poseOf( page ) ).y, 250, 0.01, '600 px viewport: still +250' );
+    return page;
+} );
+
+test( 'Scroll Effects: Reduced motion writes nothing', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, SFX_PAGE( 'y: up 4 0 100; fade: in 4 0 100; blur: in 4 0 100;' ) );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await page.waitForTimeout( 500 );
+    await frames( page, 2 );
+    ok( ! ( await page.evaluate( () => $( '#e' ).getAttribute( 'style' ) ).then( ( s ) => /transform|opacity|filter/.test( s || '' ) ) ), 'no inline motion style' );
+    ok( 0 === await sfxScenes( page ), 'no scene' );
+    // Straight into the module too: it returns before creating anything.
+    await page.evaluate( async () => { await window.loadScrollEffects(); } );
+    const p = await poseOf( page );
+    near( p.y, 0, 0.01, 'at rest' ); near( p.opacity, 1, 0.001, 'fully visible' );
+    return page;
+} );
+
+test( 'Scroll Effects: media gate builds while the query matches and takes it all down when it stops', async () => {
+    const page = await fresh( { width: 1200 } );
+    await setup( page, SFX_PAGE( 'y: up 4 0 100; fade: in 4 0 100; media: (min-width: 1000px);' ) );
+    await startScrollEffects( page );
+    ok( 1 === await sfxScenes( page ), 'built on a wide viewport' );
+    near( ( await poseOf( page ) ).y, 200, 0.01, 'at its first pose' );
+    await page.setViewportSize( { width: 800, height: 800 } );
+    await realFrames( page );
+    ok( 0 === await sfxScenes( page ), 'no scene on a narrow one' );
+    ok( await page.evaluate( () => ! /transform|opacity/.test( $( '#e' ).getAttribute( 'style' ) || '' ) ), 'and no inline style left' );
+    await page.setViewportSize( { width: 1200, height: 800 } );
+    await realFrames( page );
+    ok( 1 === await sfxScenes( page ), 'built again when wide again' );
+    return page;
+} );
+
+test( 'Scroll Effects: destroy removes every inline style it set and its scene', async () => {
+    const page = await fresh();
+    await setup( page, SFX_PAGE( 'y: up 4 0 100; x: left 2 0 100; rot: cw 1 0 100; scale: up 4 0 100; fade: in 4 0 100; blur: in 4 0 100;' ) );
+    await page.evaluate( () => $( '#e' ).style.color = 'red' ); // someone else's style stays
+    const before = await sfxScenes( page );
+    await startScrollEffects( page );
+    ok( await page.evaluate( () => /transform/.test( $( '#e' ).getAttribute( 'style' ) ) && /opacity/.test( $( '#e' ).getAttribute( 'style' ) ) && /filter/.test( $( '#e' ).getAttribute( 'style' ) ) ), 'styles written' );
+    ok( before + 1 === await sfxScenes( page ), 'one scene' );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( document.getElementById( 'stage' ) ) );
+    const mine = ( st ) => /transform|opacity|filter|translate|rotate|scale/.test( st || '' );
+    const left = await page.evaluate( () => $( '#e' ).getAttribute( 'style' ) );
+    ok( ! mine( left ) && /color: red/.test( left ) && /height: 200px/.test( left ), `only the foreign styles are left, got "${ left }"` );
+    ok( before === await sfxScenes( page ), 'scene count back to what it was' );
+    await scrollTo( page, 900 );
+    ok( ! mine( await page.evaluate( () => $( '#e' ).getAttribute( 'style' ) ) ), 'and scrolling writes nothing more' );
+    return page;
+} );
+
+// ── SVG Draw (kit/svg.js, engine/draw.js) ──────────────────────────────────
+// New code, not a port. Anime's drawable gives every shape a pathLength of 1000
+// and writes the drawn part of the outline as `stroke-dasharray` ("drawn gap")
+// and `stroke-dashoffset` (-start x 1000), so a shape standing at "start end"
+// reads back as dasharray[0] = (end - start) x 1000, offset = -start x 1000.
+// Expected fractions are worked out from the definitions, on linear eases.
+
+const DRAW_SHAPES = '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000" stroke-width="4"/>'
+    + '<path id="b" d="M0 50 L100 50" fill="none" stroke="#000" stroke-width="4"/>'
+    + '<circle id="c" cx="50" cy="80" r="10" fill="#f00" stroke="#000"/>';
+const DRAW_PAGE = ( attr, inner = DRAW_SHAPES, spacer = 0 ) => `<div style="height:${ spacer }px"></div>`
+    + `<div id="e" data-nm-draw="${ attr }" style="width:200px"><svg viewBox="0 0 100 100" width="200" height="200">${ inner }</svg></div><div class="tall"></div>`;
+
+/** The draw chunk, watched from here. */
+function drawFetches( page ) {
+    if ( ! page.drawFetches ) {
+        page.drawFetches = [];
+        page.on( 'requestfinished', ( r ) => {
+            if ( /engine\/draw\.js/.test( r.url() ) ) page.drawFetches.push( r.url() );
+        } );
+    }
+    return page.drawFetches;
+}
+
+/** Start the engine and wait for the Draw chunk (the page's own timers wait on the paused clock). */
+async function startDraw( page ) {
+    const loaded = drawFetches( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    for ( let i = 0; i < 100 && ! loaded.length; i++ ) await page.waitForTimeout( 50 );
+    await page.waitForTimeout( 100 );
+    await frames( page, 1 );
+}
+
+/** [ start, end ] of the drawn part of a shape, 0..1, read from the attributes Anime writes. */
+const drawn = ( page, sel ) => page.evaluate( ( s ) => {
+    const el = document.querySelector( s );
+    const offset = Number( el.getAttribute( 'stroke-dashoffset' ) );
+    const dash = Number( String( el.getAttribute( 'stroke-dasharray' ) ).split( /[\s,]+/ )[ 0 ] );
+    return [ -offset / 1000, ( dash - offset ) / 1000 ];
+}, sel );
+const sameDrawn = async ( page, sel, want, tol, what ) => {
+    const got = await drawn( page, sel );
+    near( got[ 0 ], want[ 0 ], tol, `${ what } (start)` );
+    near( got[ 1 ], want[ 1 ], tol, `${ what } (end)` );
+};
+const drawScenes = ( page ) => page.evaluate( () => window.kit.allScenes().length );
+const untouched = ( page, sel ) => page.evaluate( ( s ) => {
+    const el = document.querySelector( s );
+    return [ 'pathLength', 'stroke-dasharray', 'stroke-dashoffset', 'draw', 'style' ].every( ( a ) => ! el.hasAttribute( a ) );
+}, sel );
+
+test( 'kit motionPath / morphTo (N-02): follow a path and turn with it; morph a path; bad elements give null with one warning', async () => {
+    const page = await fresh();
+    const warns = [];
+    page.on( 'console', ( m ) => 'warning' === m.type() && warns.push( m.text() ) );
+    await setup( page, '<svg id="s" width="200" height="200" viewBox="0 0 200 200" style="position:absolute;left:0;top:0">'
+        + '<path id="route" d="M0 0 L100 100" fill="none" stroke="#000"/>'
+        + '<circle id="dot" cx="0" cy="0" r="4"/>'
+        + '<path id="a" d="M0 0 L10 0 L10 10"/><path id="b" d="M0 0 L20 0 L20 20"/><circle id="c" cx="5" cy="5" r="5"/></svg><div id="d"></div>' );
+    await page.evaluate( () => {
+        const k = window.kit;
+        window.path = k.motionPath( $( '#route' ) );
+        k.to( '#dot', { ...window.path, duration: 1, ease: 'linear' } );
+        k.to( '#a', { d: k.morphTo( $( '#b' ), 0 ), duration: 1, ease: 'linear' } );
+    } );
+    await step( page, 0.5 );
+    const mid = await page.evaluate( () => {
+        const m = new DOMMatrixReadOnly( getComputedStyle( $( '#dot' ) ).transform );
+        return { x: m.m41, y: m.m42, angle: Math.atan2( m.m12, m.m11 ) * 180 / Math.PI, d: $( '#a' ).getAttribute( 'd' ) };
+    } );
+    near( mid.x, 50, 1, 'halfway along the path: x' );
+    near( mid.y, 50, 1, 'halfway along the path: y' );
+    near( mid.angle, 45, 1, 'turned with the path (45°)' );
+    ok( /15/.test( mid.d ), 'morph halfway: ' + mid.d );
+    await step( page, 0.6 );
+    const end = await page.evaluate( () => $( '#a' ).getAttribute( 'd' ).replace( /\s+/g, ' ' ).trim() );
+    ok( /L\s*20[ ,]0\s*L\s*20[ ,]20/.test( end ), 'morph ends on the target shape: ' + end );
+
+    const bad = await page.evaluate( () => {
+        const k = window.kit;
+        const r = {
+            nullPath: k.motionPath( null ), divPath: k.motionPath( $( '#d' ) ), again: k.motionPath( null ),
+            circleTarget: k.morphTo( $( '#c' ) ), missingTarget: k.morphTo( null ),
+            keys: Object.keys( window.path ).sort().join( ',' ),
+        };
+        // A shape that cannot be morphed keeps its own shape: no throw.
+        try { k.to( '#c', { points: k.morphTo( $( '#b' ), 0 ), duration: 0.2 } ); r.threw = false; } catch ( e ) { r.threw = String( e ); }
+        return r;
+    } );
+    await step( page, 0.3 );
+    ok( null === bad.nullPath && null === bad.divPath && null === bad.again, 'motionPath: a missing or non-SVG element gives null' );
+    ok( null === bad.circleTarget && null === bad.missingTarget, 'morphTo: a target that is not a path/polygon/polyline gives null' );
+    ok( 'rotate,translateX,translateY' === bad.keys, 'motionPath gives translateX, translateY, rotate: ' + bad.keys );
+    ok( false === bad.threw && 0 === page.errors.length, 'morphing a circle does not throw: ' + bad.threw + ' ' + page.errors.join( ' ' ) );
+    ok( 'r' === ( await page.evaluate( () => $( '#c' ).getAttribute( 'r' ) && 'r' ) ) && '5' === await page.evaluate( () => $( '#c' ).getAttribute( 'r' ) ), 'the circle keeps its shape' );
+    const pathWarns = warns.filter( ( w ) => w.includes( 'motion path' ) ).length;
+    ok( 2 === pathWarns, 'one warning per kind of bad element (null, div): ' + pathWarns );
+    ok( warns.some( ( w ) => w.includes( 'cannot be morphed' ) ), 'the circle being morphed warns' );
+    return page;
+} );
+
+test( 'SVG Draw parseDraw: defaults, ranges, once, target as a string, unknown keys ignored', async () => {
+    const page = await fresh();
+    await page.evaluate( () => window.loadDraw() );
+    const r = await page.evaluate( () => {
+        const { parseDraw } = window.drawModule;
+        return {
+            none: parseDraw( {} ),
+            set: parseDraw( { start: 'load', dir: 'in-out', dur: 3, delay: 0.5, ease: 'bounce', stagger: 0.2, fill: 'fade', once: 0, target: '.logo path', scrub: 1, media: '(min-width: 1px)' } ),
+            clamped: parseDraw( { dur: 99, delay: -4, stagger: 50, dir: 'sideways', start: 'later', fill: 'x' } ),
+            low: parseDraw( { dur: 0 } ),
+            numeric: parseDraw( { target: 5 } ),
+            off: parseDraw( { once: false } ),
+        };
+    } );
+    ok( JSON.stringify( r.none ) === JSON.stringify( { start: 'view', dir: 'in', dur: 1.5, delay: 0, ease: 'smooth', stagger: 0, fill: 'none', once: true, target: '' } ), 'defaults: ' + JSON.stringify( r.none ) );
+    ok( JSON.stringify( r.set ) === JSON.stringify( { start: 'load', dir: 'in-out', dur: 3, delay: 0.5, ease: 'bounce', stagger: 0.2, fill: 'fade', once: false, target: '.logo path' } ), 'every key read, scrub and media left out: ' + JSON.stringify( r.set ) );
+    ok( 10 === r.clamped.dur && 0 === r.clamped.delay && 2 === r.clamped.stagger, 'dur 99 -> 10, delay -4 -> 0, stagger 50 -> 2' );
+    ok( 'in' === r.clamped.dir && 'view' === r.clamped.start && 'none' === r.clamped.fill, 'unknown words fall back to the defaults' );
+    near( r.low.dur, 0.1, 1e-9, 'dur 0 -> the lowest, 0.1' );
+    ok( '5' === r.numeric.target, 'a numeric target is made a string' );
+    ok( false === r.off.once, 'once: false is off' );
+    return page;
+} );
+
+test( 'SVG Draw kit: drawEase never leaves 0..1, however far the curve overshoots', async () => {
+    const page = await fresh();
+    const r = await page.evaluate( () => {
+        const out = {};
+        [ 'overshoot', 'elastic', 'bounce', 'anticipate', 'spring-wobbly', 'smooth', 'linear' ].forEach( ( name ) => {
+            const f = window.kit.drawEase( name );
+            let min = 1, max = 0;
+            for ( let i = 0; i <= 200; i++ ) {
+                const v = f( i / 200 );
+                min = Math.min( min, v );
+                max = Math.max( max, v );
+            }
+            out[ name ] = [ min, max, f( 0 ), f( 1 ) ];
+        } );
+        return out;
+    } );
+    Object.entries( r ).forEach( ( [ name, [ min, max, a, b ] ] ) => {
+        ok( min >= 0 && max <= 1, `${ name } stays in 0..1 (${ min }..${ max })` );
+        near( a, 0, 1e-9, `${ name } starts at 0` );
+        near( b, 1, 1e-9, `${ name } ends at 1` );
+    } );
+    // The unclamped curve does leave the range, so the clamp is doing something.
+    ok( await page.evaluate( () => window.kit.easeFunction( 'overshoot' )( 0.7 ) > 1 ), 'the plain overshoot goes past 1' );
+    return page;
+} );
+
+test( 'SVG Draw: draw in, out and in-out on load, dash offsets at 0, half and the end', async () => {
+    const page = await fresh();
+    // dur 2 on a linear ease: progress = seconds / 2.
+    await setup( page, DRAW_PAGE( 'start: load; dir: in; dur: 2; ease: linear;', '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>' ) );
+    await startDraw( page );
+    near( await page.evaluate( () => Number( $( '#a' ).getAttribute( 'pathLength' ) ) ), 1000, 0, 'pathLength 1000' );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.02, 'in: nothing at 0' );
+    ok( /^-?0$/.test( await page.evaluate( () => $( '#a' ).getAttribute( 'stroke-dashoffset' ) ) ), 'offset 0' );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0, 0.5 ], 0.03, 'in: half at 1 s' );
+    await step( page, 1.2 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'in: all at 2 s' );
+
+    await page.evaluate( () => { window.novaMotion.engine.destroyScoped( $( '#stage' ) ); $( '#e' ).setAttribute( 'data-nm-draw', 'start: load; dir: out; dur: 2; ease: linear;' ); } );
+    await startDraw( page );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.02, 'out: all at 0' );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0.5, 1 ], 0.03, 'out: rubbed out from the start, half at 1 s' );
+    await step( page, 1.2 );
+    await sameDrawn( page, '#a', [ 1, 1 ], 0.001, 'out: nothing at 2 s' );
+
+    await page.evaluate( () => { window.novaMotion.engine.destroyScoped( $( '#stage' ) ); $( '#e' ).setAttribute( 'data-nm-draw', 'start: load; dir: in-out; dur: 2; ease: linear;' ); } );
+    await startDraw( page );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.02, 'in-out: nothing at 0' );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0, 0.5 ], 0.03, 'in-out: half drawn at 1 s' );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.03, 'in-out: all drawn at 2 s' );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0.5, 1 ], 0.03, 'in-out: half rubbed out at 3 s' );
+    await step( page, 1.2 );
+    await sameDrawn( page, '#a', [ 1, 1 ], 0.001, 'in-out: nothing at 4 s' );
+    return page;
+} );
+
+test( 'SVG Draw: delay holds the start pose, stagger offsets each shape', async () => {
+    const page = await fresh();
+    // delay 1, dur 1, stagger 0.5, three shapes: a runs 1..2 s, b 1.5..2.5 s, c 2..3 s.
+    await setup( page, DRAW_PAGE( 'start: load; dur: 1; delay: 1; stagger: 0.5; ease: linear;' ) );
+    await startDraw( page );
+    await step( page, 0.8 );
+    for ( const id of [ 'a', 'b', 'c' ] ) await sameDrawn( page, '#' + id, [ 0, 0 ], 0.001, `${ id } waits out the delay` );
+    await step( page, 0.7 ); // 1.5 s
+    await sameDrawn( page, '#a', [ 0, 0.5 ], 0.04, 'a half drawn at 1.5 s' );
+    await sameDrawn( page, '#b', [ 0, 0 ], 0.04, 'b just starting' );
+    await sameDrawn( page, '#c', [ 0, 0 ], 0.001, 'c not yet' );
+    await step( page, 0.5 ); // 2.0 s
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.04, 'a done at 2 s' );
+    await sameDrawn( page, '#b', [ 0, 0.5 ], 0.04, 'b half at 2 s' );
+    await sameDrawn( page, '#c', [ 0, 0 ], 0.04, 'c starting at 2 s' );
+    await step( page, 1.2 );
+    for ( const id of [ 'a', 'b', 'c' ] ) await sameDrawn( page, '#' + id, [ 0, 1 ], 0.001, `${ id } done` );
+    return page;
+} );
+
+test( 'SVG Draw: an overshooting ease never draws past the path', async () => {
+    const page = await fresh();
+    await setup( page, DRAW_PAGE( 'start: load; dur: 2; ease: elastic;', '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>' ) );
+    await startDraw( page );
+    for ( let i = 0; i < 24; i++ ) {
+        await step( page, 0.1 );
+        const [ s, e ] = await drawn( page, '#a' );
+        ok( s >= -1e-9 && e <= 1 + 1e-9 && e >= s, `fraction ${ s }..${ e } at ${ ( i + 1 ) / 10 } s` );
+    }
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'ends complete' );
+    return page;
+} );
+
+test( 'SVG Draw: fill fade fades fill-opacity in after the draw, never touches fill', async () => {
+    const page = await fresh();
+    // dur 1, then the fill's own 0.5 s: 1..1.5 s.
+    await setup( page, DRAW_PAGE( 'start: load; dur: 1; ease: linear; fill: fade;', '<circle id="c" cx="50" cy="50" r="30" fill="#f00" stroke="#000"/>' ) );
+    const fill = await page.evaluate( () => getComputedStyle( $( '#c' ) ).fill );
+    await startDraw( page );
+    const op = () => page.evaluate( () => Number( getComputedStyle( $( '#c' ) ).fillOpacity ) );
+    near( await op(), 0, 0.001, 'fill invisible at the start' );
+    await step( page, 0.8 );
+    near( await op(), 0, 0.001, 'still invisible while the stroke draws' );
+    await step( page, 0.45 ); // 1.25 s
+    near( await op(), 0.5, 0.06, 'half faded in at 1.25 s' );
+    await step( page, 0.6 );
+    near( await op(), 1, 0.001, 'fully in' );
+    ok( fill === await page.evaluate( () => getComputedStyle( $( '#c' ) ).fill ), 'the fill colour is the designer\'s' );
+    ok( ! await page.evaluate( () => /(^|;)\s*fill:/.test( $( '#c' ).getAttribute( 'style' ) || '' ) ), 'no inline fill' );
+    // A fill at 0.4 rests at 0.4, not 1.
+    await page.evaluate( () => { window.novaMotion.engine.destroyScoped( $( '#stage' ) ); $( '#c' ).setAttribute( 'fill-opacity', '0.4' ); } );
+    await startDraw( page );
+    await step( page, 2 );
+    near( await op(), 0.4, 0.001, 'rests at the designer\'s own fill-opacity' );
+    return page;
+} );
+
+test( 'SVG Draw: fill fade with out fades the fill away before rubbing the stroke out', async () => {
+    const page = await fresh();
+    await setup( page, DRAW_PAGE( 'start: load; dir: out; dur: 1; ease: linear; fill: fade;', '<circle id="c" cx="50" cy="50" r="30" fill="#f00" stroke="#000"/>' ) );
+    await startDraw( page );
+    const op = () => page.evaluate( () => Number( getComputedStyle( $( '#c' ) ).fillOpacity ) );
+    near( await op(), 1, 0.08, 'out starts filled (a frame of the fade has run)' );
+    await sameDrawn( page, '#c', [ 0, 1 ], 0.001, 'and fully drawn' );
+    await step( page, 0.25 );
+    near( await op(), 0.5, 0.06, 'the fill fades first' );
+    await sameDrawn( page, '#c', [ 0, 1 ], 0.001, 'the stroke waits' );
+    await step( page, 0.75 ); // 1.0 s: stroke half-way
+    near( await op(), 0, 0.001, 'fill gone' );
+    await sameDrawn( page, '#c', [ 0.5, 1 ], 0.06, 'then the stroke goes' );
+    return page;
+} );
+
+test( 'SVG Draw: in view starts on entering; once plays once, every time plays again', async () => {
+    const page = await fresh();
+    const one = ( attr ) => DRAW_PAGE( attr, '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>', 2000 );
+    await setup( page, one( 'start: view; dur: 1; ease: linear; once: 1;' ) );
+    await startDraw( page );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.001, 'waiting below the fold' );
+    await step( page, 1.5 );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.001, 'time alone does not start it' );
+    await scrollTo( page, 1500 );
+    await step( page, 0.5 );
+    await sameDrawn( page, '#a', [ 0, 0.5 ], 0.1, 'half drawn 0.5 s after entering' );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'drawn' );
+    await scrollTo( page, 0 );
+    await step( page, 0.3 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'once: leaving leaves it drawn' );
+    await scrollTo( page, 1500 );
+    await step( page, 0.3 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'once: entering again does not replay' );
+
+    // Every time it enters.
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( $( '#stage' ) ) );
+    await page.evaluate( ( h ) => { window.scrollTo( 0, 0 ); window.stage( h ); }, one( 'start: view; dur: 1; ease: linear; once: 0;' ) );
+    await frames( page, 2 );
+    await startDraw( page );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.001, 'every: waiting' );
+    await scrollTo( page, 1500 );
+    await step( page, 1.5 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'every: drawn' );
+    await scrollTo( page, 0 );
+    await step( page, 0.3 );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.001, 'every: leaving back below rewinds it' );
+    await scrollTo( page, 1500 );
+    await step( page, 0.5 );
+    const [ , end ] = await drawn( page, '#a' );
+    ok( end > 0.2 && end < 0.9, `every: draws again on the next entry (at ${ end })` );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'every: drawn again' );
+    return page;
+} );
+
+test( 'SVG Draw: an element already in view draws as soon as the engine has run', async () => {
+    const page = await fresh();
+    await setup( page, DRAW_PAGE( 'start: view; dur: 1; ease: linear;', '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>' ) );
+    await startDraw( page );
+    await step( page, 0.5 );
+    const [ , end ] = await drawn( page, '#a' );
+    ok( end > 0.2 && end < 0.9, `drawing at 0.5 s (${ end })` );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'drawn' );
+    return page;
+} );
+
+test( 'SVG Draw: a target selector draws those shapes only, no target draws every shape', async () => {
+    const page = await fresh();
+    const inner = '<g id="grp"><path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/></g><path id="b" class="pick" d="M0 50 L100 50" fill="none" stroke="#000"/><circle id="c" class="pick" cx="50" cy="80" r="10" fill="none" stroke="#000"/>'
+        + '<defs><path id="d" d="M0 0 L9 9" stroke="#000"/></defs><clipPath id="cp"><rect id="r" width="5" height="5" stroke="#000"/></clipPath>';
+    await setup( page, DRAW_PAGE( 'start: load; dur: 1; ease: linear; target: .pick;', inner ) );
+    await startDraw( page );
+    const state = () => page.evaluate( () => [ 'a', 'b', 'c', 'd', 'r' ].map( ( id ) => $( '#' + id ).hasAttribute( 'pathLength' ) ) );
+    ok( [ false, true, true, false, false ].join() === ( await state() ).join(), 'only .pick: ' + ( await state() ).join() );
+
+    await page.evaluate( () => { window.novaMotion.engine.destroyScoped( $( '#stage' ) ); $( '#e' ).setAttribute( 'data-nm-draw', 'start: load; dur: 1; target: #grp;' ); } );
+    await startDraw( page );
+    ok( [ true, false, false, false, false ].join() === ( await state() ).join(), 'a group means its shapes: ' + ( await state() ).join() );
+
+    await page.evaluate( () => { window.novaMotion.engine.destroyScoped( $( '#stage' ) ); $( '#e' ).setAttribute( 'data-nm-draw', 'start: load; dur: 1;' ); } );
+    await startDraw( page );
+    ok( [ true, true, true, false, false ].join() === ( await state() ).join(), 'no target: every shape, never definitions or clip paths: ' + ( await state() ).join() );
+    return page;
+} );
+
+test( 'SVG Draw: a shape with no stroke is skipped and counted', async () => {
+    const page = await fresh();
+    const inner = '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/><path id="f" d="M0 50 L100 50" fill="#f00"/>'
+        + '<path id="n" d="M0 60 L100 60" fill="#f00" stroke="none"/><path id="t" d="M0 70 L100 70" stroke="transparent"/><path id="z" d="M0 80 L100 80" stroke="rgba(0,0,0,0)"/>';
+    await setup( page, DRAW_PAGE( 'start: load; dur: 1;', inner ) );
+    await startDraw( page );
+    ok( await page.evaluate( () => $( '#a' ).hasAttribute( 'pathLength' ) ), 'the stroked shape is drawn' );
+    for ( const id of [ 'f', 'n', 't', 'z' ] ) ok( await untouched( page, '#' + id ), `${ id } has no stroke and is left alone` );
+    ok( '4' === await page.evaluate( () => $( '#e' ).getAttribute( 'data-nm-draw-skipped' ) ), 'four skipped, reported on the element' );
+    // Only fill-only artwork: nothing to do, still reported.
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( $( '#stage' ) ) );
+    ok( null === await page.evaluate( () => $( '#e' ).getAttribute( 'data-nm-draw-skipped' ) ), 'the report is removed with the draw' );
+    return page;
+} );
+
+test( 'SVG Draw: a bad selector, an <img> and an empty element throw nothing and write nothing', async () => {
+    const page = await fresh();
+    await setup( page, DRAW_PAGE( 'start: load; dur: 1; target: [[[;' )
+        + '<div id="img" data-nm-draw="start: load;"><img alt="" src="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27/%3E"></div><div id="empty" data-nm-draw="start: view;"></div>' );
+    const errors = [];
+    page.on( 'console', ( m ) => 'error' === m.type() && errors.push( m.text() ) );
+    await startDraw( page );
+    await step( page, 1 );
+    for ( const id of [ 'a', 'b', 'c' ] ) ok( await untouched( page, '#' + id ), `${ id } untouched` );
+    ok( 0 === await drawScenes( page ), 'no scene for any of them' );
+    ok( ! errors.length, 'no console error: ' + errors.join( ' | ' ) );
+    // The helper itself, with a selector that is not one.
+    await page.evaluate( () => window.loadDraw() );
+    ok( 0 === await page.evaluate( () => window.drawModule.selectShapes( $( '#e' ), '[[[' ).length ), 'selectShapes: a bad selector matches nothing' );
+    return page;
+} );
+
+test( 'SVG Draw: reduced motion creates nothing and writes nothing, the shapes stay drawn', async () => {
+    const page = await fresh( { reduced: true } );
+    await setup( page, DRAW_PAGE( 'start: load; dur: 1; fill: fade;' ) );
+    await startDraw( page );
+    await page.waitForTimeout( 300 );
+    await frames( page, 2 );
+    for ( const id of [ 'a', 'b', 'c' ] ) ok( await untouched( page, '#' + id ), `${ id } untouched` );
+    ok( 0 === await drawScenes( page ), 'no scene' );
+    ok( null === await page.evaluate( () => $( '#e' ).getAttribute( 'data-nm-draw-skipped' ) ), 'nothing on the element' );
+    await page.evaluate( async () => { await window.loadDraw(); } );
+    ok( ! page.errors.length, 'no errors' );
+    return page;
+} );
+
+test( 'SVG Draw: the media gate builds while the query matches and puts everything back when it stops', async () => {
+    const page = await fresh( { width: 1200 } );
+    await setup( page, DRAW_PAGE( 'start: load; dur: 10; ease: linear; media: (min-width: 1000px);' ) );
+    await startDraw( page );
+    ok( await page.evaluate( () => $( '#a' ).hasAttribute( 'pathLength' ) ), 'built on a wide viewport' );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.02, 'at its start pose' );
+    await page.setViewportSize( { width: 800, height: 800 } );
+    await realFrames( page );
+    ok( await untouched( page, '#a' ) && await untouched( page, '#c' ), 'a narrow viewport leaves it alone, fully drawn' );
+    await page.setViewportSize( { width: 1200, height: 800 } );
+    await realFrames( page );
+    ok( await page.evaluate( () => $( '#a' ).hasAttribute( 'pathLength' ) ), 'built again when wide again' );
+
+    const narrow = await fresh( { width: 800 } );
+    await setup( narrow, DRAW_PAGE( 'start: load; dur: 10; ease: linear; media: (min-width: 1000px);' ) );
+    await startDraw( narrow );
+    ok( await untouched( narrow, '#a' ), 'never built on a viewport that does not match' );
+    await narrow.ctx.close();
+    return page;
+} );
+
+test( 'SVG Draw: destroy removes every attribute and style it set and gives back the designer\'s', async () => {
+    const page = await fresh();
+    const inner = '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000" stroke-dasharray="4 2" stroke-linecap="round" style="color:red"/>'
+        + '<circle id="c" cx="50" cy="50" r="30" fill="#f00" stroke="#000" fill-opacity="0.8" style="fill-opacity:0.9"/>';
+    await setup( page, DRAW_PAGE( 'start: view; dur: 1; fill: fade;', inner ) );
+    const snap = () => page.evaluate( () => [ 'a', 'c' ].map( ( id ) => $( '#' + id ).outerHTML.replace( /style="([^"]*)"/, ( m, css ) => `style="${ css.replace( /[\s;]/g, '' ) }"` ) ) );
+    const before = await snap();
+    const scenes = await drawScenes( page );
+    await startDraw( page );
+    ok( ( await snap() ).join() !== before.join(), 'written to' );
+    ok( scenes + 1 === await drawScenes( page ), 'one scene' );
+    await step( page, 0.3 );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( $( '#stage' ) ) );
+    const after = await snap();
+    ok( after.join() === before.join(), `the shapes are as they were found:\n${ before.join( '\n' ) }\n--\n${ after.join( '\n' ) }` );
+    ok( scenes === await drawScenes( page ), 'scene count back to what it was' );
+    await step( page, 2 );
+    ok( ( await snap() ).join() === before.join(), 'and nothing is written afterwards' );
+    return page;
+} );
+
+test( 'Engine: SVG Draw loads only on a page that uses it, and a second init does not stack', async () => {
+    const page = await fresh();
+    await setup( page, `<div class="box" id="m" data-nm-motion="from: {x: 100}; duration: 0.5; ease: 'linear'"></div>` );
+    const loaded = drawFetches( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await page.waitForTimeout( 300 );
+    ok( 0 === loaded.length, 'not fetched without data-nm-draw: ' + loaded.join( ', ' ) );
+    await page.evaluate( ( h ) => window.stage( h ), DRAW_PAGE( 'start: view; dur: 1;' ) );
+    await startDraw( page );
+    ok( 1 === loaded.length, 'fetched once it is used: ' + loaded.join( ', ' ) );
+    ok( 1 === await drawScenes( page ), 'one scene for the element' );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await frames( page, 2 );
+    ok( 1 === await drawScenes( page ), 'a second init does not stack' );
+    ok( await page.evaluate( () => window.novaMotion.engine.types().includes( 'draw' ) ), 'registered as "draw"' );
+    return page;
+} );
+
+test( 'Hold: SVG Draw keeps the strokes off the path until the chunk has posed them, then lifts', async () => {
+    const page = await freshHold( DRAW_PAGE( 'start: load; dir: in; dur: 1; ease: linear;', '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>' ) );
+    const dash = () => page.evaluate( () => [ getComputedStyle( $( '#a' ) ).strokeDasharray, getComputedStyle( $( '#a' ) ).strokeDashoffset ] );
+    ok( '100000px' === ( await dash() )[ 0 ] || '100000' === ( await dash() )[ 0 ], 'held off the path at first paint: ' + ( await dash() ).join( ' / ' ) );
+    // Same task as the init call: the chunk has not arrived, so the hold must still be on.
+    const heldAtOnce = await page.evaluate( () => {
+        window.novaMotion.engine.init();
+        return document.documentElement.classList.contains( 'nm-motion-hold' );
+    } );
+    ok( heldAtOnce, 'the hold waits for the draw chunk' );
+    for ( let i = 0; i < 60 && await holding( page ); i++ ) await page.waitForTimeout( 50 );
+    ok( ! await holding( page ), 'then it is lifted' );
+    const [ array, offset ] = await dash();
+    ok( ! /100000/.test( array + offset ), `the real start pose is on the stroke by then: ${ array } / ${ offset }` );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.02, 'nothing drawn yet, no flash of the outline' );
+    await step( page, 1.3 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'and it draws' );
+    return page;
+} );
+
+test( 'Hold: SVG Draw failsafe leaves the shapes drawn when the engine never runs', async () => {
+    const page = await freshHold( DRAW_PAGE( 'start: load; dir: in; dur: 1;', '<path id="a" d="M0 10 L100 10" fill="none" stroke="#000"/>' ) );
+    await step( page, 1.6 );
+    ok( ! await holding( page ), 'the failsafe lifted the hold' );
+    const [ array ] = await page.evaluate( () => [ getComputedStyle( $( '#a' ) ).strokeDasharray ] );
+    ok( 'none' === array, 'fully drawn (no dash): ' + array );
+    return page;
+} );
+
+// ── SVG Draw in a Timeline (engine/timeline-draw.js, D-54) ─────────────────
+// The Draw of a Timeline child plays on the Timeline's clock: its Draw Delay
+// after the child's In start, or after the Timeline's start for a child that
+// has only a Draw. Linear eases, so progress = elapsed / duration.
+
+const TL_PATH = ( id, y = 10 ) => `<path id="${ id }" d="M0 ${ y } L100 ${ y }" fill="none" stroke="#000" stroke-width="4"/>`;
+const TL_SVG = ( inner ) => `<svg viewBox="0 0 100 100" width="200" height="200">${ inner }</svg>`;
+const tlRows = ( page ) => page.evaluate( () => {
+    const m = document.getElementById( 't' )._nmTimelineMap;
+    return { content: m.content, round: m.round, rows: m.rows.map( ( r ) => ( { id: r.el.id, in: r.in, draw: r.draw || null, ease: r.drawEase || null, time: r.drawTime || null } ) ) };
+} );
+
+test( 'Timeline + SVG Draw: the Draw starts its Draw Delay after the In, on the Timeline\'s clock', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="delay: 0">${ child( "from: {x: 100}; duration: 1; ease: 'linear'", 'h' ) }`
+        + `<div id="e" data-nm-motion="from: {opacity: 0}; duration: 0.5; ease: 'linear'; position: 1" data-nm-draw="start: view; dir: in; dur: 2; delay: 0.5; ease: linear; once: 1;">${ TL_SVG( TL_PATH( 'a' ) ) }</div></div>` );
+    await startTimelines( page );
+    const map = await tlRows( page );
+    ok( 2 === map.rows.length, 'two rows: ' + JSON.stringify( map.rows ) );
+    const e = map.rows[ 1 ];
+    ok( 'e' === e.id && 1 === e.in[ 0 ] && 1.5 === e.in[ 1 ], 'the In at its Position: ' + JSON.stringify( e.in ) );
+    ok( 1.5 === e.draw[ 0 ] && 3.5 === e.draw[ 1 ], 'draw = [ In start + 0.5, + 2 ]: ' + JSON.stringify( e.draw ) );
+    ok( 'linear' === e.ease && 1 === e.time.runs && 0 === e.time.fixed, 'drawEase and drawTime on the row: ' + JSON.stringify( [ e.ease, e.time ] ) );
+    ok( null === map.rows[ 0 ].draw, 'a child without a Draw has no draw' );
+    near( map.content, 3.5, 1e-9, 'the round runs to the end of the Draw' );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.001, 'posed at its start before the Timeline reaches it' );
+    await step( page, 1.4 );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.001, 'still waiting at 1.4 s (its Draw Delay after the In at 1 s)' );
+    await step( page, 1.1 );
+    await sameDrawn( page, '#a', [ 0, 0.5 ], 0.03, 'half drawn at 2.5 s' );
+    await step( page, 1.1 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'drawn at 3.6 s' );
+    ok( 0 === await drawScenes( page ), 'no scroll scene of its own: the Timeline decides when it plays' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+    return page;
+} );
+
+test( 'Timeline + SVG Draw: a Draw-only child starts from the Timeline\'s start and does not push the next child', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="delay: 0">${ child( "from: {x: 100}; duration: 1; ease: 'linear'", 'h' ) }`
+        + `<div id="e" data-nm-draw="dir: in-out; dur: 1; delay: 0.25; ease: linear; stagger: 0.5; fill: fade;">${ TL_SVG( TL_PATH( 'a' ) + TL_PATH( 'b', 50 ) ) }</div>`
+        + `${ child( "from: {x: 100}; duration: 0.5; ease: 'linear'", 'n' ) }</div>` );
+    await startTimelines( page );
+    const map = await tlRows( page );
+    ok( 'h,e,n' === map.rows.map( ( r ) => r.id ).join(), 'rows in page order: ' + map.rows.map( ( r ) => r.id ).join() );
+    const e = map.rows[ 1 ];
+    ok( null === e.in, 'the Draw-only row has no In' );
+    // in-out, two shapes 0.5 s apart, fill fade: 2 × ( 1 + 0.5 ) + 2 × 0.5 = 4 s, from 0.25 s.
+    near( e.draw[ 0 ], 0.25, 1e-9, 'starts its Draw Delay after the Timeline\'s start' );
+    near( e.draw[ 1 ], 4.25, 1e-9, 'lasts both passes, the stagger and the fill fades' );
+    ok( 2 === e.time.runs && 2 === e.time.fixed, 'drawTime: runs 2, fixed 2: ' + JSON.stringify( e.time ) );
+    ok( 1 === map.rows[ 2 ].in[ 0 ], 'the next child follows the In before it, not the Draw: ' + JSON.stringify( map.rows[ 2 ].in ) );
+    near( map.content, 4.25, 1e-9, 'the round ends with the Draw' );
+    near( await page.evaluate( () => Number( getComputedStyle( $( '#a' ) ).fillOpacity ) ), 0, 0.001, 'fill fade: the fill stands at 0 from the start' );
+    await step( page, 0.75 );
+    await sameDrawn( page, '#a', [ 0, 0.5 ], 0.03, 'a half drawn at 0.75 s' );
+    await sameDrawn( page, '#b', [ 0, 0 ], 0.03, 'b starts 0.5 s after a' );
+    await step( page, 2.5 );
+    await sameDrawn( page, '#a', [ 0.5, 1 ], 0.03, 'a half rubbed out at 3.25 s' );
+    await step( page, 1.1 );
+    await sameDrawn( page, '#a', [ 1, 1 ], 0.001, 'a gone at 4.35 s' );
+    await sameDrawn( page, '#b', [ 1, 1 ], 0.001, 'b gone at 4.35 s' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+    return page;
+} );
+
+test( 'Timeline + SVG Draw: the standalone runtime leaves a Timeline\'s Draw alone (no double play)', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="t" data-nm-timeline="delay: 1"><div id="e" data-nm-draw="start: load; dir: in; dur: 1; delay: 0; ease: linear;">${ TL_SVG( TL_PATH( 'a' ) ) }</div></div>`
+        + `<div id="s" data-nm-draw="start: load; dir: in; dur: 1; delay: 0; ease: linear;">${ TL_SVG( TL_PATH( 'z' ) ) }</div>`
+        + `<div id="v" data-nm-timeline="delay: 0"><div data-nm-draw="start: view; dur: 1;">${ TL_SVG( TL_PATH( 'w' ) ) }</div></div>` );
+    await startDraw( page );
+    ok( 0 === await drawScenes( page ), 'no scroll scene for a Draw inside a Timeline' );
+    await step( page, 0.5 );
+    await sameDrawn( page, '#z', [ 0, 0.5 ], 0.03, 'the standalone Draw plays on its own (half at 0.5 s)' );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.001, 'the Timeline\'s Draw waits for the Timeline\'s Delay' );
+    await step( page, 1 );
+    await sameDrawn( page, '#a', [ 0, 0.5 ], 0.03, 'and plays once, on the Timeline\'s clock (half at 1.5 s)' );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( $( '#stage' ) ) );
+    ok( await untouched( page, '#a' ) && await untouched( page, '#z' ), 'destroy puts every shape back' );
+    ok( null === await page.evaluate( () => $( '#t' )._nmTimelineMap || null ), 'and the map is gone' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+    return page;
+} );
+
+test( 'Timeline + SVG Draw: reduced motion leaves the shapes drawn, unless the Timeline plays as designed', async () => {
+    const page = await fresh( { reduced: true } );
+    const html = ( reduced ) => `<div id="t" data-nm-timeline="delay: 0${ reduced }"><div id="e" data-nm-draw="dir: in; dur: 1; ease: linear;">${ TL_SVG( TL_PATH( 'a' ) ) }</div></div>`;
+    await setup( page, html( '' ) );
+    await startTimelines( page );
+    await step( page, 0.3 );
+    ok( await untouched( page, '#a' ), 'At once (the default): nothing written, fully drawn' );
+    ok( 0 === ( await tlRows( page ) ).rows.length, 'and no row for it' );
+    await page.evaluate( ( h ) => { window.motionTimelines.destroyTimelines( $( '#stage' ) ); window.stage( h ); }, html( "; reduced: 'fade'" ) );
+    await startTimelines( page );
+    await step( page, 0.3 );
+    ok( await untouched( page, '#a' ), 'Fade only: fully drawn' );
+    await page.evaluate( ( h ) => { window.motionTimelines.destroyTimelines( $( '#stage' ) ); window.stage( h ); }, html( "; reduced: 'play'" ) );
+    await startTimelines( page );
+    await step( page, 0.5 );
+    const [ , end ] = await drawn( page, '#a' );
+    ok( end > 0.3 && end < 0.7, `Play as designed: it draws (at ${ end })` );
+    return page;
+} );
+
+test( 'Timeline + SVG Draw: the Draw\'s own device gate leaves it drawn where it does not match', async () => {
+    const page = await fresh( { width: 800 } );
+    await setup( page, `<div id="t" data-nm-timeline="delay: 0"><div id="e" data-nm-draw="dir: in; dur: 1; ease: linear; media: (min-width: 1000px);">${ TL_SVG( TL_PATH( 'a' ) ) }</div></div>` );
+    await startTimelines( page );
+    await step( page, 0.3 );
+    ok( await untouched( page, '#a' ), 'narrow: nothing written' );
+    return page;
+} );
+
+test( 'Hold: a Draw inside a Timeline is posed before the hold lifts (no flash)', async () => {
+    const page = await freshHold( `<div id="t" data-nm-timeline="delay: 0"><div data-nm-draw="start: view; dir: in; dur: 1; delay: 0; ease: linear; stagger: 0; fill: fade; once: 1;">`
+        + '<svg viewBox="0 0 100 20" width="200" height="40"><path id="a" d="M0 10 L100 10" fill="#f00" stroke="#000" stroke-width="4"/></svg></div></div>' );
+    const look = () => page.evaluate( () => { const cs = getComputedStyle( $( '#a' ) ); return { dash: cs.strokeDasharray, fill: Number( cs.fillOpacity ) }; } );
+    const first = await look();
+    ok( first.dash.startsWith( '100000' ) && 0 === first.fill, 'held at first paint: ' + JSON.stringify( first ) );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    for ( let i = 0; i < 60 && await holding( page ); i++ ) await page.waitForTimeout( 50 );
+    ok( ! await holding( page ), 'the hold is lifted' );
+    const after = await look();
+    ok( ! after.dash.startsWith( '100000' ) && 0 === after.fill, 'the Timeline\'s start pose is on the shape by then: ' + JSON.stringify( after ) );
+    await sameDrawn( page, '#a', [ 0, 0 ], 0.02, 'nothing drawn, no flash of the outline' );
+    await step( page, 1.6 );
+    await sameDrawn( page, '#a', [ 0, 1 ], 0.001, 'then the Timeline draws it' );
+    near( ( await look() ).fill, 1, 0.001, 'and fades the fill in' );
+    return page;
+} );
+
 // ── Site: the first-paint hold, smooth scrolling, smooth anchor links ───────
 // New with the port: the source had no tests for these. The hold's rules and
 // script come from Site\SiteMotion itself (tests/kit/hold.php), not a copy.
 
 /** The hold as PHP prints it, with one selector added through the filter. */
-function holdMarkup() {
-    return JSON.parse( execFileSync( 'php', [ path.join( HERE, 'hold.php' ), JSON.stringify( [ '[data-test-held]', 'bad{}' ] ) ], { encoding: 'utf8' } ) );
+function holdMarkup( extra = [] ) {
+    return JSON.parse( execFileSync( 'php', [ path.join( HERE, 'hold.php' ), JSON.stringify( [ '[data-test-held]', 'bad{}', ...extra ] ) ], { encoding: 'utf8' } ) );
 }
 
 /**
@@ -1084,9 +2098,12 @@ function holdMarkup() {
  * script after the content records what the first paint gets, before any
  * module script (and so before the engine) has run.
  */
-async function freshHold( body, { touch = false } = {} ) {
-    const hold = holdMarkup();
-    const ctx = await browser.newContext( touch ? { viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true } : { viewport: { width: 1200, height: 800 } } );
+async function freshHold( body, { touch = false, width = 1200, reduced = false, extra = [] } = {} ) {
+    const hold = holdMarkup( extra );
+    const ctx = await browser.newContext( {
+        ...( touch ? { viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true } : { viewport: { width, height: 800 } } ),
+        reducedMotion: reduced ? 'reduce' : 'no-preference',
+    } );
     const page = await ctx.newPage();
     const errors = [];
     page.on( 'pageerror', ( e ) => errors.push( String( e ) ) );
@@ -1144,6 +2161,85 @@ test( 'Hold failsafe: lifted 1.5 s after the page is parsed when the engine neve
     return page;
 } );
 
+test( 'Hold scope: an extension\'s comma list stays under the hold; a broken one is left out, the rest still held', async () => {
+    const page = await freshHold( '<div class="box t-one" id="a"></div><div class="box t-two" id="b"></div><div class="box" id="c" data-nm-motion="from: {opacity: 0}; duration: 0.5"></div>',
+        { extra: [ '.t-one, .t-two', '.t-bad)', ':nope(' ] } );
+    const at = await page.evaluate( () => window.atParse.vis );
+    ok( 'hidden' === at.a && 'hidden' === at.b, 'both parts of the list held at first paint: ' + JSON.stringify( at ) );
+    ok( 'hidden' === at.c, 'an invalid extension selector does not drop the rule: the entrance is still held' );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    ok( ! await holding( page ), 'the engine lifts the hold' );
+    ok( 'visible' === await visibility( page, '#a' ) && 'visible' === await visibility( page, '#b' ), 'both parts of the list show once it is lifted (the second was hidden for good before)' );
+    return page;
+} );
+
+test( 'Hold script run late: not added once the engine has started or the page has loaded; run after parsing, its failsafe starts at once', async () => {
+    const page = await freshHold( '<div class="box" id="r" data-nm-motion="from: {opacity: 0}; duration: 0.5"></div>' );
+    const script = holdMarkup().script;
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    ok( ! await holding( page ) && await page.evaluate( () => document.documentElement.hasAttribute( 'data-nm-started' ) ), 'the engine lifts the hold and marks <html> started' );
+    await page.evaluate( ( js ) => new Function( js )(), script );
+    ok( ! await holding( page ), 'after the engine started: a late hold script adds nothing' );
+    await page.evaluate( ( js ) => {
+        document.documentElement.removeAttribute( 'data-nm-started' );
+        new Function( js )();
+    }, script );
+    ok( 'complete' === await page.evaluate( () => document.readyState ) && ! await holding( page ), 'page fully loaded: a late hold script adds nothing' );
+    // Parsed but not yet loaded, the engine not started: held, and the failsafe
+    // is armed now (DOMContentLoaded has passed and will not fire again).
+    await page.evaluate( ( js ) => {
+        Object.defineProperty( document, 'readyState', { configurable: true, get: () => 'interactive' } );
+        new Function( js )();
+        delete document.readyState;
+    }, script );
+    ok( await holding( page ), 'parsed, engine not started: held' );
+    await step( page, 1.6 );
+    ok( ! await holding( page ), 'and the failsafe lifts it 1.5 s later' );
+    return page;
+} );
+
+test( 'Draw hold (real PHP rules): strokes and a fade fill held only where the draw starts by drawing in', async () => {
+    const shape = ( id ) => `<path id="${ id }" d="M0 10 L100 10" fill="#f00" stroke="#000" stroke-width="4"/>`;
+    const el = ( id, attr ) => `<div data-nm-draw="${ attr }"><svg viewBox="0 0 100 20" width="200" height="40">${ shape( id ) }</svg></div>`;
+    const page = await freshHold(
+        el( 'in', 'start: load; dir: in; dur: 1; delay: 0; ease: linear; stagger: 0; fill: none; once: 1;' )
+        + el( 'inout', 'start: load; dir: in-out; dur: 1; delay: 0; ease: linear; stagger: 0; fill: none; once: 1;' )
+        + el( 'out', 'start: load; dir: out; dur: 1; delay: 0; ease: linear; stagger: 0; fill: fade; once: 1;' )
+        + el( 'fade', 'start: load; dir: in; dur: 1; delay: 0; ease: linear; stagger: 0; fill: fade; once: 1;' )
+        + el( 'fadeio', 'start: view; dir: in-out; dur: 1; delay: 0; ease: linear; stagger: 0; fill: fade; once: 1; target: path;' ),
+    );
+    const read = () => page.evaluate( () => Object.fromEntries( [ 'in', 'inout', 'out', 'fade', 'fadeio' ].map( ( id ) => {
+        const cs = getComputedStyle( document.getElementById( id ) );
+        return [ id, { dash: cs.strokeDasharray, fill: cs.fillOpacity } ];
+    } ) ) );
+    const held = await read();
+    ok( '100000px' === held.in.dash || '100000' === held.in.dash, `dir in: stroke held (${ held.in.dash })` );
+    ok( held.inout.dash.startsWith( '100000' ), `dir in-out: stroke held (${ held.inout.dash })` );
+    ok( ! held.out.dash.startsWith( '100000' ), `dir out: the stroke is never hidden by the hold (${ held.out.dash })` );
+    ok( '1' === held.in.fill && '1' === held.inout.fill, 'fill none: the fill is not held' );
+    ok( '0' === held.fade.fill && '0' === held.fadeio.fill, `fill fade (in, in-out): fill-opacity 0 under the hold (${ held.fade.fill }, ${ held.fadeio.fill })` );
+    ok( '1' === held.out.fill, 'dir out with fill fade: the fill stays (it starts drawn)' );
+    await step( page, 1.6 );
+    ok( ! await holding( page ), 'the failsafe lifts the hold' );
+    const after = await read();
+    ok( Object.values( after ).every( ( v ) => 'none' === v.dash && '1' === v.fill ), `without the engine everything ends drawn and filled (${ JSON.stringify( after ) })` );
+    return page;
+} );
+
+test( 'Draw hold (real PHP rules): a held fade fill still fades in to its real level once the engine runs', async () => {
+    const page = await freshHold( '<div data-nm-draw="start: load; dir: in; dur: 1; delay: 0; ease: linear; stagger: 0; fill: fade; once: 1;">'
+        + '<svg viewBox="0 0 100 20" width="200" height="40"><path id="f" d="M0 10 L100 10" fill="#f00" fill-opacity="0.6" stroke="#000" stroke-width="4"/></svg></div>' );
+    const fill = () => page.evaluate( () => Number( getComputedStyle( document.getElementById( 'f' ) ).fillOpacity ) );
+    ok( 0 === await fill(), 'held transparent at first paint' );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    for ( let i = 0; i < 60 && await holding( page ); i++ ) await page.waitForTimeout( 50 );
+    ok( ! await holding( page ), 'the hold is lifted' );
+    ok( 0 === await fill(), 'the fill still stands transparent in the start pose (no flash)' );
+    await step( page, 3 );
+    near( await fill(), 0.6, 0.001, 'and fades to the fill the artwork rests at, not to the hold\'s 0' );
+    return page;
+} );
+
 test( 'Hidden Until Triggered: hidden from the first paint by the rules printed in <head>', async () => {
     const body = '<div class="box nm-reveal-hidden" id="h"></div><div class="box nm-reveal-hidden nm-reveal-touch" id="t"></div><div class="box" id="p"></div>';
     const desk = await freshHold( body );
@@ -1159,6 +2255,116 @@ test( 'Hidden Until Triggered: hidden from the first paint by the rules printed 
     ok( '1' === first.opacity.h, 'on a phone it shows (nothing would ever reveal it)' );
     ok( '0' === first.opacity.t, 'unless Hidden on Touch Screens is on' );
     return phone;
+} );
+
+// "Turn off on mobile" beside "Hidden Until Triggered": the interaction exists only
+// where its media query matches, so CSS hides the element only while the page is
+// held and while the interaction is live (engine/interactions.js: nm-reveal-live).
+const GATED = '<div class="box nm-reveal-hidden nm-reveal-gated" id="g" data-nm-trigger="hover" data-nm-trigger-anim="to: {opacity: 1}; from: {opacity: 0}; duration: 0.3; ease: \'linear\'; media: \'(min-width: 1025px)\';"></div>';
+const live = ( page ) => page.evaluate( () => document.getElementById( 'g' ).classList.contains( 'nm-reveal-live' ) );
+
+test( 'Hidden Until Triggered + Turn off on mobile: hidden from the first paint and once live where the query matches; shown where it does not', async () => {
+    const wide = await freshHold( GATED );
+    let first = await wide.evaluate( () => window.atParse );
+    ok( '0' === first.opacity.g, 'wide: held, so not seen before the engine runs' );
+    await wide.evaluate( () => window.novaMotion.engine.init() );
+    ok( ! await holding( wide ), 'the hold is lifted' );
+    ok( await live( wide ), 'the interaction marked it live in the same pass' );
+    ok( 0 === await opacity( wide, '#g' ), 'and it is still invisible after the hold goes (no frame of it)' );
+    // The window narrows below the query: the interaction is taken down, the element is shown.
+    await wide.setViewportSize( { width: 700, height: 800 } );
+    await realFrames( wide );
+    ok( ! await live( wide ) && 1 === await opacity( wide, '#g' ), 'narrow window: no longer live, visible' );
+    await wide.setViewportSize( { width: 1200, height: 800 } );
+    await realFrames( wide );
+    ok( await live( wide ) && 0 === await opacity( wide, '#g' ), 'wide again: live and hidden again' );
+    await wide.ctx.close();
+
+    const narrow = await freshHold( GATED, { width: 700 } );
+    first = await narrow.evaluate( () => window.atParse );
+    ok( '0' === first.opacity.g, 'narrow: held until the engine has run, as everything else is' );
+    await narrow.evaluate( () => window.novaMotion.engine.init() );
+    ok( ! await holding( narrow ) && ! await live( narrow ), 'the hold is lifted and the interaction never started' );
+    ok( 1 === await opacity( narrow, '#g' ), 'nothing hides it: it shows, as nothing would ever reveal it' );
+    return narrow;
+} );
+
+test( 'Hidden Until Triggered + Turn off on mobile: the failsafe shows it when the engine never runs', async () => {
+    const page = await freshHold( GATED );
+    ok( '0' === ( await page.evaluate( () => window.atParse ) ).opacity.g, 'held at first' );
+    // What the hold script's 1.5 s timer does.
+    await page.evaluate( () => document.documentElement.classList.remove( 'nm-motion-hold' ) );
+    ok( 1 === await opacity( page, '#g' ), 'hold off and the engine never ran: visible' );
+    return page;
+} );
+
+// "Hidden Until Triggered" without "Turn off on mobile": hidden while the page is held and once the
+// engine has started (html[data-nm-started], set with the hold coming off), never hidden for good.
+const PLAIN_HIDDEN = '<div class="box nm-reveal-hidden" id="u" data-nm-trigger="hover" data-nm-trigger-anim="to: {opacity: 1}; from: {opacity: 0}; duration: 0.3; ease: \'linear\';"></div>'
+    + '<div class="box nm-reveal-hidden nm-reveal-touch" id="ut" data-nm-trigger="hover" data-nm-trigger-anim="to: {opacity: 1}; from: {opacity: 0}; duration: 0.3; ease: \'linear\';"></div>';
+const started = ( page ) => page.evaluate( () => document.documentElement.hasAttribute( 'data-nm-started' ) );
+
+test( 'Hidden Until Triggered: the failsafe shows it when the engine never runs', async () => {
+    const page = await freshHold( PLAIN_HIDDEN );
+    ok( '0' === ( await page.evaluate( () => window.atParse ) ).opacity.u, 'held at first: not seen before the engine runs' );
+    await step( page, 1.4 );
+    ok( await holding( page ) && 0 === await opacity( page, '#u' ), 'still hidden at 1.4 s' );
+    await step( page, 0.2 );
+    ok( ! await holding( page ) && ! await started( page ), 'at 1.6 s the failsafe has lifted the hold and the engine never ran' );
+    ok( 1 === await opacity( page, '#u' ) && 1 === await opacity( page, '#ut' ), 'so it shows, touch or not: nothing would ever reveal it' );
+    return page;
+} );
+
+test( 'Hidden Until Triggered: engine runs, it stays hidden with no frame between, and the hover shows it', async () => {
+    const page = await freshHold( PLAIN_HIDDEN );
+    // The hold coming off and data-nm-started going on must reach the page in one batch (one task, so no
+    // frame between): the opacity read when that batch arrives is what the next frame would paint.
+    const batch = await page.evaluate( async () => {
+        const seen = [];
+        const observer = new MutationObserver( ( records ) => seen.push( { names: records.map( ( r ) => r.attributeName ), opacity: getComputedStyle( document.getElementById( 'u' ) ).opacity } ) );
+        observer.observe( document.documentElement, { attributes: true } );
+        window.novaMotion.engine.init();
+        await new Promise( ( resolve ) => queueMicrotask( resolve ) );
+        await new Promise( ( resolve ) => queueMicrotask( resolve ) );
+        observer.disconnect();
+        return seen;
+    } );
+    ok( 1 === batch.length && batch[ 0 ].names.includes( 'class' ) && batch[ 0 ].names.includes( 'data-nm-started' ), 'the hold comes off and data-nm-started goes on in one step: ' + JSON.stringify( batch ) );
+    ok( '0' === batch[ 0 ].opacity, 'and the element is still invisible at that moment' );
+    ok( ! await holding( page ) && await started( page ), 'the hold is lifted, the engine has started' );
+    ok( 0 === await opacity( page, '#u' ), 'hidden after the hold goes (no frame of it)' );
+    await page.evaluate( () => document.getElementById( 'u' ).dispatchEvent( new MouseEvent( 'mouseenter' ) ) );
+    await realFrames( page );
+    await step( page, 0.5 );
+    near( await opacity( page, '#u' ), 1, 0.01, 'the hover shows it' );
+    return page;
+} );
+
+test( 'Hidden Until Triggered: on a phone it shows unless Hidden on Touch Screens is on, before and after the engine starts', async () => {
+    // Bare elements: the engine poses nothing here, so what is measured is the page's rules alone.
+    const page = await freshHold( '<div class="box nm-reveal-hidden" id="u"></div><div class="box nm-reveal-hidden nm-reveal-touch" id="ut"></div>', { touch: true } );
+    ok( 1 === await opacity( page, '#u' ) && 0 === await opacity( page, '#ut' ), 'held: only the touch one is hidden' );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    ok( await started( page ) && 1 === await opacity( page, '#u' ) && 0 === await opacity( page, '#ut' ), 'engine started: the same' );
+    return page;
+} );
+
+test( 'Hold under reduced motion: an entrance is not held, a Timeline set to Fade only or Play as designed holds its children', async () => {
+    const body = '<div class="box" id="e" data-nm-motion="from: {opacity: 0}; duration: 0.5;"></div>'
+        + '<div class="box" id="s" data-nm-split="type: words"></div>'
+        + '<div id="f" data-nm-timeline="delay: 0; reduced: \'fade\'"><div class="box" id="fc" data-nm-motion="from: {opacity: 0}; duration: 0.5;"></div></div>'
+        + '<div id="p" data-nm-timeline="delay: 0; reduced: \'play\'"><div class="box" id="pc" data-nm-split="type: words"></div></div>'
+        + '<div id="o" data-nm-timeline="delay: 0"><div class="box" id="oc" data-nm-motion="from: {opacity: 0}; duration: 0.5;"></div></div>';
+    const reduced = await freshHold( body, { reduced: true } );
+    let first = await reduced.evaluate( () => window.atParse );
+    ok( 'visible' === first.vis.e && 'visible' === first.vis.s, `reduced: entrances show from the first paint (${ first.vis.e }, ${ first.vis.s })` );
+    ok( 'visible' === first.vis.oc, 'a Timeline that finishes at once does not hold its children' );
+    ok( 'hidden' === first.vis.fc && 'hidden' === first.vis.pc, `Fade only / Play as designed: their children wait (${ first.vis.fc }, ${ first.vis.pc })` );
+    await reduced.ctx.close();
+    const normal = await freshHold( body );
+    first = await normal.evaluate( () => window.atParse );
+    ok( [ 'e', 's', 'fc', 'pc', 'oc' ].every( ( id ) => 'hidden' === first.vis[ id ] ), 'no preference: every entrance is held' );
+    return normal;
 } );
 
 /** Requests for Lenis, watched from here. */
@@ -1232,6 +2438,45 @@ test( 'Smooth anchors: glide to the target, the set offset above it, and the has
     return page;
 } );
 
+test( 'Smooth anchors: leave alone what the browser should do (new tab, other window, download, another page)', async () => {
+    const page = await fresh();
+    await setup( page, ANCHOR_PAGE
+        + '<a id="blank" href="#target" target="_blank">b</a> <a id="named" href="#target" target="other">n</a> <a id="self" href="#target" target="_self">s</a>'
+        + '<a id="dl" href="#target" download>d</a> <a id="same" href="#target">q</a>'
+        + '<svg width="10" height="10"><a id="svg" href="#target"><rect width="10" height="10"/></a></svg>' );
+    await page.evaluate( () => {
+        history.replaceState( null, '', '?a=1' );
+        const here = location.pathname;
+        const add  = ( id, href ) => { const a = document.createElement( 'a' ); a.id = id; a.href = href; a.textContent = id; document.body.append( a ); };
+        add( 'sameq', here + '?a=1#target' );
+        add( 'otherq', here + '?b=2#target' );
+        add( 'noq', here + '#target' );
+        add( 'otherpath', here + 'elsewhere/?a=1#target' );
+        add( 'otherorigin', 'https://example.test' + here + '?a=1#target' );
+        window.motionSite.initAnchors( { enabled: true, offset: 50 } );
+        // A click nothing stops navigates: record what the anchors left open, then stop the page leaving.
+        window.__left = [];
+        window.addEventListener( 'click', ( e ) => { window.__left.push( ! e.defaultPrevented ); e.preventDefault(); } );
+    } );
+    const click = ( sel, init = {} ) => page.evaluate( ( [ s, i ] ) => {
+        window.__left.length = 0;
+        document.querySelector( s ).dispatchEvent( new MouseEvent( 'click', { bubbles: true, cancelable: true, button: 0, ...i } ) );
+        return window.__left[ 0 ];
+    }, [ sel, init ] );
+    // true = the browser keeps the click; false = the anchors took it.
+    const kept = {
+        'ctrl': await click( '#go', { ctrlKey: true } ), 'cmd': await click( '#go', { metaKey: true } ),
+        'shift': await click( '#go', { shiftKey: true } ), 'alt': await click( '#go', { altKey: true } ),
+        'middle': await click( '#go', { button: 1 } ),
+        'blank': await click( '#blank' ), 'named': await click( '#named' ), 'download': await click( '#dl' ),
+        'otherQuery': await click( '#otherq' ), 'noQuery': await click( '#noq' ), 'otherPath': await click( '#otherpath' ), 'otherOrigin': await click( '#otherorigin' ),
+    };
+    ok( Object.values( kept ).every( Boolean ), 'modifier and middle clicks, another window, a download and another page all go to the browser: ' + JSON.stringify( kept ) );
+    const taken = { 'plain': await click( '#go' ), 'self': await click( '#self' ), 'sameQuery': await click( '#sameq' ), 'svg': await click( '#svg' ) };
+    ok( Object.values( taken ).every( ( left ) => false === left ), 'a plain link, target=_self, the same page with its query string and an SVG link glide: ' + JSON.stringify( taken ) );
+    return page;
+} );
+
 test( 'Smooth anchors: without an offset, stop below a fixed header, or the bar Sticky pinned in it', async () => {
     const page = await fresh();
     await setup( page, '<header id="hd" style="position:fixed;top:0;left:0;right:0;height:60px;background:#eee;z-index:5"></header>'
@@ -1286,6 +2531,910 @@ test( 'Smooth anchors ride Lenis when smooth scrolling is on', async () => {
     return page;
 } );
 
+// ── Animated Text (engine/animated-text.js) ──────────────────────────────────
+// Ported from the source's kit tests (Typewriter, Rotating Words, Highlight
+// Shape, Split Reveal; ns-framework scripts/motion-parity/kit.mjs @62ac893),
+// with the markup the widget prints (Elementor\Widgets\AnimatedText::render()).
+// The tests of hover, delay, Gradient Sweep, reduced motion, destroy() and the
+// lazy chunk are new: the source had none. No stylesheet is loaded here, so the
+// few rules the markup relies on for layout (the grid of Rotating Words, the
+// positioned shape) come in a <style> next to it, copied from frontend.css, so
+// the markup itself carries no inline style and the destroy() test can demand
+// it back exactly as printed.
+const TEXT_CSS = '<style>'
+    + '.nm-animated-text__target--rotate{display:inline-grid;justify-items:start}'
+    + '.nm-animated-text__target--rotate .nm-animated-text__word{grid-area:1/1;white-space:pre}'
+    + '.nm-animated-text__word:not(.nm-animated-text__word--active){visibility:hidden;opacity:0}'
+    + '.nm-animated-text__target--highlight{position:relative;display:inline-block}'
+    + '.nm-animated-text__shape,.nm-animated-text__marker{position:absolute;inset:0;width:100%;height:100%}'
+    + '.nm-animated-text__shape path{fill:none;stroke:#000;vector-effect:non-scaling-stroke}'
+    + '</style>';
+
+/** The widget as render() prints it: wrapper, title, then (for the cycling effects) the spoken text and the visual copy. */
+function widget( effect, attr, target, { cycling = false, before = '', after = '' } = {} ) {
+    const open = cycling ? '<span class="nm-animated-text__sr">spoken</span><span class="nm-animated-text__visual" aria-hidden="true">' : '';
+    const pre = before ? `<span class="nm-animated-text__before">${ before }</span> ` : '';
+    const post = after ? ` <span class="nm-animated-text__after">${ after }</span>` : '';
+    return `${ TEXT_CSS }<div id="at" class="nm-animated-text nm-animated-text--${ effect }" data-nm-animated-text="${ attr }"><h2 class="nm-animated-text__title">${ open }${ pre }${ target }${ post }${ cycling ? '</span>' : '' }</h2></div>`;
+}
+
+const typewriterTarget = ( lines ) => '<span class="nm-animated-text__target nm-animated-text__target--typewriter">'
+    + `<span class="nm-animated-text__typed">${ lines[ 0 ] }</span>`
+    + '<span class="nm-animated-text__cursor nm-animated-text__cursor--bar nm-animated-text__cursor--blink"></span>'
+    + `<span class="nm-animated-text__words" hidden>${ lines.map( ( l ) => `<span class="nm-animated-text__word">${ l }</span>` ).join( '' ) }</span></span>`;
+
+const rotateTarget = ( words ) => '<span class="nm-animated-text__target nm-animated-text__target--rotate">'
+    + words.map( ( w, i ) => `<span class="nm-animated-text__word${ 0 === i ? ' nm-animated-text__word--active' : '' }">${ w }</span>` ).join( '' ) + '</span>';
+
+const splitTarget = ( text ) => `<span class="nm-animated-text__target nm-animated-text__split">${ text }</span>`;
+
+const gradientTarget = ( text ) => `<span class="nm-animated-text__target nm-animated-text__gradient">${ text }</span>`;
+
+const highlightTarget = ( text ) => `<span class="nm-animated-text__target nm-animated-text__target--highlight nm-animated-text__target--underline">${ text }`
+    + '<svg class="nm-animated-text__shape" viewBox="0 0 500 150" preserveAspectRatio="none" aria-hidden="true" focusable="false">'
+    + '<path d="M0 75 L500 75"></path></svg></span>';
+
+const markerTarget = ( text ) => `<span class="nm-animated-text__target nm-animated-text__target--highlight nm-animated-text__target--marker">${ text }`
+    + '<span class="nm-animated-text__marker" aria-hidden="true"></span></span>';
+
+/** Run the runtime's init() / destroy() on the stage directly (the engine path has its own test). */
+const startAt = async ( page ) => {
+    await page.evaluate( () => window.loadAnimatedText() );
+    await page.evaluate( () => window.animatedText.init( $( '#stage' ) ) );
+};
+const endAt = ( page ) => page.evaluate( () => window.animatedText.destroy( $( '#stage' ) ) );
+const typedText = ( page ) => page.evaluate( () => $( '.nm-animated-text__typed' ).textContent );
+const fire = ( page, type ) => page.evaluate( ( t ) => $( '#at' ).dispatchEvent( new MouseEvent( t ) ), type );
+
+test( 'Animated Text, Typewriter: types, clears and types the next — and again on the next loop', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'typewriter', 'effect: typewriter; trigger: load; loop: true; typeSpeed: 0.1; deleteSpeed: 0.05; hold: 0.5; gap: 0.2; clear: backspace;', typewriterTarget( [ 'abc', 'xy' ] ) ) );
+    await startAt( page );
+    ok( '' === await typedText( page ), 'blank while it waits to type' );
+    await frames( page, 1 );
+    await step( page, 0.25 );
+    ok( 'ab' === await typedText( page ), `typing the first line (${ await typedText( page ) })` );
+    await step( page, 0.1 + 0.5 + 0.15 + 0.2 + 0.1 );
+    ok( 'x' === await typedText( page ), `cleared it and typing the next (${ await typedText( page ) })` );
+    // One whole pass: 3×0.1 + 0.5 + 3×0.05 + 0.2 + 2×0.1 + 0.5 + 2×0.05 + 0.2 = 2.15 s
+    await step( page, 2.15 - 0.25 - 1.05 + 0.25 );
+    ok( 'ab' === await typedText( page ), `the loop types the first line again (${ await typedText( page ) })` );
+    return page;
+} );
+
+test( 'Animated Text, Typewriter: select-to-clear highlights the line, then empties it', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'typewriter', 'effect: typewriter; trigger: load; loop: true; typeSpeed: 0.1; hold: 0.5; gap: 0.2; clear: select;', typewriterTarget( [ 'ab', 'xy' ] ) ) );
+    await startAt( page );
+    await frames( page, 1 );
+    // 2×0.1 typed, then the 0.5 s hold: selected from 0.7 s for 0.45 s.
+    await step( page, 0.9 );
+    ok( await page.evaluate( () => $( '.nm-animated-text__typed' ).classList.contains( 'nm-animated-text__typed--selected' ) ), 'the typed line is selected' );
+    ok( 'ab' === await typedText( page ), 'and still readable while selected' );
+    await step( page, 0.4 );
+    ok( '' === await typedText( page ) || 'x' === await typedText( page ), `then cleared (${ await typedText( page ) })` );
+    ok( ! await page.evaluate( () => $( '.nm-animated-text__typed' ).classList.contains( 'nm-animated-text__typed--selected' ) ), 'selection gone' );
+    return page;
+} );
+
+test( 'Animated Text, Typewriter: loop off stops on the last line typed', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'typewriter', 'effect: typewriter; trigger: load; loop: false; typeSpeed: 0.1; deleteSpeed: 0.05; hold: 0.3; gap: 0.1;', typewriterTarget( [ 'ab', 'xy' ] ) ) );
+    await startAt( page );
+    await frames( page, 1 );
+    await step( page, 5 );
+    ok( 'xy' === await typedText( page ), `rests on the last line (${ await typedText( page ) })` );
+    return page;
+} );
+
+// How long one swap lasts at duration 0.4 (each style's own shape of it).
+const TEXT_SWAP_LENGTH = { 'slide-up': 0.4, 'slide-down': 0.4, fade: 0.4, blur: 0.52, flip: 0.4, zoom: 0.52, letters: 0.5, scramble: 0.7, clip: 0.4 };
+for ( const style of Object.keys( TEXT_SWAP_LENGTH ) ) {
+    test( `Animated Text, Rotating Words (${ style }): swaps to the next word, the old one gone`, async () => {
+        const page = await fresh();
+        await setup( page, widget( 'rotate', `effect: rotate; style: ${ style }; trigger: load; loop: true; duration: 0.4; hold: 0.3; width: longest;`, rotateTarget( [ 'alpha', 'beta' ] ), { cycling: true } ) );
+        await startAt( page );
+        const look = () => page.evaluate( () => [ ...document.querySelectorAll( '.nm-animated-text__word' ) ].map( ( w ) => ( { o: +getComputedStyle( w ).opacity, v: getComputedStyle( w ).visibility, t: w.textContent, active: w.classList.contains( 'nm-animated-text__word--active' ) } ) ) );
+        let s = await look();
+        ok( s[ 0 ].o === 1 && s[ 1 ].o === 0 && 'hidden' === s[ 1 ].v, `first word showing (${ JSON.stringify( s ) })` );
+        // A 0.3 s hold, then the swap; each style finishes within its length.
+        await frames( page, 1 );
+        await step( page, 0.3 + TEXT_SWAP_LENGTH[ style ] + 0.1 );
+        s = await look();
+        ok( s[ 1 ].active && 1 === s[ 1 ].o && 'visible' === s[ 1 ].v, `second word in (${ JSON.stringify( s ) })` );
+        // (A split word also holds a copy of its text for screen readers.)
+        ok( s[ 1 ].t.startsWith( 'beta' ), `its text settled (${ s[ 1 ].t })` );
+        ok( 0 === s[ 0 ].o || 'hidden' === s[ 0 ].v, `first word gone (${ JSON.stringify( s[ 0 ] ) })` );
+        await step( page, 0.3 + TEXT_SWAP_LENGTH[ style ] );
+        s = await look();
+        ok( s[ 0 ].active && 1 === s[ 0 ].o && s[ 0 ].t.startsWith( 'alpha' ), `and back to the first (${ JSON.stringify( s ) })` );
+        return page;
+    } );
+}
+
+test( 'Animated Text, Rotating Words: Resize to each word sets the width of the shown word; Fit the longest leaves it to CSS', async () => {
+    const page = await fresh();
+    const words = [ 'ab', 'a much longer word' ];
+    await setup( page, widget( 'rotate', 'effect: rotate; style: fade; trigger: load; loop: true; duration: 0.4; hold: 0.3; width: auto;', rotateTarget( words ), { cycling: true } ) );
+    const natural = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-animated-text__word' ) ].map( ( w ) => w.offsetWidth ) );
+    ok( natural[ 1 ] > natural[ 0 ] + 20, `the words differ in width (${ natural })` );
+    await startAt( page );
+    const width = () => page.evaluate( () => parseFloat( $( '.nm-animated-text__target' ).style.width ) );
+    near( await width(), natural[ 0 ], 1, 'starts as wide as the first word' );
+    await frames( page, 1 );
+    await step( page, 0.3 + 0.4 + 0.1 );
+    near( await width(), natural[ 1 ], 1, 'follows to the second word' );
+
+    const longest = await fresh();
+    await setup( longest, widget( 'rotate', 'effect: rotate; style: fade; trigger: load; loop: true; duration: 0.4; hold: 0.3; width: longest;', rotateTarget( words ), { cycling: true } ) );
+    await startAt( longest );
+    await frames( longest, 1 );
+    await step( longest, 1 );
+    ok( '' === await longest.evaluate( () => $( '.nm-animated-text__target' ).style.width ), 'Fit the longest word sets no width' );
+    await longest.ctx.close();
+    return page;
+} );
+
+test( 'Animated Text, Rotating Words: loop off rests on the last word', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'rotate', 'effect: rotate; style: fade; trigger: load; loop: false; duration: 0.4; hold: 0.3; width: longest;', rotateTarget( [ 'one', 'two', 'three' ] ), { cycling: true } ) );
+    await startAt( page );
+    await frames( page, 1 );
+    await step( page, 6 );
+    const active = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-animated-text__word--active' ) ].map( ( w ) => w.textContent ) );
+    ok( 1 === active.length && 'three' === active[ 0 ], `rests on the last (${ active })` );
+    return page;
+} );
+
+test( 'Animated Text, Highlight Shape: draws each stroke from nothing, stays drawn', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'highlight', 'effect: highlight; trigger: load; duration: 0.4;', highlightTarget( 'words' ) ) );
+    await startAt( page );
+    const off = () => page.evaluate( () => parseFloat( $( '.nm-animated-text__shape path' ).style.strokeDashoffset ) );
+    await frames( page, 2 );
+    ok( await off() > 5, `undrawn at the start (${ await off() })` );
+    await step( page, 0.6 );
+    near( await off(), 0, 0.01, 'drawn' );
+    return page;
+} );
+
+test( 'Animated Text, Highlight Shape: the marker wipes in from the start edge', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'highlight', 'effect: highlight; trigger: load; duration: 0.4; ease: linear;', markerTarget( 'words' ) ) );
+    await startAt( page );
+    const sx = () => page.evaluate( () => new DOMMatrixReadOnly( getComputedStyle( $( '.nm-animated-text__marker' ) ).transform ).a );
+    await frames( page, 2 );
+    ok( await sx() < 0.2, `wiped out at the start (${ await sx() })` );
+    await step( page, 0.6 );
+    near( await sx(), 1, 0.001, 'wiped in' );
+    return page;
+} );
+
+test( 'Animated Text, Split Reveal: pieces rise from their mask and hand back', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'split', 'effect: split; style: rise; by: words; trigger: load; duration: 0.4; stagger: 0.05;', splitTarget( 'one two three' ) ) );
+    await startAt( page );
+    await frames( page, 2 );
+    const ty = () => page.evaluate( () => [ ...document.querySelectorAll( '.nm-split-word' ) ].map( ( w ) => Math.round( new DOMMatrixReadOnly( getComputedStyle( w ).transform ).m42 ) ) );
+    const t0 = await ty();
+    ok( 3 === t0.length && t0[ 2 ] > 10, `waiting below their edge (${ t0 })` );
+    await step( page, 0.8 );
+    ok( ( await ty() ).every( ( v ) => 0 === v ), `risen (${ await ty() })` );
+    return page;
+} );
+
+/** Web fonts still loading: document.fonts holds `ready` until release() — Anime splits lines only after it. */
+const holdFonts = ( page ) => page.evaluate( () => {
+    let resolve;
+    const fake = { status: 'loading', ready: new Promise( ( r ) => { resolve = r; } ) };
+    Object.defineProperty( document, 'fonts', { value: fake, configurable: true } );
+    window.releaseFonts = () => { fake.status = 'loaded'; resolve( fake ); };
+} );
+const releaseFonts = ( page ) => page.evaluate( async () => {
+    window.releaseFonts();
+    for ( let i = 0; i < 5; i++ ) await Promise.resolve(); // let the .then() callbacks run (the clock is paused: no timers)
+} );
+
+test( 'Animated Text, Split Reveal by lines: a start before the fonts are ready is kept, the text stays hidden until the split exists, then plays from the start pose', async () => {
+    for ( const trigger of [ 'load', 'viewport' ] ) {
+        for ( const style of [ 'rise', 'fade' ] ) {
+            const label = `${ trigger }, ${ style }`;
+            const page = await fresh();
+            await setup( page, widget( 'split', `effect: split; style: ${ style }; by: lines; trigger: ${ trigger }; duration: 0.4; stagger: 0.05;`, splitTarget( 'one two three' ) ) );
+            await holdFonts( page );
+            await startAt( page );
+            await frames( page, 3 );
+            await step( page, 1 ); // the trigger has fired by now
+            ok( 'hidden' === await page.evaluate( () => $( '.nm-animated-text__split' ).style.visibility ), `${ label }: hidden while the lines wait for the fonts` );
+            ok( 0 === await page.evaluate( () => document.querySelectorAll( '.nm-split-line' ).length ), `${ label }: not split yet` );
+            await releaseFonts( page );
+            await frames( page, 1 );
+            ok( '' === await page.evaluate( () => $( '.nm-animated-text__split' ).style.visibility ), `${ label }: shown again once the split stands` );
+            const read = () => page.evaluate( ( st ) => [ ...document.querySelectorAll( '.nm-split-line' ) ].map( ( l ) => 'rise' === st ? Math.round( new DOMMatrixReadOnly( getComputedStyle( l ).transform ).m42 ) : +getComputedStyle( l ).opacity ), style );
+            const t0 = await read();
+            ok( t0.length >= 1 && ( 'rise' === style ? t0[ 0 ] > 10 : t0[ 0 ] < 0.5 ), `${ label }: playing from the start pose (${ t0 })` );
+            await step( page, 1.5 );
+            const t1 = await read();
+            ok( t1.every( ( v ) => 'rise' === style ? 0 === v : 1 === v ), `${ label }: ends fully visible (${ t1 })` );
+            ok( 0 === page.errors.length, `${ label }: no errors (${ page.errors })` );
+            await page.ctx.close();
+        }
+    }
+    return fresh();
+} );
+
+test( 'Animated Text, Split Reveal by lines: hover keeps the finished text readable while the fonts load; reduced motion leaves it alone', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'split', 'effect: split; style: fade; by: lines; trigger: hover; duration: 0.4;', splitTarget( 'one two three' ) ) );
+    await holdFonts( page );
+    await startAt( page );
+    await frames( page, 3 );
+    ok( 'visible' === await page.evaluate( () => getComputedStyle( $( '.nm-animated-text__split' ) ).visibility ), 'hover: readable before the split' );
+    await releaseFonts( page );
+    await frames( page, 2 );
+    await step( page, 1 );
+    ok( ( await page.evaluate( () => [ ...document.querySelectorAll( '.nm-split-line' ) ].map( ( l ) => +getComputedStyle( l ).opacity ) ) ).every( ( v ) => 1 === v ), 'hover: finished text after the split' );
+    await page.ctx.close();
+
+    const still = await fresh( { reduced: true } );
+    await setup( still, widget( 'split', 'effect: split; style: rise; by: lines; trigger: load; duration: 0.4;', splitTarget( 'one two three' ) ) );
+    await holdFonts( still );
+    const before = await still.evaluate( () => $( '#stage' ).innerHTML );
+    await startAt( still );
+    await frames( still, 3 );
+    ok( before === await still.evaluate( () => $( '#stage' ).innerHTML ), 'reduced motion: the printed text, untouched' );
+    return still;
+} );
+
+test( 'Animated Text: destroy() during the pending frame or the pending fonts leaves nothing behind', async () => {
+    const plain = ( html ) => html.replace( / style=""/g, '' );
+    // 1. On Page Load: destroyed before the animation frame that starts it.
+    let page = await fresh();
+    await setup( page, widget( 'typewriter', 'effect: typewriter; trigger: load; loop: true; typeSpeed: 0.1;', typewriterTarget( [ 'abc', 'xy' ] ) ) );
+    let before = plain( await page.evaluate( () => $( '#stage' ).innerHTML ) );
+    await startAt( page );
+    await endAt( page );
+    await frames( page, 3 );
+    await step( page, 3 );
+    ok( before === plain( await page.evaluate( () => $( '#stage' ).innerHTML ) ), 'the frame callback did not start a destroyed widget' );
+    await page.ctx.close();
+
+    // 2. Lines waiting for the fonts: destroyed first; the fonts arrive afterwards.
+    page = await fresh();
+    await setup( page, widget( 'split', 'effect: split; style: rise; by: lines; trigger: load; duration: 0.4;', splitTarget( 'one two three' ) ) );
+    await holdFonts( page );
+    before = plain( await page.evaluate( () => $( '#stage' ).innerHTML ) );
+    await startAt( page );
+    await frames( page, 3 );
+    await endAt( page );
+    ok( plain( await page.evaluate( () => $( '#stage' ).innerHTML ) ) === before, 'destroyed while waiting: markup and styles as printed' );
+    await releaseFonts( page );
+    await frames( page, 2 );
+    await step( page, 2 );
+    ok( plain( await page.evaluate( () => $( '#stage' ).innerHTML ) ) === before, 'the fonts arriving later write nothing' );
+    await page.ctx.close();
+
+    // 3. Rotating Words: the late fonts do not re-measure a destroyed widget.
+    page = await fresh();
+    await setup( page, widget( 'rotate', 'effect: rotate; style: slide-up; trigger: load; loop: true; duration: 0.4; hold: 0.3; width: auto;', rotateTarget( [ 'alpha', 'beta' ] ), { cycling: true } ) );
+    await holdFonts( page );
+    await startAt( page );
+    await endAt( page );
+    before = plain( await page.evaluate( () => $( '#stage' ).innerHTML ) );
+    await releaseFonts( page );
+    await frames( page, 2 );
+    ok( plain( await page.evaluate( () => $( '#stage' ).innerHTML ) ) === before, 'rotate: the late fonts write nothing after destroy' );
+    return page;
+} );
+
+test( 'Animated Text: one widget that throws does not stop the next one', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'split', 'effect: split; style: fade; by: words; trigger: load; duration: 0.4;', splitTarget( 'one two' ) ) + widget( 'split', 'effect: split; style: fade; by: words; trigger: load; duration: 0.4;', splitTarget( 'three four' ) ) );
+    await page.evaluate( () => {
+        window.errorsLogged = [];
+        console.error = ( ...a ) => window.errorsLogged.push( String( a[ 0 ] ) );
+        document.querySelectorAll( '[data-nm-animated-text]' )[ 0 ].querySelector = () => { throw new Error( 'boom' ); };
+    } );
+    await startAt( page );
+    ok( 1 === await page.evaluate( () => window.errorsLogged.length ), 'the failure is logged' );
+    await frames( page, 3 );
+    await step( page, 1 );
+    ok( 2 === await page.evaluate( () => document.querySelectorAll( '[data-nm-animated-text]' )[ 1 ].querySelectorAll( '.nm-split-word' ).length ), 'the second widget was split and animated' );
+    ok( 0 === page.errors.length, `nothing escaped (${ page.errors })` );
+    return page;
+} );
+
+test( 'Animated Text, Gradient Sweep: the gradient slides by its own width, and loops without a seam', async () => {
+    // The sweep moves background-position from 0% to -200% (200% to the right on RTL):
+    // linear, so at a fraction f of the duration it stands at f × -200%.
+    const pos = ( page ) => page.evaluate( () => parseFloat( $( '.nm-animated-text__gradient' ).style.backgroundPosition ) );
+    for ( const [ direction, sign ] of [ [ 'ltr', -1 ], [ 'rtl', 1 ] ] ) {
+        const page = await fresh();
+        await setup( page, widget( 'gradient', `effect: gradient; trigger: load; loop: true; duration: 1; direction: ${ direction };`, gradientTarget( 'Glow' ) ) );
+        await startAt( page );
+        await frames( page, 1 );
+        await step( page, 0.5 );
+        near( await pos( page ), sign * 100, 12, `${ direction }: half way after half the duration` );
+        await step( page, 0.5 ); // one whole pass, plus the frames above
+        await step( page, 0.5 );
+        const again = Math.abs( await pos( page ) );
+        ok( again < 160, `${ direction }: it came round again (${ again })` );
+        await page.ctx.close();
+    }
+    const page = await fresh();
+    await setup( page, widget( 'gradient', 'effect: gradient; trigger: load; loop: false; duration: 1;', gradientTarget( 'Glow' ) ) );
+    await startAt( page );
+    await frames( page, 1 );
+    await step( page, 2.5 );
+    near( await pos( page ), -200, 0.5, 'loop off: one pass, then it stays' );
+    return page;
+} );
+
+test( 'Animated Text, hover start: Typewriter starts from the line on the page, plays while pointed at, rests when not', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'typewriter', 'effect: typewriter; trigger: hover; loop: true; typeSpeed: 0.1; deleteSpeed: 0.05; hold: 0.5; gap: 0.2; clear: backspace;', typewriterTarget( [ 'abc', 'xy' ] ) ) );
+    await startAt( page );
+    await frames( page, 1 );
+    await step( page, 3 );
+    ok( 'abc' === await typedText( page ), `the line stays on the page, nothing plays (${ await typedText( page ) })` );
+    await fire( page, 'mouseenter' );
+    await step( page, 0.3 );
+    ok( 'abc' === await typedText( page ), `it is not retyped (${ await typedText( page ) })` );
+    // The first line is already typed: it holds 0.5 s, then backspaces (0.05 s a letter).
+    await step( page, 0.3 );
+    ok( 'ab' === await typedText( page ) || 'a' === await typedText( page ), `backspacing after the hold (${ await typedText( page ) })` );
+    await fire( page, 'mouseleave' );
+    const frozen = await typedText( page );
+    await step( page, 3 );
+    ok( frozen === await typedText( page ), `pointed away: it holds (${ frozen })` );
+    await fire( page, 'mouseenter' );
+    await step( page, 3 );
+    ok( frozen !== await typedText( page ), 'pointed at again: it carries on' );
+    return page;
+} );
+
+test( 'Animated Text, hover start: a one-shot effect is readable until pointed at, plays on each enter', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'split', 'effect: split; style: fade; by: words; trigger: hover; duration: 0.4; stagger: 0.1;', splitTarget( 'one two three' ) ) );
+    await startAt( page );
+    const opacity = () => page.evaluate( () => [ ...document.querySelectorAll( '.nm-split-word' ) ].map( ( w ) => +getComputedStyle( w ).opacity ) );
+    await frames( page, 2 );
+    await step( page, 2 );
+    ok( ( await opacity() ).every( ( v ) => 1 === v ), `readable while nobody points at it (${ await opacity() })` );
+    await fire( page, 'mouseenter' );
+    await frames( page, 1 );
+    ok( ( await opacity() )[ 2 ] < 0.5, `plays on enter, starting from nothing (${ await opacity() })` );
+    await step( page, 1.5 );
+    ok( ( await opacity() ).every( ( v ) => 1 === v ), `and ends shown (${ await opacity() })` );
+    await fire( page, 'mouseleave' );
+    await fire( page, 'mouseenter' );
+    await frames( page, 1 );
+    ok( ( await opacity() )[ 2 ] < 0.5, `plays again on the next enter (${ await opacity() })` );
+    return page;
+} );
+
+test( 'Animated Text, start delay: nothing types until the delay has passed', async () => {
+    const page = await fresh();
+    await setup( page, widget( 'typewriter', 'effect: typewriter; trigger: load; delay: 0.5; loop: false; typeSpeed: 0.2;', typewriterTarget( [ 'abcd' ] ) ) );
+    await startAt( page );
+    await frames( page, 1 );
+    await step( page, 0.4 );
+    ok( '' === await typedText( page ), `still blank inside the delay (${ await typedText( page ) })` );
+    // The delay (0.5 s), then a letter every 0.2 s: one letter at 0.8 s, not the three it would have by now.
+    await step( page, 0.4 );
+    ok( 'a' === await typedText( page ), `the first letter after the delay (${ await typedText( page ) })` );
+    await step( page, 1 );
+    ok( 'abcd' === await typedText( page ), `then the whole line (${ await typedText( page ) })` );
+    return page;
+} );
+
+test( 'Animated Text, reduced motion: the printed text stays, nothing is written, nothing moves', async () => {
+    const cases = [
+        [ 'typewriter', 'effect: typewriter; trigger: load; loop: true; typeSpeed: 0.1;', typewriterTarget( [ 'abc', 'xy' ] ) ],
+        [ 'rotate', 'effect: rotate; style: slide-up; trigger: load; loop: true; duration: 0.4; hold: 0.3;', rotateTarget( [ 'alpha', 'beta' ] ) ],
+        [ 'split', 'effect: split; style: rise; by: chars; trigger: load; duration: 0.4;', splitTarget( 'one two' ) ],
+        [ 'highlight', 'effect: highlight; trigger: load; duration: 0.4;', highlightTarget( 'words' ) ],
+        [ 'gradient', 'effect: gradient; trigger: load; loop: true; duration: 1;', gradientTarget( 'Glow' ) ],
+    ];
+    for ( const [ effect, attr, target ] of cases ) {
+        const page = await fresh( { reduced: true } );
+        await setup( page, widget( effect, attr, target, { cycling: 'rotate' === effect } ) );
+        const before = await page.evaluate( () => $( '#stage' ).innerHTML );
+        await startAt( page );
+        await frames( page, 2 );
+        await step( page, 4 );
+        const after = await page.evaluate( () => $( '#stage' ).innerHTML );
+        ok( before === after, `${ effect }: the markup is exactly what PHP printed (${ after.slice( 0, 200 ) })` );
+        ok( 0 === ( await page.evaluate( () => window.kit.allScenes().length ) ), `${ effect }: no scroll watcher left running` );
+        await page.ctx.close();
+    }
+    return fresh();
+} );
+
+test( 'Animated Text: destroy() puts the markup back and leaves no timers, listeners or inline styles', async () => {
+    const cases = [
+        [ 'typewriter', 'effect: typewriter; trigger: viewport; loop: true; typeSpeed: 0.1; hold: 0.3;', typewriterTarget( [ 'abc', 'xy' ] ) ],
+        [ 'typewriter', 'effect: typewriter; trigger: hover; loop: true; typeSpeed: 0.1; hold: 0.3;', typewriterTarget( [ 'abc', 'xy' ] ) ],
+        [ 'rotate', 'effect: rotate; style: letters; trigger: load; loop: true; duration: 0.4; hold: 0.3; width: auto;', rotateTarget( [ 'alpha', 'beta' ] ) ],
+        [ 'rotate', 'effect: rotate; style: clip; trigger: load; loop: true; duration: 0.4; hold: 0.3; width: auto;', rotateTarget( [ 'alpha', 'beta' ] ) ],
+        [ 'split', 'effect: split; style: flip; by: chars; trigger: load; duration: 0.4;', splitTarget( 'one two' ) ],
+        [ 'split', 'effect: split; style: rise; by: words; trigger: hover; duration: 0.4;', splitTarget( 'one two' ) ],
+        [ 'highlight', 'effect: highlight; trigger: load; loop: true; duration: 0.4;', highlightTarget( 'words' ) ],
+        [ 'highlight', 'effect: highlight; trigger: load; loop: true; duration: 0.4;', markerTarget( 'words' ) ],
+        [ 'gradient', 'effect: gradient; trigger: load; loop: true; duration: 1;', gradientTarget( 'Glow' ) ],
+    ];
+    // An element whose style Anime emptied may keep an empty attribute: that is no style.
+    const plain = ( html ) => html.replace( / style=""/g, '' );
+    for ( const [ effect, attr, target ] of cases ) {
+        const label = `${ effect } (${ attr.match( /trigger: (\w+)/ )[ 1 ] }${ /style: (\S+);/.test( attr ) ? ', ' + attr.match( /style: ([\w-]+)/ )[ 1 ] : '' })`;
+        const page = await fresh();
+        await setup( page, widget( effect, attr, target, { cycling: 'rotate' === effect } ) );
+        await page.evaluate( () => {
+            // The kit's scroll module adds its own resize listener with the first scene and keeps it:
+            // let it, so the count below is the runtime's own.
+            window.kit.scene( { trigger: $( '#stage' ), start: 'top bottom' } ).kill();
+            window.resizeListeners = 0;
+            const add = window.addEventListener.bind( window );
+            const remove = window.removeEventListener.bind( window );
+            window.addEventListener = ( t, ...a ) => { if ( 'resize' === t ) window.resizeListeners++; return add( t, ...a ); };
+            window.removeEventListener = ( t, ...a ) => { if ( 'resize' === t ) window.resizeListeners--; return remove( t, ...a ); };
+        } );
+        const before = plain( await page.evaluate( () => $( '#stage' ).innerHTML ) );
+        await startAt( page );
+        await frames( page, 2 );
+        if ( /hover/.test( attr ) ) await fire( page, 'mouseenter' );
+        await step( page, 0.7 );
+        await endAt( page );
+        const after = plain( await page.evaluate( () => $( '#stage' ).innerHTML ) );
+        ok( before === after, `${ label }: the markup is back as PHP printed it\n${ before }\n${ after }` );
+        // Nothing carries on: no timer rewrites it, the pointer does nothing, no scroll watcher is left.
+        await step( page, 5 );
+        await fire( page, 'mouseenter' );
+        await step( page, 1 );
+        ok( before === plain( await page.evaluate( () => $( '#stage' ).innerHTML ) ), `${ label }: nothing writes to it afterwards` );
+        ok( 0 === ( await page.evaluate( () => window.kit.allScenes().length ) ), `${ label }: no scroll watcher left` );
+        ok( 0 === ( await page.evaluate( () => window.resizeListeners ) ), `${ label }: no resize listener left` );
+        await page.ctx.close();
+    }
+    return fresh();
+} );
+
+/** The Animated Text chunk, watched from here. */
+function animatedTextFetches( page ) {
+    if ( ! page.animatedTextFetches ) {
+        page.animatedTextFetches = [];
+        page.on( 'requestfinished', ( r ) => {
+            if ( /engine\/animated-text\.js/.test( r.url() ) ) page.animatedTextFetches.push( r.url() );
+        } );
+    }
+    return page.animatedTextFetches;
+}
+
+test( 'Engine: the Animated Text chunk loads only on a page that has the widget, and starts it', async () => {
+    const page = await fresh();
+    await setup( page, '<div class="box" id="e" data-nm-motion="from: {x: 100}; duration: 0.5; ease: \'linear\'"></div>' );
+    const loaded = animatedTextFetches( page );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    await page.waitForTimeout( 300 );
+    ok( 0 === loaded.length, 'nothing fetched without the widget: ' + loaded.join( ', ' ) );
+    await page.evaluate( ( html ) => window.stage( html ), widget( 'typewriter', 'effect: typewriter; trigger: load; loop: true; typeSpeed: 0.1;', typewriterTarget( [ 'abc', 'xy' ] ) ) );
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    for ( let i = 0; i < 100 && ! loaded.length; i++ ) await page.waitForTimeout( 50 );
+    await page.waitForTimeout( 100 ); // the import has resolved: let init() run
+    await frames( page, 1 );
+    ok( 1 === loaded.length, 'fetched once the widget is there: ' + loaded.join( ', ' ) );
+    ok( '' === await typedText( page ), 'and the widget started (blank, waiting to type)' );
+    await step( page, 0.25 );
+    ok( 'ab' === await typedText( page ), `typing (${ await typedText( page ) })` );
+    // The editor's way: a re-rendered element is torn down and started again, without stacking.
+    await page.evaluate( () => { window.novaMotion.engine.destroyScoped( $( '#stage' ) ); } );
+    ok( 'abc' === await typedText( page ), 'torn down: the printed line is back' );
+    return page;
+} );
+
+// ── Animated Text: the no-flash hold (D-63), on the real PHP rules ───────────
+
+const PARTS = {
+    typewriter: [ '.nm-animated-text__typed' ],
+    split:      [ '.nm-animated-text__split' ],
+    highlight:  [ '.nm-animated-text__shape' ],
+    marker:     [ '.nm-animated-text__marker' ],
+};
+const heldPage = ( effect, trigger, target, extra = '' ) => freshHold(
+    widget( effect.replace( 'marker', 'highlight' ), `effect: ${ effect.replace( 'marker', 'highlight' ) }; trigger: ${ trigger }; ${ 'viewport' === trigger ? 'offset: 10; repeat: false; ' : '' }delay: 0; loop: false; duration: 1; ease: linear; typeSpeed: 0.1; by: chars; style: fade; stagger: 0.1;${ extra }`, target ),
+);
+const TARGETS = {
+    typewriter: () => typewriterTarget( [ 'abc', 'xy' ] ),
+    split:      () => splitTarget( 'Split me' ),
+    highlight:  () => highlightTarget( 'Mark me' ),
+    marker:     () => markerTarget( 'Mark me' ),
+};
+const partVisibility = ( page, effect ) => page.evaluate( ( sels ) => sels.map( ( s ) => getComputedStyle( document.querySelector( s ) ).visibility ), PARTS[ effect ] );
+const lifted = async ( page ) => {
+    await page.evaluate( () => window.novaMotion.engine.init() );
+    for ( let i = 0; i < 100 && await holding( page ); i++ ) await page.waitForTimeout( 50 );
+};
+
+test( 'Animated Text hold (real PHP rules): the animated part is invisible from the first paint for load and viewport, visible for hover', async () => {
+    let last = null;
+    for ( const effect of Object.keys( PARTS ) ) {
+        for ( const trigger of [ 'load', 'viewport', 'hover' ] ) {
+            const page = await heldPage( effect, trigger, TARGETS[ effect ]() );
+            const want = 'hover' === trigger ? 'visible' : 'hidden';
+            ok( await holding( page ) && [ want ].join() === ( await partVisibility( page, effect ) ).join(), `${ effect } on ${ trigger }: ${ want } while held` );
+            if ( 'hover' !== trigger && 'typewriter' === effect ) ok( 'visible' === await visibility( page, '.nm-animated-text__target' ), 'the widget itself and the rest of the line (the cursor) stay' );
+            await last?.ctx.close();
+            last = page;
+        }
+    }
+    return last;
+} );
+
+test( 'Animated Text hold (real PHP rules): Rotating Words and Gradient Sweep are never held', async () => {
+    const rot = await freshHold( widget( 'rotate', 'effect: rotate; trigger: load; style: fade; duration: 0.4; hold: 1; width: longest; loop: true;', rotateTarget( [ 'alpha', 'beta' ] ), { cycling: true } ) );
+    ok( 'visible' === await visibility( rot, '.nm-animated-text__word--active' ), 'Rotating Words: its word shows at first paint' );
+    await rot.ctx.close();
+    const grad = await freshHold( widget( 'gradient', 'effect: gradient; trigger: load; duration: 3; loop: true;', gradientTarget( 'Sweep' ) ) );
+    ok( 'visible' === await visibility( grad, '.nm-animated-text__gradient' ), 'Gradient Sweep: its text shows at first paint' );
+    return grad;
+} );
+
+test( 'Animated Text hold (real PHP rules): nothing is hidden under reduced motion', async () => {
+    const hold = holdMarkup();
+    const ctx = await browser.newContext( { viewport: { width: 1200, height: 800 }, reducedMotion: 'reduce' } );
+    const page = await ctx.newPage();
+    await page.setContent( `<style>${ hold.css }</style><script>${ hold.script }</script>`
+        + widget( 'typewriter', 'effect: typewriter; trigger: load; delay: 0;', typewriterTarget( [ 'abc' ] ) )
+        + widget( 'highlight', 'effect: highlight; trigger: viewport; delay: 0;', highlightTarget( 'Mark' ) ) );
+    ok( await holding( page ), 'the hold is on' );
+    ok( 'visible' === await visibility( page, '.nm-animated-text__typed' ) && 'visible' === await visibility( page, '.nm-animated-text__shape' ), 'the finished text and shape show' );
+    page.ctx = ctx;
+    return page;
+} );
+
+for ( const [ effect, startPose ] of [
+    [ 'typewriter', ( page ) => typedText( page ).then( ( t ) => '' === t ) ],
+    [ 'split', ( page ) => page.evaluate( () => [ ...document.querySelectorAll( '#at .nm-animated-text__split *' ) ].some( ( n ) => '0' === getComputedStyle( n ).opacity || 'hidden' === getComputedStyle( n ).visibility ) ) ],
+    [ 'highlight', ( page ) => page.evaluate( () => { const p = $( '.nm-animated-text__shape path' ); return parseFloat( p.style.strokeDashoffset ) > 0 && p.style.strokeDasharray.length > 0; } ) ],
+    [ 'marker', ( page ) => page.evaluate( () => new DOMMatrixReadOnly( getComputedStyle( $( '.nm-animated-text__marker' ) ).transform ).a === 0 ) ],
+] ) {
+    for ( const where of [ 'in view', 'out of view' ] ) {
+        test( `Animated Text hold (real PHP rules): ${ effect }, ${ where }: the hold lifts onto the start pose, never the finished text`, async () => {
+            const out = 'out of view' === where;
+            const page = await heldPage( effect, out ? 'viewport' : 'load', TARGETS[ effect ]() );
+            if ( out ) await page.evaluate( () => { $( '#stage' ).style.marginTop = '3000px'; } );
+            await lifted( page );
+            ok( ! await holding( page ), 'the hold is lifted' );
+            ok( [ 'visible' ].join() === ( await partVisibility( page, effect ) ).join(), 'the part is visible again' );
+            ok( await startPose( page ), `already in its start pose when the hold lifts (${ effect })` );
+            await frames( page, 1 );
+            ok( await startPose( page ), 'and still there a frame later' );
+            if ( out ) {
+                await step( page, 1 );
+                ok( await startPose( page ), 'out of view it stays posed' );
+            }
+            return page;
+        } );
+    }
+}
+
+test( 'Animated Text hold failsafe: the finished text shows when the chunk never loads', async () => {
+    const page = await heldPage( 'typewriter', 'load', typewriterTarget( [ 'abc', 'xy' ] ) );
+    ok( await holding( page ) && 'hidden' === await visibility( page, '.nm-animated-text__typed' ), 'held at first' );
+    await step( page, 1.6 );
+    ok( ! await holding( page ), 'the failsafe lifts the hold' );
+    ok( 'visible' === await visibility( page, '.nm-animated-text__typed' ) && 'abc' === await typedText( page ), 'the finished line shows' );
+    return page;
+} );
+
+test( 'Page intro: whenIntro() waits for nm:intro-done while the page is marked pending, and not a moment before', async () => {
+    const page = await fresh();
+    await setup( page );
+    await page.evaluate( () => {
+        document.documentElement.dataset.nmIntro = 'pending';
+        window.introResolved = false;
+        void window.kit.whenIntro().then( () => { window.introResolved = true; } );
+    } );
+    await step( page, 1 );
+    ok( ! await page.evaluate( () => window.introResolved ), 'still waiting after a second' );
+    // Another event does not release it.
+    await page.evaluate( () => document.dispatchEvent( new CustomEvent( 'nm:intro-started' ) ) );
+    await frames( page, 2 );
+    ok( ! await page.evaluate( () => window.introResolved ), 'only nm:intro-done counts' );
+    await page.evaluate( () => document.dispatchEvent( new CustomEvent( 'nm:intro-done' ) ) );
+    await frames( page, 2 );
+    ok( await page.evaluate( () => window.introResolved ), 'resolved by nm:intro-done' );
+    // No attribute, no wait.
+    const free = await page.evaluate( async () => {
+        delete document.documentElement.dataset.nmIntro;
+        await window.kit.whenIntro();
+        return true;
+    } );
+    ok( free, 'resolves at once with no intro' );
+    return page;
+} );
+
+test( 'Scroll: refreshScenes() announces nm:scenes-refreshed with the page height before and after', async () => {
+    const page = await fresh();
+    await setup( page, '<div id="b" style="height:100px"></div>' );
+    const d = await page.evaluate( () => {
+        let detail = null;
+        document.addEventListener( 'nm:scenes-refreshed', ( e ) => { detail = e.detail; }, { once: true } );
+        window.kit.refreshScenes();
+        return { detail, height: document.documentElement.scrollHeight };
+    } );
+    ok( d.detail, 'the event fired' );
+    near( d.detail.heightBefore, d.height, 0.5, 'heightBefore' );
+    near( d.detail.heightAfter, d.height, 0.5, 'heightAfter' );
+    return page;
+} );
+
+// ── Selectors typed in the panel that are not valid CSS (engine/dom.js) ──────
+// A buyer's free text (Target Selector, Triggered By, "stick within", 3D Tilt
+// depth, SVG Draw target) can be anything. One that is not CSS used to throw out
+// of the per-type start loop, so every later element of the type got no motion.
+// Each field: element A with the bad selector, then element B with a good one.
+// B moves, A reads the selector as one that matched nothing, the console has
+// one warning per distinct selector, and nothing throws.
+
+/** Console warnings and errors of a page, as text. */
+function consoleOf( page ) {
+    const seen = { warn: [], error: [] };
+    page.on( 'console', ( m ) => {
+        if ( 'warning' === m.type() ) seen.warn.push( m.text() );
+        if ( 'error' === m.type() ) seen.error.push( m.text() );
+    } );
+    return seen;
+}
+const invalid = ( seen ) => seen.warn.filter( ( t ) => /is not a valid CSS selector; ignored\.$/.test( t ) );
+const startAll = ( page ) => page.evaluate( () => window.novaMotion.engine.init() );
+const settled = ( page, sel ) => page.evaluate( ( q ) => {
+    const c = getComputedStyle( $( q ) );
+    return { opacity: +c.opacity, x: new DOMMatrixReadOnly( c.transform ).m41, visibility: c.visibility };
+}, sel );
+
+test( 'Bad selector: an entrance Target Selector that is not CSS animates the element itself, and the entrances after it still play', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    await setup( page, [
+        child( "from: {opacity: 0, x: 100}; duration: 1; ease: 'linear'; selector: '.card >'", 'a' ),
+        child( "from: {opacity: 0, x: 100}; duration: 1; ease: 'linear'; selector: '.card >'", 'a2' ),
+        child( "from: {x: 100}; duration: 1; ease: 'linear'; selector: '#1abc'", 'a3' ),
+        child( "from: {x: 100}; duration: 1; ease: 'linear'", 'b' ),
+    ].join( '' ) );
+    await startAll( page );
+    await step( page, 0.5 );
+    near( await txOf( page, '#b' ), 50, 3, 'the valid entrance after the bad ones plays' );
+    near( await txOf( page, '#a' ), 50, 3, 'a bad Target: the element itself moves, as for a selector that matches nothing' );
+    await step( page, 1 );
+    for ( const id of [ 'a', 'a2', 'a3', 'b' ] ) {
+        const end = await settled( page, '#' + id );
+        ok( 1 === end.opacity && 0 === end.x && 'visible' === end.visibility, `${ id } ends visible and at rest: ${ JSON.stringify( end ) }` );
+    }
+    ok( 2 === invalid( seen ).length, 'one warning per distinct selector, not per element: ' + seen.warn.join( ' | ' ) );
+    ok( seen.warn.some( ( t ) => t.includes( '"#1abc"' ) ), 'and it names the selector: ' + seen.warn.join( ' | ' ) );
+    ok( ! seen.error.length, 'no console error: ' + seen.error.join( ' | ' ) );
+    return page;
+} );
+
+test( 'Bad selector: an entrance trigger element that is not CSS is its own trigger, the entrances after it still play', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    await setup( page, child( "from: {x: 100}; duration: 1; ease: 'linear'; scroll: true; trigger: '#1abc'", 'a' )
+        + child( "from: {x: 100}; duration: 1; ease: 'linear'; scroll: true", 'b' ) );
+    await startAll( page );
+    await step( page, 1.5 );
+    near( await txOf( page, '#b' ), 0, 0.5, 'the later scroll entrance played' );
+    near( await txOf( page, '#a' ), 0, 0.5, 'and the one with the bad trigger played on its own position' );
+    ok( 1 === invalid( seen ).length, 'one warning: ' + seen.warn.join( ' | ' ) );
+    ok( ! seen.error.length, 'no console error: ' + seen.error.join( ' | ' ) );
+    return page;
+} );
+
+test( 'Bad selector: a Timeline child Target Selector that is not CSS moves the child itself, the Timelines after it still play', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    await setup( page, `<div data-nm-timeline="delay: 0">${ child( "from: {x: 100}; duration: 1; ease: 'linear'; selector: '.card >'", 'a' ) }</div>`
+        + `<div data-nm-timeline="delay: 0">${ child( "from: {x: 100}; duration: 1; ease: 'linear'", 'b' ) }</div>` );
+    await startTimelines( page );
+    await step( page, 0.5 );
+    near( await txOf( page, '#b' ), 50, 3, 'the next Timeline plays' );
+    near( await txOf( page, '#a' ), 50, 3, 'the child with the bad Target moves itself' );
+    await step( page, 1 );
+    near( await txOf( page, '#a' ), 0, 0.5, 'and lands' );
+    ok( 1 === invalid( seen ).length, 'one warning: ' + seen.warn.join( ' | ' ) );
+    ok( ! seen.error.length, 'no console error: ' + seen.error.join( ' | ' ) );
+    return page;
+} );
+
+test( 'Bad selector: an Interaction Target and a Triggered By that are not CSS fall back to the element, the interactions after them still play', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    const hover = ( id, anim ) => `<div class="box" id="${ id }" data-nm-trigger="hover" data-nm-trigger-anim="to: {x: 100}; duration: 1; ease: 'linear'; ${ anim }"></div>`;
+    await setup( page, hover( 'a', "selector: '.card >'" ) + hover( 'a2', "trigger: ':hover('" ) + hover( 'b', '' ) );
+    await page.evaluate( () => window.motionInteractions.initInteractions( document.getElementById( 'stage' ) ) );
+    await page.evaluate( () => [ 'a', 'a2', 'b' ].forEach( ( id ) => $( '#' + id ).dispatchEvent( new MouseEvent( 'mouseenter' ) ) ) );
+    await step( page, 0.5 );
+    near( await txOf( page, '#b' ), 50, 3, 'the interaction after the bad ones plays' );
+    near( await txOf( page, '#a' ), 50, 3, 'a bad Target moves the element itself' );
+    near( await txOf( page, '#a2' ), 50, 3, 'a bad Triggered By is the element itself' );
+    ok( 2 === invalid( seen ).length, 'one warning per bad selector: ' + seen.warn.join( ' | ' ) );
+    ok( ! seen.error.length, 'no console error: ' + seen.error.join( ' | ' ) );
+    return page;
+} );
+
+test( 'Bad selector: a Sticky boundary that is not CSS sticks within the parent, the Sticky after it still pins', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    const sticky = ( id, boundary ) => `<div id="w${ id }" style="height:1500px"><div class="box" id="${ id }" data-nm-sticky="offset: 0; boundary: '${ boundary }'"></div></div>`;
+    await setup( page, sticky( 'a', '.card >' ) + sticky( 'b', '#wb' ) );
+    await startAll( page );
+    const scenes = await page.evaluate( () => window.kit.allScenes().length );
+    ok( 2 === scenes, 'a pin for each: ' + scenes );
+    await scrollTo( page, 1700 );
+    near( await page.evaluate( () => top_( '#b' ) ), 0, 1, 'the later Sticky pins at its line' );
+    await scrollTo( page, 300 );
+    near( await page.evaluate( () => top_( '#a' ) ), 0, 1, 'the one with the bad boundary pins too, in its parent' );
+    ok( 1 === invalid( seen ).length, 'one warning: ' + seen.warn.join( ' | ' ) );
+    ok( ! seen.error.length, 'no console error: ' + seen.error.join( ' | ' ) );
+    return page;
+} );
+
+test( 'Engine: on the page, initScoped starts again what destroyScoped stopped, a Sticky too, once (N-14)', async () => {
+    const page = await fresh();
+    await setup( page, '<div id="w" style="height:1500px"><div class="box" id="s" data-nm-sticky="offset: 0"></div></div>' );
+    await startAll( page );
+    const has = () => page.evaluate( () => !! $( '#s' )._nmStickyStop );
+    const scenes = () => page.evaluate( () => window.kit.allScenes().length );
+    ok( await has(), 'the first pass pins it' );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( $( '#stage' ) ) );
+    ok( ! await has(), 'destroyScoped stops it' );
+    eq( await scenes(), 0, 'and lets go of its scene' );
+    await page.evaluate( () => window.novaMotion.engine.initScoped( $( '#stage' ) ) );
+    ok( await has(), 'initScoped starts it again' );
+    await page.evaluate( () => window.novaMotion.engine.initScoped( $( '#stage' ) ) );
+    eq( await scenes(), 1, 'a second initScoped does not pin it twice' );
+    await scrollTo( page, 300 );
+    near( await page.evaluate( () => top_( '#s' ) ), 0, 1, 'and it pins at its line' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+    return page;
+} );
+
+test( 'Engine: playerOf( el ) gives a Timeline’s player, from the Timeline or a child, to seek and read; null when there is none (N-15)', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="tl" data-nm-timeline="delay: 0">${ child( "from: {x: 100}; duration: 1; ease: 'linear'", 'a' ) }</div><div id="none"></div>` );
+    await startTimelines( page );
+    const r = await page.evaluate( () => {
+        const e = window.novaMotion.engine;
+        const p = e.playerOf( $( '#tl' ) );
+        p.pause();
+        p.seek( p.duration / 2 );
+        return {
+            same: p === e.playerOf( $( '#a' ) ),
+            none: e.playerOf( $( '#none' ) ),
+            frozen: Object.isFrozen( p ),
+            keys: [ 'seek', 'play', 'pause' ].every( ( k ) => 'function' === typeof p[ k ] ),
+            half: Math.abs( p.currentTime - p.duration / 2 ) < p.duration / 100,
+            paused: p.paused,
+            positive: p.duration > 0,
+        };
+    } );
+    ok( r.same, 'the same view from the Timeline and from its child' );
+    eq( r.none, null, 'null for an element in no Timeline' );
+    ok( r.frozen && r.keys && r.positive, 'a frozen view with seek, play, pause and a duration' );
+    ok( r.half && r.paused, 'seek moves it and it reads back; pause is read as paused' );
+    near( await txOf( page, '#a' ), 50, 1, 'the child stands where the seek put it' );
+    const playing = await page.evaluate( () => window.novaMotion.engine.playerOf( $( '#tl' ) ).play().paused );
+    eq( playing, false, 'play() is read as playing' );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( $( '#stage' ) ) );
+    eq( await page.evaluate( () => window.novaMotion.engine.playerOf( $( '#tl' ) ) ), null, 'torn down: null' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+    return page;
+} );
+
+test( 'Timeline fade-out: a seek back to the start leaves the wrapper at full opacity (N-17)', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="tl" data-nm-timeline="delay: 0; repeat: -1; hold: 1; fade: 1">${ child( "from: {opacity: 0}; duration: 1; ease: 'linear'", 'a' ) }</div>` );
+    await startTimelines( page );
+    const op = () => page.evaluate( () => [ $( '#tl' ).style.opacity, +getComputedStyle( $( '#tl' ) ).opacity ] );
+    // Content 1 s, Hold 1 s, fade 1 s: 2.5 s is halfway through the fade.
+    await page.evaluate( () => window.novaMotion.engine.playerOf( $( '#tl' ) ).pause().seek( 2.5 ) );
+    const mid = await op();
+    ok( mid[ 1 ] > 0.05 && mid[ 1 ] < 0.95, 'halfway through the fade the wrapper is part faded: ' + mid );
+    await page.evaluate( () => window.novaMotion.engine.playerOf( $( '#tl' ) ).seek( 0 ) );
+    near( ( await op() )[ 1 ], 1, 0.001, 'a seek back to the start shows it whole' );
+
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+    return page;
+} );
+
+test( 'Timeline fade-out: a stale handle or player seeked after a rebuild writes nothing onto the wrapper (N-17)', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="tl" data-nm-timeline="delay: 0; repeat: -1; hold: 1; fade: 1">${ child( "from: {opacity: 0}; duration: 1; ease: 'linear'", 'a' ) }</div>` );
+    await startTimelines( page );
+    const r = await page.evaluate( () => {
+        const el = $( '#tl' );
+        const oldHandle = el._nmTimeline;
+        const oldPlayer = el._nmTimelinePlayer;
+        oldHandle.pause( 2.5 );
+        // An edit while it fades: the Timeline is rebuilt.
+        window.novaMotion.engine.destroyScoped( $( '#stage' ) );
+        window.novaMotion.engine.initScoped( $( '#stage' ) );
+        window.novaMotion.engine.playerOf( el ).pause().seek( 0.5 );
+        // The dock still holds the old ones and seeks them.
+        oldHandle.time( 2.6 );
+        oldHandle.pause( 2.8 );
+        oldPlayer.seek( 2.7 );
+        return { inline: el.style.opacity, opacity: +getComputedStyle( el ).opacity, released: oldHandle.released, fresh: el._nmTimeline !== oldHandle };
+    } );
+    ok( r.released && r.fresh, 'the old handle is released, a new one published' );
+    near( r.opacity, 1, 0.001, 'the wrapper stays whole before its fade: ' + JSON.stringify( r ) );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+    return page;
+} );
+
+test( 'Timeline fade-out: torn down mid-fade, the wrapper keeps no opacity of NovaMotion’s (N-17)', async () => {
+    const page = await fresh();
+    await setup( page, `<div id="tl" data-nm-timeline="delay: 0; repeat: -1; hold: 0.5; fade: 1">${ child( "from: {opacity: 0}; duration: 0.5; ease: 'linear'", 'a' ) }</div>` );
+    await startTimelines( page );
+    await page.evaluate( () => window.novaMotion.engine.playerOf( $( '#tl' ) ).pause().seek( 1.5 ) );
+    await page.evaluate( () => window.novaMotion.engine.destroyScoped( $( '#stage' ) ) );
+    eq( await page.evaluate( () => $( '#tl' ).style.opacity ), '', 'no inline opacity left' );
+    await page.evaluate( () => window.novaMotion.engine.initScoped( $( '#stage' ) ) );
+    await page.evaluate( () => window.novaMotion.engine.playerOf( $( '#tl' ) ).pause().seek( 0.2 ) );
+    near( await page.evaluate( () => +getComputedStyle( $( '#tl' ) ).opacity ), 1, 0.001, 'started again, it is whole before its fade' );
+    ok( ! page.errors.length, page.errors.join( '; ' ) );
+    return page;
+} );
+
+test( 'Bad selector: a 3D Tilt depth selector that is not CSS tilts without depth layers, the tilts after it still run', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    const tilt = ( id, depth ) => `<div class="box" id="${ id }" style="position:relative;width:200px;height:200px" data-nm-mouse="tilt: true; tiltGlare: false; tiltMax: 10; tiltScale: 1; tiltSpeed: 0.2; tiltDepth: ${ depth };"><i class="layer" id="${ id }l" style="display:block;width:20px;height:20px"></i></div>`;
+    await setup( page, tilt( 'a', '.card >' ) + tilt( 'b', '.layer' ) );
+    await startEngine( page, 1 );
+    await pointer( page, '#a', 'pointermove', 1, 0.5 );
+    await pointer( page, '#b', 'pointermove', 1, 0.5 );
+    await step( page, 0.5 );
+    const lean = ( id ) => page.evaluate( ( i ) => $( '#' + i ).style.transform, id );
+    ok( /rotateY\(10(\.0+)?deg\)/.test( await lean( 'a' ) ), 'the tilt with the bad depth still leans: ' + await lean( 'a' ) );
+    ok( /rotateY\(10(\.0+)?deg\)/.test( await lean( 'b' ) ), 'the tilt after it leans: ' + await lean( 'b' ) );
+    near( await txOf( page, '#bl' ), -10, 0.5, 'and its depth layer drifts the other way' );
+    ok( 1 === invalid( seen ).length, 'one warning: ' + seen.warn.join( ' | ' ) );
+    ok( ! seen.error.length, 'no console error: ' + seen.error.join( ' | ' ) );
+    return page;
+} );
+
+test( 'Bad selector: an SVG Draw target that is not CSS draws nothing, the draws after it still run', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    const draw = ( id, target ) => `<div id="${ id }" data-nm-draw="start: load; dir: in; dur: 1; ease: linear; target: ${ target };" style="width:200px"><svg viewBox="0 0 100 100" width="200" height="200"><path id="${ id }p" d="M0 10 L100 10" fill="none" stroke="#000" stroke-width="4"/></svg></div>`;
+    await setup( page, draw( 'a', '[[[' ) + draw( 'b', 'path' ) );
+    await startDraw( page );
+    await step( page, 0.5 );
+    await sameDrawn( page, '#bp', [ 0, 0.5 ], 0.03, 'the draw after the bad one runs' );
+    ok( await untouched( page, '#ap' ), 'the bad target draws nothing' );
+    ok( 1 === invalid( seen ).length, 'one warning: ' + seen.warn.join( ' | ' ) );
+    ok( ! seen.error.length, 'no console error: ' + seen.error.join( ' | ' ) );
+    return page;
+} );
+
+test( 'Start loop: an entrance that throws is reported and left as the page has it, and the entrances after it still play', async () => {
+    const page = await fresh();
+    const seen = consoleOf( page );
+    // A Target Selector that is a number is a real bug, not a typo: it must stay loud.
+    await setup( page, child( "from: {opacity: 0, x: 100}; duration: 1; ease: 'linear'; selector: 5", 'a' ) + child( "from: {x: 100}; duration: 1; ease: 'linear'", 'b' ) );
+    await startAll( page );
+    await step( page, 0.5 );
+    near( await txOf( page, '#b' ), 50, 3, 'the entrance after it plays' );
+    const a = await page.evaluate( () => ( { style: $( '#a' ).getAttribute( 'style' ) || '', held: document.documentElement.classList.contains( 'nm-motion-hold' ) } ) );
+    ok( ! /opacity|transform/.test( a.style ), 'the failed one is not left in its start pose: ' + a.style );
+    ok( ! a.held, 'and the first-paint hold is lifted' );
+    ok( 1 === seen.error.filter( ( t ) => /the "entrance" motion failed/.test( t ) ).length, 'reported once: ' + seen.error.join( ' | ' ) );
+    ok( ! invalid( seen ).length, 'not mistaken for a bad selector' );
+    return page;
+} );
+
 // ── run ──────────────────────────────────────────────────────────────────────
 
 const server = await startServer();
@@ -1300,7 +3449,7 @@ for ( const t of tests.filter( ( x ) => ! filters.length || filters.some( ( f ) 
         console.log( `  ok    ${ t.name }` );
     } catch ( e ) {
         failed++;
-        console.log( `  FAIL  ${ t.name }\n        ${ String( e.message ).split( '\n' )[ 0 ] }` );
+        console.log( `  FAIL  ${ t.name }\n        ${ String( e.message ).split( '\n' )[ 0 ] }` ); if ( process.env.FULL ) console.log( e.message );
     } finally {
         await page?.ctx?.close();
     }

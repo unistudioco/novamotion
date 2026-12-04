@@ -1,6 +1,6 @@
 {
   "name": "novamotion",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "NovaMotion front-end source (motion kit on Anime.js, Alpine.js panel), bundled by Vite.",
   "license": "GPL-2.0-or-later",
@@ -10,7 +10,8 @@
     "build": "vite build",
     "test:kit": "node tests/kit/run.mjs",
     "test:editor": "node tests/editor/run.mjs",
-    "test:php": "bash tests/php/run.sh"
+    "test:php": "bash tests/php/run.sh",
+    "test:browser": "node tests/run-browser.mjs"
   },
   "devDependencies": {
     "vite": "^8.3.8"

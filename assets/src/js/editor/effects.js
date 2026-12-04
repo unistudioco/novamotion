@@ -12,12 +12,16 @@
  * The kinds are registered with the panel's registry (registry.js), NovaMotion
  * Pro's beside these: what a kind is is documented there.
  *
+ * Scroll Effects and SVG Draw are kinds like the others, edited in the same
+ * editor: Scroll Effects' six rows are popovers (as Stagger is), SVG Draw's
+ * rows are laid out as Appear's, with the notes the canvas gives.
+ *
  * Ported from ns-framework assets/src/js/motion-editor/effects.js
  * (@62ac893), free kinds only: Leave (Animation Out), Cursor, Scroll
- * Animation, Scroll Pin, Horizontal Scroll, Text on Scroll, Image Distortion
+ * Keyframes, Scroll Pin, Horizontal Track, Text on Scroll, Image Distortion
  * and the Custom (Keyframes) entrance are NovaMotion Pro's, registered by it.
  */
-import { __, sprintf } from '../lib/i18n.js';
+import { __, _n, sprintf } from '../lib/i18n.js';
 import { controlsOf, get, optionLabel, visible, write } from './elementor.js';
 import { allKinds, defineAddGroup, addEntry, addList, extraConflict, kindOf, registerEffectKind } from './registry.js';
 
@@ -34,7 +38,7 @@ function appearIcon( c ) {
 
 /** The free kinds, in the Add list's order. */
 export function registerFreeKinds() {
-	defineAddGroup( 'appear', __( 'Appear', 'novamotion' ) );
+	defineAddGroup( 'appear', __( 'Appear & leave', 'novamotion' ) );
 	defineAddGroup( 'loop', __( 'Loop', 'novamotion' ) );
 	defineAddGroup( 'sequence', __( 'Sequence', 'novamotion' ) );
 	defineAddGroup( 'interaction', __( 'Interaction', 'novamotion' ) );
@@ -130,7 +134,7 @@ export function registerFreeKinds() {
 		label: __( '3D Tilt', 'novamotion' ),
 		group: 'interaction',
 		key: 'nm_mouse_tilt',
-		icon: () => 'morph',
+		icon: () => 'perspective',
 		owns: prefix( 'nm_mouse_tilt' ),
 		groups: [ [ '', [ 'nm_mouse_tilt_max', 'nm_mouse_tilt_scale', 'nm_mouse_tilt_speed', 'nm_mouse_tilt_glare', 'nm_mouse_tilt_depth' ] ] ],
 	} );
@@ -138,7 +142,7 @@ export function registerFreeKinds() {
 		label: __( 'Magnetic', 'novamotion' ),
 		group: 'interaction',
 		key: 'nm_mouse_magnet',
-		icon: () => 'mouse-follow',
+		icon: () => 'magnet',
 		owns: prefix( 'nm_mouse_magnet' ),
 		groups: [ [ '', [ 'nm_mouse_magnet_strength', 'nm_mouse_magnet_reach' ] ] ],
 	} );
@@ -159,10 +163,71 @@ export function registerFreeKinds() {
 		label: __( 'Scroll Speed', 'novamotion' ),
 		group: 'scroll',
 		key: 'nm_velocity_skew',
-		icon: () => 'scroll',
+		icon: () => 'caret-circle-double-down',
 		owns: prefix( 'nm_velocity_skew' ),
 		groups: [ [ '', [ 'nm_velocity_skew_max' ] ] ],
 	} );
+	// Six fixed rows, each a popover (direction, speed or level, range) as
+	// Stagger is; turning one on or off never takes the effect off the list,
+	// only removing it there does.
+	registerEffectKind( 'scrollfx', {
+		label: __( 'Scroll Effects', 'novamotion' ),
+		group: 'scroll',
+		key: 'nm_scroll_fx',
+		icon: () => 'scroll-effects',
+		owns: prefix( 'nm_scroll_fx', 'nm_sfx' ),
+		groups: [
+			[ '', [ 'nm_sfx_y', 'nm_sfx_x', 'nm_sfx_fade', 'nm_sfx_blur', 'nm_sfx_rot', 'nm_sfx_scale' ] ],
+			[ advanced, [ 'nm_sfx_relative' ] ],
+		],
+	} );
+
+	// Listed in the Appear group, after Text Effects.
+	registerEffectKind( 'draw', {
+		label: __( 'SVG Draw', 'novamotion' ),
+		group: 'appear',
+		key: 'nm_draw',
+		icon: () => 'scribble',
+		owns: prefix( 'nm_draw' ),
+		groups: [
+			[ '', [ 'nm_draw_start', 'nm_draw_dir', 'nm_draw_fill', 'nm_draw_once' ] ],
+			[ timing, [ 'nm_draw_duration', 'nm_draw_delay', 'nm_draw_ease' ] ],
+			[ advanced, [ 'nm_draw_stagger', 'nm_draw_target' ] ],
+		],
+		notes: drawNotes,
+		playable: true,
+	} );
+}
+
+/** The element as drawn in the canvas, or null. */
+const canvasEl = ( c ) => c?.view?.el || null;
+
+/**
+ * What SVG Draw's editor says under its rows, from the element as the canvas
+ * drew it:
+ *   - it holds an `<img src="….svg">` and no inline `<svg>`: the browser
+ *     gives page script no access to an SVG loaded as an image, so it cannot
+ *     be drawn (and what to do instead);
+ *   - the engine left shapes undrawn for want of a stroke
+ *     (`data-nm-draw-skipped`): fill-only artwork has no outline to draw.
+ *
+ * @param {Object} c The element's container.
+ * @return {string[]}
+ */
+function drawNotes( c ) {
+	const el = canvasEl( c );
+	if ( ! el?.querySelector ) return [];
+	const notes = [];
+	const image = ! el.querySelector( 'svg' ) && Array.from( el.querySelectorAll( 'img' ) ).some( ( img ) => /\.svg(\?|#|$)|^data:image\/svg\+xml/i.test( img.getAttribute( 'src' ) || '' ) );
+	if ( image ) {
+		notes.push( __( 'This SVG is an image and cannot be drawn — use the Icon widget with an uploaded SVG, or paste the SVG into an HTML widget', 'novamotion' ) );
+	}
+	const skipped = parseInt( el.getAttribute( 'data-nm-draw-skipped' ) || '0', 10 );
+	if ( Number.isFinite( skipped ) && skipped > 0 ) {
+		/* translators: %d: how many shapes have no stroke. */
+		notes.push( sprintf( _n( 'Needs a stroke: %d shape has no stroke and is not drawn. Fill-only artwork has no outline to draw.', 'Needs a stroke: %d shapes have no stroke and are not drawn. Fill-only artwork has no outline to draw.', skipped, 'novamotion' ), skipped ) );
+	}
+	return notes;
 }
 
 const keyOf = ( kind, c ) => ( 'function' === typeof kind.key ? kind.key( c ) : kind.key );
@@ -212,6 +277,14 @@ export function effectsOf( c ) {
 		off: ! isOn( c, id ),
 		playable: !! kind.playable,
 	} ) );
+}
+
+/**
+ * Whether the element has motion to copy or remove: an effect in the list
+ * (Scroll Effects and SVG Draw are effects of it like the others).
+ */
+export function hasMotionSet( c ) {
+	return !! c && effectsOf( c ).length > 0;
 }
 
 /** Whether something on the element pins it (Sticky, or a kind that says so). */

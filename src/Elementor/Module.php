@@ -10,8 +10,10 @@ declare( strict_types = 1 );
 namespace NovaMotion\Elementor;
 
 use Elementor\Controls_Manager;
+use NovaMotion\Elementor\Widgets\Registrar;
 use NovaMotion\Support\Assets;
 use NovaMotion\Support\ElementorContext;
+use NovaMotion\Support\Json;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -21,7 +23,8 @@ defined( 'ABSPATH' ) || exit;
  * Three tabs, each one layer, combinable across tabs:
  *
  *   Entrance     how it arrives: Reveal, Split Text or Timeline, from the
- *                effect library or Customize; Then Loop.     (EntranceTab)
+ *                effect library or Customize; Then Loop; and, as a group of
+ *                its own below them, SVG Draw.           (EntranceTab, Draw)
  *   Interaction  under the pointer: Hover or Click, Mouse Track, 3D Tilt,
  *                Magnetic.                                    (InteractionTab)
  *   Scroll       Sticky, Velocity Skew.                       (ScrollTab)
@@ -47,6 +50,13 @@ final class Module {
 	 * @var EntranceTab|null
 	 */
 	private static ?EntranceTab $entrance = null;
+
+	/**
+	 * SVG Draw, the group after the Entrance's controls.
+	 *
+	 * @var Draw|null
+	 */
+	private static ?Draw $draw = null;
 
 	/**
 	 * The Interaction tab.
@@ -89,8 +99,10 @@ final class Module {
 		add_action( 'elementor/element/container/section_layout/after_section_end', array( self::class, 'register_controls' ) );
 		add_action( 'elementor/frontend/before_render', array( self::class, 'apply_attributes' ) );
 		add_action( 'wp_enqueue_scripts', array( self::class, 'register_frontend' ) );
+		add_action( 'wp_enqueue_scripts', array( self::class, 'enqueue_widget_style' ), 20 );
 		add_filter( 'elementor/frontend/the_content', array( self::class, 'scan_content' ) );
 
+		Registrar::register();
 		EditorAssets::register();
 	}
 
@@ -99,6 +111,7 @@ final class Module {
 	 */
 	private static function tabs(): void {
 		self::$entrance    ??= new EntranceTab();
+		self::$draw        ??= new Draw();
 		self::$interaction ??= new InteractionTab();
 		self::$scroll      ??= new ScrollTab();
 	}
@@ -130,6 +143,7 @@ final class Module {
 			array( 'label' => esc_html__( 'Entrance', 'novamotion' ) )
 		);
 		self::$entrance->register( $element );
+		self::$draw->register( $element );
 		self::extend( $element, 'entrance', $container );
 		self::register_warnings( $element, 'entrance' );
 		$element->end_controls_tab();
@@ -279,7 +293,7 @@ final class Module {
 				'default'      => 'yes',
 				'description'  => esc_html__(
 					// phpcs:ignore Generic.Files.LineLength.MaxExceeded -- a translatable string cannot be split.
-					'Play the Entrance, Hover/Click and Mouse effects in the editor canvas. Turn off if the editor feels slow — the frontend and Preview always play them.',
+					'Play the Entrance, SVG Draw, Hover/Click, Mouse and Scroll Effects in the editor canvas. Turn off if the editor feels slow — the frontend and Preview always play them.',
 					'novamotion'
 				),
 			)
@@ -307,10 +321,19 @@ final class Module {
 		$media     = self::media_query( $settings );
 		$preview   = self::previews( $settings );
 
+		$scroll = self::$scroll->apply( $element, $settings, $resolved, $media, $container );
+
+		// Scroll Effects follow Live Preview in the editor canvas (D-45); Sticky
+		// and Velocity Skew do not.
+		if ( ! $preview ) {
+			unset( $scroll['data-nm-scroll'] );
+		}
+
 		$attrs = array_merge(
 			$preview ? self::$entrance->apply( $element, $settings, $resolved, $media ) : array(),
+			$preview ? self::$draw->apply( $settings, $media ) : array(),
 			$preview ? self::$interaction->apply( $element, $settings, $resolved, $media ) : array(),
-			self::$scroll->apply( $element, $settings, $resolved, $media, $container )
+			$scroll
 		);
 
 		/**
@@ -323,12 +346,32 @@ final class Module {
 		 * Elementor prints them. Writing any `data-nm-*` attribute loads the
 		 * frontend script on the page.
 		 *
+		 * The fourth argument is what NovaMotion worked out for this element
+		 * before writing its own attributes, so an extension's attributes
+		 * agree with them: `resolved` is the conflict rule (Conflicts::resolve(),
+		 * after `novamotion_conflict_rules`: `pin`, `off`, `skip`, `blocked`),
+		 * `media` the media query every `media:` key carries ('' for none,
+		 * after `novamotion_media_query`), `container` whether the element is
+		 * a Container. A callback registered for three arguments is unaffected.
+		 *
 		 * @param array<string, string>   $attrs    Attribute name => value.
 		 * @param array<string, mixed>    $settings The element's display settings.
 		 * @param \Elementor\Element_Base $element  The element about to render.
+		 * @param array{resolved: array{pin: string, off: array<string, bool>, skip: array<string, array<int, string>>, blocked: array<string, string>}, media: string, container: bool} $context {
+		 *     What NovaMotion resolved for the element.
+		 *
+		 *     @type array  $resolved  The conflict rule.
+		 *     @type string $media     The media query ('' for none).
+		 *     @type bool   $container Whether the element is a Container.
+		 * }
 		 */
-		$attrs  = self::attributes( apply_filters( 'novamotion_resolve', $attrs, $settings, $element ) );
-		$motion = false;
+		$context = array(
+			'resolved'  => $resolved,
+			'media'     => $media,
+			'container' => $container,
+		);
+		$attrs   = self::attributes( apply_filters( 'novamotion_resolve', $attrs, $settings, $element, $context ) );
+		$motion  = false;
 
 		foreach ( $attrs as $name => $value ) {
 			$element->add_render_attribute( '_wrapper', $name, $value );
@@ -346,8 +389,9 @@ final class Module {
 	/**
 	 * Whether the element's Entrance and Interaction play where it renders:
 	 * always on the site and in Preview; in the editor canvas only while its
-	 * "Live Preview in Editor" is on (the default). Scroll effects keep
-	 * running, as the source's canvas did.
+	 * "Live Preview in Editor" is on (the default). The Scroll Effects row
+	 * follows it too (D-45); Sticky and Velocity Skew keep running, as the
+	 * source's canvas did.
 	 *
 	 * This covers what PHP renders into the canvas (a header or footer
 	 * template shown around the document being edited). The document being
@@ -408,7 +452,7 @@ final class Module {
 
 		wp_add_inline_script(
 			$handle,
-			'window.novaMotion=Object.assign(window.novaMotion||{},{config:' . self::config_json( $config ) . '});',
+			'window.novaMotion=Object.assign(window.novaMotion||{},{config:' . Json::object_for_script( $config ) . '});',
 			'before'
 		);
 	}
@@ -467,15 +511,65 @@ final class Module {
 	}
 
 	/**
-	 * The filtered config as a JSON object; '{}' if an extension returned
-	 * something that is not an array or cannot be encoded.
+	 * Put the frontend stylesheet in <head> on a page that has an Animated
+	 * Text widget.
 	 *
-	 * @param mixed $config What the filter returned.
+	 * The widget's own layout lives in that stylesheet (Rotating Words' stacked
+	 * words, the Highlight shape's box, the Typewriter's cursor), and the
+	 * widget prints its words complete. A stylesheet enqueued while the widget
+	 * renders is printed in the footer, so on a long page or a slow connection
+	 * the raw markup showed first and then jumped. Elementor's own way
+	 * (`get_style_depends()`) does not help here: it saves the handles into the
+	 * page's meta when the page is saved or first viewed, so a page saved before
+	 * this plugin knew the handle would keep the footer link until it was saved
+	 * again.
+	 *
+	 * So the page's stored data says it: at `wp_enqueue_scripts`, on a single
+	 * Elementor page whose data holds the widget, only the stylesheet is
+	 * enqueued (the script stays a footer module and loads when the widget
+	 * renders). A page without the widget loads nothing here. The widget
+	 * markup that is not in the page's own data (a template, a popup, a
+	 * header) is covered by print_style_in_place().
 	 */
-	private static function config_json( mixed $config ): string {
-		$json = is_array( $config ) ? wp_json_encode( (object) $config ) : false;
+	public static function enqueue_widget_style(): void {
+		if ( is_admin() || ! is_singular() || ElementorContext::is_editor_canvas() ) {
+			return;
+		}
 
-		return is_string( $json ) ? $json : '{}';
+		$data = get_post_meta( get_queried_object_id(), '_elementor_data', true );
+
+		if ( ! is_string( $data ) || 1 !== preg_match( '/"widgetType"\\s*:\\s*"nm-animated-text"/', $data ) ) {
+			return;
+		}
+
+		self::register_frontend();
+		wp_enqueue_style( Assets::FRONTEND );
+	}
+
+	/**
+	 * Print the frontend stylesheet right before an Animated Text widget when
+	 * it is not on the page yet.
+	 *
+	 * The fallback for what enqueue_widget_style() cannot see: the widget in a
+	 * template, a popup or a header and footer, or a page whose first render
+	 * ran after `wp_head`. A stylesheet link inside the body holds back
+	 * everything after it until it is loaded, so the widget never shows
+	 * without its layout; WordPress marks the handle printed, so the footer
+	 * does not print it a second time. Nothing happens once the stylesheet is
+	 * in <head>, outside a page (a feed, a REST response, the editor's own
+	 * AJAX render: `wp_head` never ran) and in the editor canvas, where the
+	 * canvas enqueues it itself (EditorAssets).
+	 */
+	public static function print_style_in_place(): void {
+		if ( ! did_action( 'wp_head' ) || did_action( 'wp_footer' ) || ElementorContext::is_editor_canvas() ) {
+			return;
+		}
+
+		self::register_frontend();
+
+		if ( ! wp_style_is( Assets::FRONTEND, 'done' ) ) {
+			wp_print_styles( Assets::FRONTEND );
+		}
 	}
 
 	/**

@@ -13,6 +13,7 @@
  */
 import { __ } from '../../lib/i18n.js';
 import { playIcon } from './icons.js';
+import { leadOf, wholeOf } from './span.js';
 import { inRange, lab, modeDef, nw, state, ui, x } from './state.js';
 import { el, fmt } from './util.js';
 
@@ -93,7 +94,8 @@ export function stepTo( by ) {
 	const now = timeline.time();
 	const stops = [ 0, state.map.round ];
 	state.map.rows.forEach( ( r ) => {
-		if ( r.in && Number.isFinite( r.in[ 0 ] ) ) stops.push( r.in[ 0 ] );
+		const lead = leadOf( r );
+		if ( lead ) stops.push( lead[ 0 ] );
 	} );
 	stops.sort( ( a, b ) => a - b );
 
@@ -195,11 +197,11 @@ export function tick() {
 export function playFrom( id ) {
 	const entry = state.shown && ui.rows[ id ];
 	if ( ! entry || ! tl() ) return false;
-	const row = entry.row;
-	const start = row.in ? row.in[ 0 ] : 0;
-	// Just this element: from where it starts to where it is done, then the
-	// dock pauses there.
-	const end = row.in ? row.in[ 1 ] : start;
+	// Just this element: from where it starts to where it is done (its In and
+	// what else it plays on its row, a Draw), then the dock pauses there.
+	const whole = wholeOf( entry.row );
+	const start = whole ? whole[ 0 ] : 0;
+	const end = whole ? whole[ 1 ] : start;
 	seek( Math.max( 0, start - 0.1 ) );
 	togglePlay();
 	state.stopAt = Number.isFinite( end ) ? Math.min( end + 0.05, state.map.round ) : null;
@@ -219,7 +221,7 @@ export function playFrom( id ) {
 export function cueRow( id, play ) {
 	const entry = state.shown && ui.rows[ id ];
 	if ( ! entry || ! tl() ) return false;
-	seek( Math.max( 0, ( entry.row.in ? entry.row.in[ 0 ] : 0 ) - 0.1 ) );
+	seek( Math.max( 0, ( leadOf( entry.row ) ? leadOf( entry.row )[ 0 ] : 0 ) - 0.1 ) );
 	state.pending = play ? { id, since: Date.now() } : null;
 	tick();
 	return true;

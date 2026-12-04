@@ -1,0 +1,159 @@
+/*
+ * NovaMotion → Settings (wp-admin). The screen sits in the normal admin shell
+ * (menu, bar and footer are untouched) and has its own UI: a header, rounded
+ * cards, two-column rows, filled fields, a pill switch. Every rule is scoped
+ * under .nm-admin (a body class Admin\SettingsPage adds), so nothing reaches
+ * the rest of wp-admin. The same file serves any page an add-on puts under the
+ * NovaMotion menu: its page calls SettingsPage::enqueue_styles(), which adds
+ * the body class too (the admin kit, js/admin-kit.js).
+ *
+ * The tokens are one design system's light values, copied unchanged. The
+ * screen is light only, whatever the admin colour scheme: the schemes recolour
+ * the menu and the bar, not this content. The font is the system stack, so
+ * the screen loads nothing from outside the site.
+ */
+
+.nm-admin {
+	--nm-admin-bg: #f7f5f2;
+	--nm-admin-surface: #ffffff;
+	--nm-admin-raised: #ffffff;
+	--nm-admin-line: #dfdcd8;
+	--nm-admin-line-strong: #c6c1bc;
+	--nm-admin-field: rgb(126 119 112 / .10);
+	--nm-admin-field-hover: rgb(126 119 112 / .32);
+	--nm-admin-fg: #1d1919;
+	--nm-admin-muted: #5a5651;
+	--nm-admin-faint: #7e7770;
+	--nm-admin-brand: #C0E87A;
+	--nm-admin-brand-ink: #141414;
+	--nm-admin-accent: #2065f5;
+	--nm-admin-accent-ink: #2065f5;
+	--nm-admin-accent-fg: #ffffff;
+	--nm-admin-accent-soft: #e5edfe;
+	--nm-admin-warn: #b15223;
+	--nm-admin-danger: #8e1b34;
+	--nm-admin-danger-soft: #f8e1e5;
+	--nm-admin-danger-on-soft: #8e1b34;
+	--nm-admin-done: #2e7d4f;
+	--nm-admin-shadow-pop: 0 2px 6px rgb(29 25 25 / .06), 0 18px 48px -12px rgb(29 25 25 / .24);
+	--nm-admin-shadow-card: 0 1px 2px rgb(29 25 25 / .04);
+	--nm-admin-shadow-tile: 0 3px 6px -4px #00000036;
+	--nm-admin-r: 12px;
+	--nm-admin-r-card: 16px;
+	--nm-admin-r-field: 9px;
+	--nm-admin-ease: cubic-bezier(.22, .9, .24, 1);
+	--nm-admin-font-head: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+	--nm-admin-font-body: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+	--nm-admin-col: 760px;
+	background: var(--nm-admin-bg);
+}
+
+.nm-admin [x-cloak] { display: none !important; }
+
+/* The page: the content column is cream, the admin chrome is not touched. */
+.nm-admin .nm-admin-wrap {
+	max-width: var(--nm-admin-col);
+	margin: 24px auto 120px;
+	padding: 0 20px;
+	color: var(--nm-admin-fg);
+	font: 400 14px/1.55 var(--nm-admin-font-body);
+	-webkit-font-smoothing: antialiased;
+}
+.nm-admin .nm-admin-wrap *, .nm-admin .nm-admin-wrap *::before, .nm-admin .nm-admin-wrap *::after { box-sizing: border-box; }
+.nm-admin .nm-admin-wrap h2, .nm-admin .nm-admin-wrap h3, .nm-admin .nm-admin-wrap p { margin: 0; padding: 0; }
+.nm-admin .nm-admin-wrap h2, .nm-admin .nm-admin-wrap h3 { color: var(--nm-admin-fg); font-family: var(--nm-admin-font-head); }
+
+.nm-admin .nm-ic { width: var(--nm-is, 18px); height: var(--nm-is, 18px); flex: none; display: inline-block; vertical-align: middle; }
+
+/* Header: the mark, the name and what this is; Get Pro and Save on the right. */
+.nm-admin .nm-shead { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 8px 0 22px; }
+.nm-admin .nm-shead-t { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.nm-admin .nm-shead h2 { font-size: 22px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; }
+.nm-admin .nm-smark { width: 34px; height: 34px; display: block; flex: none; line-height: 0; }
+.nm-admin .nm-smark .nm-logo { display: block; width: 100%; height: 100%; }
+.nm-admin .nm-shead-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media ( min-width: 783px ) { .nm-admin .nm-shead-acts { flex: none; flex-wrap: nowrap; } }
+
+/* Cards: a title, then rows of label and help (left) and control (right). */
+.nm-admin .nm-scard { background: var(--nm-admin-surface); border: 1px solid var(--nm-admin-line); border-radius: var(--nm-admin-r-card); padding: 6px 22px; margin-bottom: 16px; box-shadow: var(--nm-admin-shadow-card); }
+.nm-admin .nm-scard-h { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 0 6px; }
+.nm-admin .nm-scard-h h3 { font-size: 15px; font-weight: 700; letter-spacing: -.01em; }
+.nm-admin .nm-scard-intro { color: var(--nm-admin-muted); font-size: 12.5px; line-height: 1.5; margin-top: 2px; }
+.nm-admin .nm-srow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 320px); gap: 8px 28px; align-items: start; padding: 16px 0; border-top: 1px solid var(--nm-admin-line); }
+.nm-admin .nm-scard-h + .nm-srow { border-top: 0; }
+.nm-admin .nm-srow-l { min-width: 0; }
+.nm-admin .nm-slabel { display: block; font: 600 13.5px/1.35 var(--nm-admin-font-head); color: var(--nm-admin-fg); }
+.nm-admin .nm-shelp { color: var(--nm-admin-muted); font-size: 12.5px; line-height: 1.5; margin-top: 3px; }
+.nm-admin .nm-srow-c { display: grid; gap: 8px; justify-items: stretch; min-width: 0; }
+.nm-admin .nm-serr { font-size: 12.5px; color: var(--nm-admin-danger-on-soft); background: var(--nm-admin-danger-soft); border-radius: 8px; padding: 6px 9px; }
+
+/* Fields: filled, borderless. wp-admin styles inputs by type, so these rules
+   are a little more specific than core's. */
+.nm-admin .nm-admin-wrap input.nm-input { width: 100%; min-height: 34px; height: auto; margin: 0; padding: 6px 10px; background: var(--nm-admin-field); color: var(--nm-admin-fg); border: 0; border-radius: var(--nm-admin-r-field); box-shadow: none; font: 500 13.5px/1.4 var(--nm-admin-font-body); }
+.nm-admin .nm-admin-wrap input.nm-input:hover { box-shadow: inset 0 0 0 1px var(--nm-admin-field-hover); }
+.nm-admin .nm-admin-wrap input.nm-input:focus { outline: none; box-shadow: inset 0 0 0 1px var(--nm-admin-accent), 0 0 0 3px var(--nm-admin-accent-soft); }
+.nm-admin .nm-admin-wrap input.nm-input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--nm-admin-danger); }
+.nm-admin .nm-unit { display: flex; align-items: center; gap: 8px; color: var(--nm-admin-muted); font-size: 13px; }
+.nm-admin .nm-admin-wrap .nm-unit input.nm-input { width: 88px; flex: none; text-align: end; }
+.nm-admin .nm-admin-wrap input[type="number"].nm-input { -moz-appearance: textfield; appearance: textfield; }
+.nm-admin .nm-admin-wrap input[type="number"].nm-input::-webkit-inner-spin-button, .nm-admin .nm-admin-wrap input[type="number"].nm-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+/* The switch: a real checkbox laid over a drawn pill. */
+.nm-admin .nm-switch { position: relative; display: block; width: 40px; height: 24px; justify-self: start; }
+.nm-admin .nm-admin-wrap .nm-switch input[type="checkbox"] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 1; }
+.nm-admin .nm-admin-wrap .nm-switch input[type="checkbox"]::before { content: none; }
+.nm-admin .nm-switch__track { position: absolute; inset: 0; border-radius: 12px; background: var(--nm-admin-line-strong); transition: background-color .2s; }
+.nm-admin .nm-switch__track::after { content: ""; position: absolute; top: 3px; inset-inline-start: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .2); transition: transform .2s var(--nm-admin-ease); }
+.nm-admin .nm-switch input:checked + .nm-switch__track { background: var(--nm-admin-accent); }
+.nm-admin .nm-switch input:checked + .nm-switch__track::after { transform: translateX( 16px ); }
+.nm-admin .nm-switch input:focus-visible + .nm-switch__track { outline: 2px solid var(--nm-admin-accent); outline-offset: 2px; }
+[dir="rtl"] .nm-admin .nm-switch input:checked + .nm-switch__track::after { transform: translateX( -16px ); }
+
+/* Buttons. */
+.nm-admin .nm-admin-wrap .nm-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; min-height: 0; padding: 0 13px; margin: 0; border-radius: var(--nm-admin-r-field); border: 0; background: var(--nm-admin-field); color: var(--nm-admin-fg); font: 500 13px/1 var(--nm-admin-font-head); white-space: nowrap; text-decoration: none; cursor: pointer; }
+.nm-admin .nm-admin-wrap .nm-btn:hover { box-shadow: inset 0 0 0 1px var(--nm-admin-field-hover); color: var(--nm-admin-fg); }
+.nm-admin .nm-admin-wrap .nm-btn:focus { box-shadow: 0 0 0 3px var(--nm-admin-accent-soft); outline: none; }
+.nm-admin .nm-admin-wrap .nm-btn:focus-visible { outline: 2px solid var(--nm-admin-accent); outline-offset: 2px; }
+.nm-admin .nm-admin-wrap .nm-btn.nm-primary { background: var(--nm-admin-accent); color: var(--nm-admin-accent-fg); }
+.nm-admin .nm-admin-wrap .nm-btn.nm-primary:hover { box-shadow: none; filter: brightness(1.08); color: var(--nm-admin-accent-fg); }
+.nm-admin .nm-admin-wrap .nm-btn.nm-ghost { background: transparent; color: var(--nm-admin-muted); }
+.nm-admin .nm-admin-wrap .nm-btn.nm-ghost:hover { background: var(--nm-admin-field); color: var(--nm-admin-fg); box-shadow: none; }
+.nm-admin .nm-admin-wrap .nm-btn[disabled] { opacity: .6; cursor: default; }
+
+/* Get Pro: outlined in the Pro gradient, the sparkle filled with it. */
+.nm-admin .nm-pro-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+.nm-admin .nm-admin-wrap .nm-pro-btn { border: 1.5px solid transparent; background: linear-gradient(var(--nm-admin-surface), var(--nm-admin-surface)) padding-box, linear-gradient(100deg, #f08a3c, #e0559a 40%, #8b6cf0 72%, #2065f5) border-box; box-shadow: 0 1px 2px rgb(29 25 25 / .06), 0 4px 14px -8px rgb(224 85 154 / .55); transition: box-shadow .15s ease; }
+.nm-admin .nm-admin-wrap .nm-pro-btn:hover { box-shadow: 0 1px 2px rgb(29 25 25 / .06), 0 6px 18px -8px rgb(139 108 240 / .7); filter: none; }
+.nm-admin .nm-pro-crown .nm-ic { fill: url(#nm-pro-grad); }
+
+/* The notice: a toast at the bottom of the window, in a live region. The admin
+   kit puts it straight under .nm-admin, outside the page's wrapper, so it
+   carries what it would inherit from the wrapper (box-sizing, font smoothing) and
+   its close button is not scoped to the wrapper. */
+.nm-admin .nm-toasts, .nm-admin .nm-toasts *, .nm-admin .nm-toasts *::before, .nm-admin .nm-toasts *::after { box-sizing: border-box; }
+.nm-admin .nm-toasts { position: fixed; z-index: 100000; inset-inline: 16px; bottom: 24px; -webkit-font-smoothing: antialiased; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.nm-admin .nm-toasts:empty { display: none; }
+.nm-admin .nm-toast { display: flex; gap: 10px; align-items: flex-start; background: var(--nm-admin-fg); color: var(--nm-admin-bg); padding: 10px 14px; border-radius: 10px; font: 500 13px/1.4 var(--nm-admin-font-head); box-shadow: var(--nm-admin-shadow-pop); max-width: min(520px, calc(100vw - 32px)); pointer-events: auto; }
+.nm-admin .nm-toast .nm-ic { --nm-is: 16px; margin-top: 1px; }
+.nm-admin .nm-toast ul { margin: 4px 0 0; padding: 0; list-style: none; font-weight: 400; }
+.nm-admin .nm-toast--error .nm-ic { color: #ff9aa8; }
+.nm-admin .nm-toast--success .nm-ic { color: #6fcf8f; }
+.nm-admin .nm-toast--info .nm-ic { color: #8fb0ff; }
+.nm-admin .nm-toasts .nm-toast__x { margin: -2px -6px -2px 4px; padding: 0; width: 24px; height: 24px; display: grid; place-items: center; flex: none; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; opacity: .8; }
+.nm-admin .nm-toasts .nm-toast__x:hover, .nm-admin .nm-toasts .nm-toast__x:focus-visible { opacity: 1; background: rgb(255 255 255 / .16); }
+.nm-admin .nm-toasts .nm-toast__x:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+@media ( prefers-reduced-motion: no-preference ) {
+	.nm-admin .nm-toast { animation: nm-toast-in .32s var(--nm-admin-ease) backwards; }
+	@keyframes nm-toast-in { from { opacity: 0; transform: translateY(16px) scale(.98); } }
+}
+
+/* Phones and narrow windows: the header wraps, each control sits under its label. */
+@media ( max-width: 782px ) {
+	.nm-admin .nm-admin-wrap { margin-top: 12px; padding: 0 4px; }
+	.nm-admin .nm-shead { flex-wrap: wrap; }
+	.nm-admin .nm-srow { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media ( prefers-reduced-motion: reduce ) {
+	.nm-admin .nm-switch__track, .nm-admin .nm-switch__track::after, .nm-admin .nm-pro-btn { transition: none; }
+}

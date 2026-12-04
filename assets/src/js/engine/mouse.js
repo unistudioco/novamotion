@@ -30,6 +30,7 @@
  */
 import { follower, set, whenMedia } from '../kit/index.js';
 import { parseModuleAttr } from './dsl.js';
+import { queryAll, eachSafely } from './dom.js';
 
 const registry = new Map();
 
@@ -95,7 +96,7 @@ function tilt( el, cfg, record ) {
     record.cleanup.push( () => f.revert() );
 
     // Depth layers drift twice the angle, the other way — Omnivo's tilt-inner.
-    const layers = cfg.tiltDepth ? Array.from( el.querySelectorAll( String( cfg.tiltDepth ) ) ) : [];
+    const layers = cfg.tiltDepth ? queryAll( el, String( cfg.tiltDepth ) ) : [];
     const lf     = layers.length ? follower( layers, [ 'x', 'y' ], { duration: speed, ease: 'power3.out' } ) : null;
     if ( lf ) record.cleanup.push( () => lf.revert() );
 
@@ -198,14 +199,22 @@ function build( el, cfg ) {
     // `transition: transform` would ease every frame a second time.
     el.style.transition = 'none';
 
-    if ( cfg.track ) track( el, cfg, record );
-    if ( cfg.tilt ) tilt( el, cfg, record );
-    if ( cfg.magnet ) magnet( el, cfg, record );
-
-    return () => {
+    const teardown = () => {
         record.cleanup.slice().reverse().forEach( ( fn ) => fn() );
         el.style.transition = '';
     };
+
+    // One effect that fails must not leave the others' listeners and styles behind.
+    try {
+        if ( cfg.track ) track( el, cfg, record );
+        if ( cfg.tilt ) tilt( el, cfg, record );
+        if ( cfg.magnet ) magnet( el, cfg, record );
+    } catch ( error ) {
+        teardown();
+        throw error;
+    }
+
+    return teardown;
 }
 
 export function init( root = document ) {
@@ -215,7 +224,7 @@ export function init( root = document ) {
     const nodes = Array.from( scope.querySelectorAll( '[data-nm-mouse]' ) );
     if ( root !== document && root.matches?.( '[data-nm-mouse]' ) ) nodes.unshift( root );
 
-    nodes.forEach( ( el ) => {
+    eachSafely( nodes, 'mouse', ( el ) => {
         if ( registry.has( el ) ) return;
 
         const cfg = parseModuleAttr( el.getAttribute( 'data-nm-mouse' ) );

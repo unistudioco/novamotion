@@ -9,7 +9,7 @@
  */
 
 const RESERVED = [ 'spec', 'element', 'children' ];
-const BASES = [ 'enum', 'number', 'int', 'bool', 'selector', 'text', 'color', 'slider', 'position', 'markers', 'off', 'json' ];
+const BASES = [ 'enum', 'number', 'int', 'bool', 'selector', 'text', 'color', 'slider', 'position', 'markers', 'off', 'json', 'effects', 'list' ];
 const extra = new Map();
 
 const config = () => window.novaMotion?.config?.spec || {};
@@ -42,16 +42,31 @@ export const field = ( path ) => fields().get( path ) || null;
  *
  * @param {string} path  Dotted words, not under spec / element / children.
  * @param {Object} def   { key, type, base?, default?, min?, max?, options?: [ { value, label } ], pro?, clean?( value, field ) }
+ *                       A `list` names its choices as `options: [ 'desktop', 'tablet' ]`, strings, at least one.
+ *                       They are kept the way PHP prints an enum's: [ { value, label } ].
+ *                       A `json` field with `store: 'array'` keeps its value in the setting as
+ *                       the array itself, not JSON text (a control that stores an array).
  * @return {boolean} Whether it was added.
  */
 export function register( path, def ) {
 	if ( 'string' !== typeof path || ! /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/.test( path ) || RESERVED.includes( path.split( '.' )[ 0 ] ) ) return false;
 	if ( ! def || 'string' !== typeof def.key || ! /^[a-z][a-z0-9_]{0,63}$/.test( def.key ) || 'string' !== typeof def.type ) return false;
 	const base = BASES.includes( def.type ) ? def.type : def.base;
-	if ( ! BASES.includes( base ) || 'position' === base ) return false;
+	if ( ! BASES.includes( base ) || [ 'position', 'effects' ].includes( base ) ) return false;
 	if ( fields().has( path ) && ! extra.has( path ) ) return false;
-	const d = undefined === def.default ? '' : def.default;
-	extra.set( path, Object.assign( { setting_default: d, on: 'yes' }, def, { path, base, default: '' === d ? null : d, pro: !! def.pro } ) );
+	let options = def.options;
+	let d = undefined === def.default ? '' : def.default;
+	if ( 'list' === base ) {
+		// Fields::checked(): a list has no control to read its choices from, so it names them.
+		if ( ! Array.isArray( options ) || ! options.length || options.some( ( o ) => 'string' !== typeof o || '' === o ) ) return false;
+		options = [ ...new Set( options ) ].map( ( value ) => ( { value, label: value } ) );
+		// Whatever the control calls its default, a list's is a list.
+		if ( ! Array.isArray( d ) ) d = [];
+	}
+	const own = Object.assign( { setting_default: d, on: 'yes' }, def, { path, base, default: '' === d ? null : d, pro: !! def.pro }, undefined === options ? {} : { options } );
+	// Fields::checked(): only a json field may keep its value as an array (`store: 'array'`).
+	if ( 'array' !== own.store || 'json' !== base ) delete own.store;
+	extra.set( path, own );
 	return true;
 }
 

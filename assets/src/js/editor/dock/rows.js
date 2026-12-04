@@ -4,9 +4,10 @@
  *
  * The dock only READS the engine's map (`_nmTimelineMap`): the bars are the
  * real times, loops cut short and all. A row's In bar, Loop bar and stagger
- * pieces are drawn here; whatever else a row carries (an Out bar, clips,
- * keyframes) is drawn by the part registered for it (registry.js), which
- * appends to the same lane.
+ * pieces are drawn here; whatever else a row carries (SVG Draw, draw-part.js;
+ * Pro's Out bar, clips, keyframes) is drawn by the part registered for it
+ * (registry.js), which appends to the same lane. A child with only an SVG
+ * Draw has a row with no In bar (`in: null` in the map).
  *
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
  * lines 820-1283 (drawRows and its helpers), 3226-3340 (markActive,
@@ -26,7 +27,7 @@ import { icon } from './icons.js';
 import { drawMarkers } from './markers.js';
 import { markPicked, pickedIds } from './picks.js';
 import { buildBand, drawRange } from './range.js';
-import { partList } from './registry.js';
+import { barFor, partEntries, partList } from './registry.js';
 import { hooks, lab, modeDef, nw, position, state, ui, x } from './state.js';
 import { el, fmt, round, trim } from './util.js';
 
@@ -252,19 +253,24 @@ function drawRows() {
 		const lane = el( 'div', 'nm-dock__lane' );
 		lane.style.width = width + 'px';
 
-		const inBar = el( 'div', 'nm-dock__bar nm-dock__bar--in' );
-		position( inBar, row.in[ 0 ], row.in[ 1 ] );
-		// Edge handles: the bar's length (what the free tools can change here).
-		if ( editable() ) {
-			inBar.appendChild( el( 'span', 'nm-dock__grip nm-dock__grip--start' ) );
-			inBar.appendChild( el( 'span', 'nm-dock__grip nm-dock__grip--end' ) );
-		}
-		inBar.dataset.part = 'in';
-		lane.appendChild( inBar );
-		barEase( inBar, id, 'in', container );
+		// A child with no In of its own (only an SVG Draw) has no In bar: its
+		// part's bar stands for it (span.js).
+		let inBar = null;
+		if ( row.in ) {
+			inBar = el( 'div', 'nm-dock__bar nm-dock__bar--in' );
+			position( inBar, row.in[ 0 ], row.in[ 1 ] );
+			// Edge handles: the bar's length (what the free tools can change here).
+			if ( editable() ) {
+				inBar.appendChild( el( 'span', 'nm-dock__grip nm-dock__grip--start' ) );
+				inBar.appendChild( el( 'span', 'nm-dock__grip nm-dock__grip--end' ) );
+			}
+			inBar.dataset.part = 'in';
+			lane.appendChild( inBar );
+			barEase( inBar, id, 'in', container );
 
-		// Staggered pieces: a waterfall inside the bar.
-		if ( row.pieces && row.pieces.n > 1 ) drawPieces( inBar, lane, row );
+			// Staggered pieces: a waterfall inside the bar.
+			if ( row.pieces && row.pieces.n > 1 ) drawPieces( inBar, lane, row );
+		}
 
 		if ( row.loop ) {
 			const endless = ! Number.isFinite( row.loop[ 1 ] );
@@ -285,7 +291,7 @@ function drawRows() {
 		const entry = { line: lineEl, row, container, in: inBar, lane };
 		ui.rows[ id ] = entry;
 
-		// More on the row: whatever NovaMotion Pro registered (an Out bar, clips).
+		// More on the row: whatever is registered (SVG Draw; Pro's Out bar, clips).
 		parts.forEach( ( part ) => {
 			try {
 				part.draw?.( lane, row, entry, { el, x, position, lab, fmt, round, state } );
@@ -296,6 +302,20 @@ function drawRows() {
 	} );
 
 	if ( map.repeat ) drawRoundEnd( map, width );
+
+	// A part's key that says `optional` is shown only while a row has its bar
+	// (the source does so for its keyframes key).
+	parts.forEach( ( part ) => {
+		if ( ! part.legend?.optional || ! ui.legend ) return;
+		const key = ui.legend.querySelector( '.nm-dock__legend-key--' + part.legend.key );
+		if ( key ) key.hidden = ! map.rows.some( ( r ) => {
+			try {
+				return !! part.span?.( r );
+			} catch ( e ) {
+				return false;
+			}
+		} );
+	} );
 
 	drawOverlaps();
 
@@ -328,9 +348,14 @@ export function markActive() {
 
 	const a = state.active;
 	const entry = a && ui.rows[ a.id ];
-	if ( ! entry ) return;
+	if ( entry ) {
+		// A part with several bars on a row marks the one pressed (its `data-key`).
+		const bar = ( a.key ? barFor( entry, a.part, a.key ) : null ) || entry.line.querySelector( '.nm-dock__bar--' + a.part );
+		bar?.classList.add( 'is-active' );
+	}
 
-	entry.line.querySelector( '.nm-dock__bar--' + a.part )?.classList.add( 'is-active' );
+	// The footer tells a part which of its bars is marked (`facts( entry, bar )`).
+	if ( ui.facts ) facts();
 }
 
 /**
@@ -392,11 +417,30 @@ export function facts() {
 		box.appendChild( span );
 	};
 
-	box.appendChild( el( 'span', '', { text: entranceOf( entry.container, row ) } ) );
-	part( __( 'In', 'novamotion' ), lab( row.in[ 0 ] ) + ' → ' + lab( row.in[ 1 ] ) );
-	const ease = setting( entry.container, 'nm_ease' ) || '';
-	box.appendChild( el( 'span', '', { text: '' === ease ? __( 'Default', 'novamotion' ) : optionLabel( entry.container, 'nm_ease', ease ) || ease } ) );
+	if ( row.in ) {
+		box.appendChild( el( 'span', '', { text: entranceOf( entry.container, row ) } ) );
+		part( __( 'In', 'novamotion' ), lab( row.in[ 0 ] ) + ' → ' + lab( row.in[ 1 ] ) );
+		const ease = setting( entry.container, 'nm_ease' ) || '';
+		box.appendChild( el( 'span', '', { text: '' === ease ? __( 'Default', 'novamotion' ) : optionLabel( entry.container, 'nm_ease', ease ) || ease } ) );
+	}
 	if ( row.loop ) part( __( 'Loop until', 'novamotion' ), Number.isFinite( row.loop[ 1 ] ) ? lab( row.loop[ 1 ] ) : __( 'forever', 'novamotion' ) );
+
+	// What the registered parts add (SVG Draw's span and easing).
+	const a = state.active;
+	partEntries().forEach( ( [ name, def ] ) => {
+		// The row's marked bar, when it is one of this part's.
+		const bar = a && a.id === entry.container.id && a.part === name ? barFor( entry, name, a.key ) : null;
+		let more = [];
+		try {
+			more = def.facts?.( entry, bar ) || [];
+		} catch ( e ) {
+			more = [];
+		}
+		more.forEach( ( item ) => {
+			if ( item?.label ) part( item.label, item.text );
+			else if ( item?.text ) box.appendChild( el( 'span', '', { text: item.text } ) );
+		} );
+	} );
 }
 
 /** The row an element is on, or null. */

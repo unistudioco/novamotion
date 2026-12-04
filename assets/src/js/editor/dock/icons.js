@@ -5,7 +5,8 @@
  *
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
  * lines 70-140. Only the icons the free dock draws (with the editing tools':
- * copy, paste, trash, add, flag, edit and the A-B drawing).
+ * copy, paste, trash, add, flag, edit and the A-B drawing), and the SVG
+ * Draw bar's scribble.
  */
 import { DRAWN } from './icons-drawn.js';
 import { el } from './util.js';
@@ -28,8 +29,9 @@ const STROKE = {
 	ease: '<path d="M2.5 13.5C7 13.5 6 2.5 13.5 2.5"/><path d="M2.5 2.5v11h11" stroke-opacity=".35"/>',
 };
 
-// The dock's own names for the drawn icons.
-const NAMED = { back: 'prev', next: 'next', loop: 'repeat', snap: 'snap', float: 'floating-panel', ab: 'ab' };
+// The dock's own names for the drawn icons. `scribble` marks an SVG Draw bar
+// (Phosphor's scribble, the panel's SVG Draw icon, D-57).
+const NAMED = { back: 'prev', next: 'next', loop: 'repeat', snap: 'snap', float: 'floating-panel', ab: 'ab', scribble: 'scribble' };
 
 function drawn( name, size ) {
 	const found = DRAWN[ NAMED[ name ] || name ];

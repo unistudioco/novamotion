@@ -31,7 +31,7 @@
  *   starts where it really is (the earlier engine's Sticky-below-a-track bug can't occur).
  * - **Layout positions, not painted ones.** A trigger is measured where layout
  *   puts it, ignoring transforms that an entrance may be playing at that moment.
- *   Except with `painted` (Scroll Animation): there the animation's own first
+ *   Except with `painted` (Scroll Keyframes): there the animation's own first
  *   pose is part of where the element is, so it is measured as painted with
  *   the animation at its start.
  * - **Scrub smoothing** is an exponential approach with time constant
@@ -318,7 +318,7 @@ class Scene {
         const subject = this.pin ? this.pin.el : this.trigger;
         if ( this.pin ) this.pin.release();
         // `painted`: measured as painted with the animation at its start (a
-        // Scroll Animation measuring the element it moves: its range begins
+        // Scroll Keyframes measuring the element it moves: its range begins
         // when the element, in its first pose, reaches the line).
         const anim = o.painted ? o.animation : null;
         const was = anim ? anim.currentTime : 0;
@@ -461,7 +461,7 @@ export function refreshScenes() {
     } );
     // With the page's height before and after: whether this refresh moved
     // anything below it (a pin taking or giving back its length).
-    document.dispatchEvent( new CustomEvent( 'nk:scenes-refreshed', {
+    document.dispatchEvent( new CustomEvent( 'nm:scenes-refreshed', {
         detail: { heightBefore, heightAfter: document.documentElement.scrollHeight },
     } ) );
 }

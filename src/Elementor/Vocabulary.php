@@ -328,9 +328,26 @@ final class Vocabulary {
 	 * Every property that moves the element rather than restyling it — what a
 	 * pin takes over.
 	 *
+	 * @api Used by NovaMotion Pro; keep the name and its meaning (a change is a breaking change, announced in the changelog).
+	 *
 	 * @var array<int, string>
 	 */
 	public const TRANSFORM = array( 'x', 'y', 'scale', 'rotation', 'rotationX', 'rotationY', 'skew' );
+
+	/**
+	 * Scroll Effects rows, and the motion property each one drives — what the
+	 * conflict rule ranks (see ScrollEffects and Conflicts).
+	 *
+	 * @var array<string, string>
+	 */
+	public const SCROLL_FX = array(
+		'y'     => 'y',
+		'x'     => 'x',
+		'fade'  => 'opacity',
+		'blur'  => 'filter',
+		'rot'   => 'rotation',
+		'scale' => 'scale',
+	);
 
 	/**
 	 * The filtered table, built once per request.
@@ -641,6 +658,8 @@ final class Vocabulary {
 	 *
 	 * @param string $x left | center | right | ''.
 	 * @param string $y top | center | bottom | ''.
+	 *
+	 * @api Used by NovaMotion Pro; keep the signature (a change is a breaking change, announced in the changelog).
 	 */
 	public static function origin( string $x, string $y ): string {
 		if ( ( '' === $x || 'center' === $x ) && ( '' === $y || 'center' === $y ) ) {
@@ -718,6 +737,8 @@ final class Vocabulary {
 	 * A number without float noise or a trailing ".0".
 	 *
 	 * @param float $value Number.
+	 *
+	 * @api Used by NovaMotion Pro; keep the signature (a change is a breaking change, announced in the changelog).
 	 */
 	public static function number( float $value ): string {
 		$text = rtrim( rtrim( number_format( round( $value, 4 ), 4, '.', '' ), '0' ), '.' );
@@ -764,8 +785,11 @@ final class Vocabulary {
 			'loops'        => $table['loops'],
 			'loopsFixed'   => $table['loopsFixed'],
 			'mouse'        => self::MOUSE,
+			'scrollFx'     => self::SCROLL_FX,
+			'scrollFxRows' => ScrollEffects::ROWS,
 			'transform'    => self::TRANSFORM,
 			'ease'         => $table['ease'],
+			'draw'         => Draw::export(),
 		);
 	}
 }

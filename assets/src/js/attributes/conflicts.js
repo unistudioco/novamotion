@@ -6,37 +6,104 @@
  *   pin (Sticky)
  *     › Mouse (Magnetic › Mouse Track › 3D Tilt)
  *     › Hover / Click
+ *     › Scroll Effects
  *     › Loop
  *     › Velocity Skew
  *
- * The Entrance plays first, so it only meets the pin. Keep in step with
+ * The Entrance plays first, so it only meets the pin and Scroll Effects (it
+ * skips just the property they hold, D-44). Keep in step with
  * Conflicts.php and EntranceTab::loop_props(); the tables come from PHP
  * (Vocabulary::export()).
  *
  * Extensions add their layers with `novaMotion.conflicts.register()` in the
  * editor's window, the JavaScript twin of the `novamotion_conflict_rules`
  * filter: a rule gets ( settings, resolved, isContainer ) and returns the
- * resolved rule, the same four keys.
+ * resolved rule, the same four keys. `novaMotion.conflicts.effectValues()` is
+ * the twin of `novamotion_effect_values`: a function gets the values of an
+ * Entrance or Hover/Click effect, ( values, layer, settings ), and returns
+ * them again, changed.
  */
 import { has, toText, trim } from './php.js';
 import { base, interaction, loop, props } from './vocabulary.js';
+import { props as scrollFxProps } from './scroll-effects.js';
 
-/** The values a Hover/Click moves the element to — Conflicts::interaction_values(). */
-export function interactionValues( vocab, s ) {
-	return { ...vocab.neutral, ...interaction( vocab, toText( s.nm_interaction_effect ?? 'grow' ) ) };
+const isObject = ( v ) => !! v && 'object' === typeof v;
+
+/**
+ * The values an effect starts from, after the extensions' functions — the
+ * second half of Conflicts::effect_values(). Each function gets the values so
+ * far; one that throws is skipped, so the values stay as they were.
+ *
+ * @param {Object}     values  The preset's values.
+ * @param {string}     layer   'entrance' or 'interaction'.
+ * @param {Object}     s       The element's display settings.
+ * @param {Function[]} [hooks] Extensions' functions, ( values, layer, settings ) => values.
+ * @return {Object}
+ */
+function effectValues( values, layer, s, hooks ) {
+	let filtered = values;
+
+	( Array.isArray( hooks ) ? hooks : [] ).forEach( ( fn ) => {
+		try {
+			filtered = fn( { ...filtered }, layer, s );
+		} catch ( error ) {
+			// eslint-disable-next-line no-console
+			console.error( 'NovaMotion: an effect values hook failed', error );
+		}
+	} );
+
+	return checkedValues( filtered, values );
 }
 
-/** The Entrance's starting values — Conflicts::entrance_values(). */
-export function entranceValues( vocab, s ) {
-	return base( vocab, toText( s.nm_effect ?? 'fade-up' ) );
+/**
+ * The filtered values, field by field: each is kept only when it is a
+ * vocabulary field of the right kind, else the preset's value stays —
+ * Conflicts::checked_values(). A number for opacity, positions, scale,
+ * rotations, skews and blur; text for clip and the two origins.
+ */
+function checkedValues( filtered, values ) {
+	if ( ! isObject( filtered ) ) return values;
+
+	const checked = {};
+
+	Object.keys( values ).forEach( ( field ) => {
+		const value = has( filtered, field ) ? filtered[ field ] : null;
+		const fits = 'string' === typeof values[ field ] ? 'string' === typeof value : 'number' === typeof value && Number.isFinite( value );
+		checked[ field ] = fits ? value : values[ field ];
+	} );
+
+	return checked;
+}
+
+/**
+ * The values a Hover/Click moves the element to — Conflicts::interaction_values().
+ *
+ * @param {Object}     vocab   Vocabulary::export().
+ * @param {Object}     s       The element's display settings.
+ * @param {Function[]} [hooks] Extensions' effect values functions.
+ */
+export function interactionValues( vocab, s, hooks = [] ) {
+	const own = { ...vocab.neutral, ...interaction( vocab, toText( s.nm_interaction_effect ?? 'grow' ) ) };
+	return effectValues( own, 'interaction', s, hooks );
+}
+
+/**
+ * The Entrance's starting values — Conflicts::entrance_values().
+ *
+ * @param {Object}     vocab   Vocabulary::export().
+ * @param {Object}     s       The element's display settings.
+ * @param {Function[]} [hooks] Extensions' effect values functions.
+ */
+export function entranceValues( vocab, s, hooks = [] ) {
+	return effectValues( base( vocab, toText( s.nm_effect ?? 'fade-up' ) ), 'entrance', s, hooks );
 }
 
 /** What the Entrance drives on the element itself — Conflicts::entrance_props(). */
-export function entranceProps( vocab, s ) {
+export function entranceProps( vocab, s, hooks = [] ) {
 	if ( 'reveal' !== toText( s.nm_type ?? '' ) ) return [];
 	if ( 'stage' === ( s.nm_starts ?? 'view' ) || 'none' === ( s.nm_effect ?? '' ) ) return [];
 	if ( '' !== trim( s.nm_selector ?? '' ) || 'yes' === ( s.nm_stagger ?? '' ) ) return [];
-	return props( vocab, entranceValues( vocab, s ) );
+	return props( vocab, entranceValues( vocab, s, hooks ) );
 }
 
 /** The loop it plays, or '' — EntranceTab::loop_type(). */
@@ -58,8 +125,6 @@ export function loopProps( vocab, s ) {
 	return loop( vocab, key ) || [];
 }
 
-const isObject = ( v ) => !! v && 'object' === typeof v;
-
 /** The filtered rule, each part kept only with the right type — Conflicts::checked(). */
 function checked( filtered, own ) {
 	const f = isObject( filtered ) ? filtered : {};
@@ -78,9 +143,10 @@ function checked( filtered, own ) {
  * @param {Object}     s           The element's display settings.
  * @param {boolean}    isContainer Whether it is a Container.
  * @param {Function[]} [rules]     Extensions' rules, ( settings, resolved, isContainer ) => resolved.
+ * @param {Function[]} [effects]   Extensions' effect values functions, ( values, layer, settings ) => values.
  * @return {{ pin: string, off: Object, skip: Object, blocked: Object }}
  */
-export function resolve( vocab, s, isContainer, rules = [] ) {
+export function resolve( vocab, s, isContainer, rules = [], effects = [] ) {
 	const off = {};
 	const skip = {};
 	const owner = {};
@@ -103,19 +169,31 @@ export function resolve( vocab, s, isContainer, rules = [] ) {
 	} );
 
 	if ( '' !== toText( s.nm_interaction ?? '' ) && '' === trim( s.nm_interaction_selector ?? '' ) ) {
-		take( 'interaction', props( vocab, interactionValues( vocab, s ) ) );
+		take( 'interaction', props( vocab, interactionValues( vocab, s, effects ) ) );
 	}
+
+	// Scroll Effects: below Hover / Click, above Loop.
+	const scrollFx = scrollFxProps( vocab, s );
+	if ( scrollFx.length ) take( 'scroll_fx', scrollFx );
 
 	const looped = loopProps( vocab, s );
 	if ( looped.length ) take( 'loop', looped );
 
-	const entrance = entranceProps( vocab, s );
+	// The Entrance only meets the pin and Scroll Effects: it skips what they
+	// hold. A property Scroll Effects lost to a higher layer is not theirs.
+	const entrance = entranceProps( vocab, s, effects );
+	let moved = [];
 
 	if ( '' !== pin ) {
 		const transform = Object.values( vocab.transform );
-		const moved = entrance.filter( ( p ) => transform.includes( p ) );
-		if ( moved.length ) skip.entrance = moved;
+		moved = entrance.filter( ( p ) => transform.includes( p ) );
 	}
+
+	const lostFx = skip.scroll_fx || [];
+	const held = scrollFx.filter( ( p ) => ! lostFx.includes( p ) );
+	moved = moved.concat( entrance.filter( ( p ) => held.includes( p ) ) );
+
+	if ( moved.length ) skip.entrance = moved.filter( ( p, i ) => moved.indexOf( p ) === i );
 
 	const blocked = { ...owner };
 	entrance.forEach( ( p ) => {

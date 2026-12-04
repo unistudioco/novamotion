@@ -10,9 +10,11 @@ declare( strict_types = 1 );
 
 namespace NovaMotion\Elementor;
 
+use NovaMotion\Admin\ProLink;
 use NovaMotion\Spec;
 use NovaMotion\Support\Assets;
 use NovaMotion\Support\Easing;
+use NovaMotion\Support\Json;
 use NovaMotion\Support\Translations;
 
 defined( 'ABSPATH' ) || exit;
@@ -38,7 +40,7 @@ defined( 'ABSPATH' ) || exit;
  *
  * Ported from ns-framework src/Modules/Elementor/Motion/
  * EditorAssets.php (@62ac893): the panel's part and print_preview_vocabulary().
- * The Timeline dock (its own task), Scroll Animation's recipes, clips,
+ * The Timeline dock (its own task), Scroll Keyframes' recipes, clips,
  * keyframes and the keyframe route are not in it (NovaMotion Pro's). The
  * conflicts explainer's words are translated in JavaScript, not printed.
  */
@@ -53,12 +55,6 @@ final class EditorAssets {
 	 * The canvas script's handle.
 	 */
 	public const CANVAS = 'novamotion-canvas';
-
-	/**
-	 * Where NovaMotion Pro is described (D-30). The panel's few Pro teasers
-	 * link here (D-42).
-	 */
-	private const PRO_URL = 'https://novamotion.unistudio.co/pro/';
 
 	/**
 	 * Whether the handle is registered.
@@ -112,7 +108,7 @@ final class EditorAssets {
 		wp_set_script_translations( self::HANDLE, 'novamotion', NOVAMOTION_PATH . 'languages' );
 		wp_add_inline_script(
 			self::HANDLE,
-			'window.novaMotion=Object.assign(window.novaMotion||{},{config:' . self::config_json() . '});',
+			'window.novaMotion=Object.assign(window.novaMotion||{},{config:' . Json::object_for_script( self::config() ) . '});',
 			'before'
 		);
 	}
@@ -131,11 +127,9 @@ final class EditorAssets {
 		Assets::register( 'canvas', array( Assets::FRONTEND ) );
 		wp_enqueue_script( self::CANVAS );
 
-		$json = wp_json_encode( (object) self::canvas_config(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES );
-
 		wp_add_inline_script(
 			self::CANVAS,
-			'window.novaMotion=window.novaMotion||{};window.novaMotion.config=Object.assign(window.novaMotion.config||{},{canvas:' . ( is_string( $json ) ? $json : '{}' ) . '});',
+			'window.novaMotion=window.novaMotion||{};window.novaMotion.config=Object.assign(window.novaMotion.config||{},{canvas:' . Json::object_for_script( self::canvas_config() ) . '});',
 			'before'
 		);
 	}
@@ -168,11 +162,12 @@ final class EditorAssets {
 			'easings' => Easing::CURVES,
 			// The Motion Spec's table and vocabulary: novaMotion.spec (assets/src/js/spec/).
 			'spec'    => Spec::describe(),
-			// NovaMotion Pro, shown sparingly at the end of the Add list
-			// (assets/src/js/editor/pro-teasers.js holds their words).
+			// NovaMotion Pro, shown sparingly inside the panel (D-42, D-52): the
+			// address is the one the settings screen uses (ProLink::url(), empty
+			// when it is hidden), the teasers are listed below.
 			'pro'     => array(
-				'url'     => self::PRO_URL,
-				'teasers' => array( 'ai', 'customize', 'keyframes' ),
+				'url'     => ProLink::url(),
+				'teasers' => self::pro_teasers(),
 			),
 		);
 
@@ -180,11 +175,135 @@ final class EditorAssets {
 		 * Data for the Motion panel: `window.novaMotion.config` in the editor.
 		 *
 		 * NovaMotion Pro adds what its panel parts need here, and empties
-		 * `pro.teasers` (the Add list's "Pro" entries) while it is active.
+		 * `pro.teasers` (the dimmed "Pro" entries of the Add list) while it is
+		 * active.
 		 *
 		 * @param array<string, mixed> $config The config.
 		 */
 		return self::array_or( apply_filters( 'novamotion_editor_config', $config ), $config );
+	}
+
+	/**
+	 * The Pro features the panel shows, dimmed with the Pro crown (D-42, D-52, D-59),
+	 * and the single place that lists them.
+	 *
+	 * Each is { id, label, icon, group, summary, soon? }: `group` is the Add list
+	 * category it sits in (`appear`, `sequence`, `interaction`, `scroll`, or ''
+	 * for the top of the list); `icon` names one of the panel's own icons;
+	 * `summary` is the one line shown when the entry is pressed. `soon` marks a
+	 * feature that is not in NovaMotion Pro yet: its row says "Soon" where the
+	 * others show the crown, and its line is in the future tense, so nothing
+	 * reads as available that is not. Nothing here is a control: pressed, an
+	 * entry shows its line and a link, never a popup, never on its own.
+	 *
+	 * When NovaMotion Pro registers an effect kind with the same id as an entry
+	 * (`novaMotion.panel.registerEffectKind`), the real one replaces the entry;
+	 * with Pro active the whole list is empty (`novamotion_editor_config`).
+	 *
+	 * @return array<int, array<string, string|bool>>
+	 */
+	private static function pro_teasers(): array {
+		return array(
+			array(
+				'id'      => 'ai',
+				'label'   => __( 'Create with AI', 'novamotion' ),
+				'icon'    => 'sparkle',
+				'group'   => '',
+				'summary' => __( 'Coming to NovaMotion Pro: describe the motion you want, and the assistant builds it on the page, ready to adjust.', 'novamotion' ),
+				'soon'    => true,
+			),
+			array(
+				'id'      => 'custom',
+				'label'   => __( 'Custom', 'novamotion' ),
+				'icon'    => 'faders-horizontal',
+				'group'   => 'appear',
+				'summary' => __( 'Customize an effect: tune where it comes from — distance, scale, rotation, blur and clip — beyond the presets.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'leave',
+				'label'   => __( 'Leave', 'novamotion' ),
+				'icon'    => 'arrow-fat-lines-down',
+				'group'   => 'appear',
+				'summary' => __( 'Animation Out: play an effect as the element leaves, with its own duration, delay and easing.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'motionpath',
+				'label'   => __( 'Motion Path', 'novamotion' ),
+				'icon'    => 'motion-path',
+				'group'   => 'appear',
+				'summary' => __( 'Send an element along a path, in step with the timeline or the scroll.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'morph',
+				'label'   => __( 'Morph', 'novamotion' ),
+				'icon'    => 'bounding-box',
+				'group'   => 'appear',
+				'summary' => __( 'Morph one shape into another, point by point.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'keyframes',
+				'label'   => __( 'Keyframes', 'novamotion' ),
+				'icon'    => 'diamonds-four',
+				'group'   => 'sequence',
+				'summary' => __( 'Move an element through keyframes on the Timeline, with a track per property and curves you draw.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'cursor',
+				'label'   => __( 'Cursor Effects', 'novamotion' ),
+				'icon'    => 'cursor-click',
+				'group'   => 'interaction',
+				'summary' => __( 'Change the cursor over this element, or show a label or media preview that follows it.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'scrollkeys',
+				'label'   => __( 'Scroll Keyframes', 'novamotion' ),
+				'icon'    => 'arrows-out-line-vertical',
+				'group'   => 'scroll',
+				'summary' => __( 'Animate any property across the scroll with keyframes and curves, scrubbed by the scrollbar.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'scrolldraw',
+				'label'   => __( 'Scroll Draw', 'novamotion' ),
+				'icon'    => 'escalator-down',
+				'group'   => 'scroll',
+				'summary' => __( 'Draw an SVG outline as the page scrolls, stroke by stroke.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'scrollpin',
+				'label'   => __( 'Scroll Pin', 'novamotion' ),
+				'icon'    => 'map-pin-simple-line',
+				'group'   => 'scroll',
+				'summary' => __( 'Pin an element while the page scrolls and play scenes over the pinned stretch.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'hscroll',
+				'label'   => __( 'Horizontal Track', 'novamotion' ),
+				'icon'    => 'horizontal-track',
+				'group'   => 'scroll',
+				'summary' => __( 'Pin a container and slide its row sideways while the page scrolls down.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'textscroll',
+				'label'   => __( 'Text on Scroll', 'novamotion' ),
+				'icon'    => 'scroll-text',
+				'group'   => 'scroll',
+				'summary' => __( 'Each word of a heading or paragraph reaches its colour as you scroll past it.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'distort',
+				'label'   => __( 'Image Distortion', 'novamotion' ),
+				'icon'    => 'panorama',
+				'group'   => 'scroll',
+				'summary' => __( 'Distort an image with the speed of the scroll, and let it settle when the page stops.', 'novamotion' ),
+			),
+			array(
+				'id'      => 'pagebg',
+				'label'   => __( 'Page Background', 'novamotion' ),
+				'icon'    => 'paint-bucket',
+				'group'   => 'scroll',
+				'summary' => __( 'Fade the page background to a colour while this container fills the screen, and back as it leaves.', 'novamotion' ),
+			),
+		);
 	}
 
 	/**
@@ -196,14 +315,5 @@ final class EditorAssets {
 	 */
 	private static function array_or( mixed $filtered, array $fallback ): array {
 		return is_array( $filtered ) ? $filtered : $fallback;
-	}
-
-	/**
-	 * The config as a JSON object.
-	 */
-	private static function config_json(): string {
-		$json = wp_json_encode( (object) self::config(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES );
-
-		return is_string( $json ) ? $json : '{}';
 	}
 }

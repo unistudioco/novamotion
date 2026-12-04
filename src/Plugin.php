@@ -62,6 +62,13 @@ final class Plugin {
 		Elementor\Module::register();
 		Spec::register();
 		Site\SiteMotion::register();
+		Rest\SettingsController::register();
+
+		if ( is_admin() ) {
+			Admin\Menu::register();
+			Admin\SettingsPage::register();
+			Admin\ProLink::register();
+		}
 
 		/**
 		 * NovaMotion is booted and Elementor is loaded. NovaMotion Pro and other

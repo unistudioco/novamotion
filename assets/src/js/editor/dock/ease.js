@@ -1,7 +1,8 @@
 /**
  * Easing on a bar: a small curve at the end of an In bar, and a picker with
  * every named easing drawn as its curve. The choice is written to the same
- * setting the Motion panel shows (Animation In's Easing, `nm_ease`).
+ * setting the Motion panel shows (Animation In's Easing, `nm_ease`; an SVG
+ * Draw bar's, `nm_draw_ease`, through its part).
  *
  * The curves are drawn from the table PHP prints (`config.easings`, the one
  * the frontend plays) by the panel's curves.js — drawing only; editing a
@@ -12,8 +13,9 @@
  * openEasing), the In bar only. The curves come from curves.js `sample`
  * rather than the source's tracks-model.js (a Pro file there).
  *
- * `registerPart( name, { ease( entry ) } )` lets another bar (Animation Out)
- * answer { current, set( value ), title, defaults } and open the same picker.
+ * `registerPart( name, { ease( entry ) } )` lets another bar (SVG Draw; Pro's
+ * Animation Out) answer { current, set( value ), title, defaults, key } and
+ * open the same picker, offering the choices of control `key`.
  */
 import { __ } from '../../lib/i18n.js';
 import { controlsOf, optionLabel, optionsOf } from '../elementor.js';
@@ -30,7 +32,7 @@ function defaultEase( container ) {
 	return table[ setting( container, 'nm_effect' ) || 'fade-up' ] || 'smooth';
 }
 
-const easeName = ( container, value ) => ( '' === value ? __( 'Default', 'novamotion' ) : optionLabel( container, 'nm_ease', value ) || value );
+const easeName = ( container, value, key = 'nm_ease' ) => ( '' === value ? __( 'Default', 'novamotion' ) : optionLabel( container, key, value ) || value );
 
 /** An easing as an SVG polyline at picker size (44 × 30). */
 function curveSvg( css ) {
@@ -45,35 +47,47 @@ function miniCurve( css ) {
 	return '<svg aria-hidden="true" width="11" height="11" viewBox="0 0 10 10"><polyline points="' + pts.join( ' ' ) + '" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 }
 
-/** What the easing of a bar is now, and how to change it. */
-function easingOf( entry, part ) {
+/**
+ * What the easing of a bar is now, and how to change it: { current, set,
+ * title, defaults, key } (`key`: the control whose choices are offered).
+ */
+function easingOf( entry, part, bar = null ) {
 	const c = entry.container;
-	if ( 'in' !== part ) return partOf( part )?.ease?.( entry ) || null;
+	if ( 'in' !== part ) {
+		const own = partOf( part )?.ease?.( entry, bar ) || null;
+		return own ? { key: 'nm_ease', ...own } : null;
+	}
 	return {
 		current: setting( c, 'nm_ease' ) || '',
 		set: ( value ) => write( c, { nm_ease: value } ),
 		title: __( 'Animation In', 'novamotion' ),
 		defaults: true,
+		key: 'nm_ease',
 	};
 }
 
+/** Whether a bar's easing can be picked: the In's, and a part's that says how. */
+export const hasEasing = ( part ) => 'in' === part || 'function' === typeof partOf( part )?.ease;
+
 /**
- * An In bar's easing as a small curve at its end: one click opens the
- * picker. Only where the bar has room.
+ * An In (or Draw) bar's easing as a small curve at its end: one click opens
+ * the picker. Only where the bar has room.
  *
  * @param {HTMLElement} bar
  * @param {string}      id   The element's id.
- * @param {string}      part 'in'
+ * @param {string}      part 'in', or a registered part with `ease`
  * @param {Object}      container
  */
 export function barEase( bar, id, part, container ) {
 	if ( parseFloat( bar.style.width ) < 64 ) return;
+	const ease = easingOf( { container, row: ui.rows[ id ]?.row || null }, part, bar );
+	if ( ! ease ) return;
 
-	const value = setting( container, 'nm_ease' ) || '';
+	const value = ease.current;
 	const chip = el( 'button', 'nm-dock__bar-ease', {
 		type: 'button',
-		title: __( 'Easing', 'novamotion' ) + ' · ' + easeName( container, value ),
-		'aria-label': __( 'Easing', 'novamotion' ) + ' · ' + easeName( container, value ),
+		title: __( 'Easing', 'novamotion' ) + ' · ' + easeName( container, value, ease.key ),
+		'aria-label': __( 'Easing', 'novamotion' ) + ' · ' + easeName( container, value, ease.key ),
 	} );
 	chip.innerHTML = miniCurve( cssOf( value, defaultEase( container ) ) );
 	[ 'pointerdown', 'dblclick' ].forEach( ( type ) => {
@@ -84,7 +98,7 @@ export function barEase( bar, id, part, container ) {
 		const entry = ui.rows[ id ];
 		if ( ! entry ) return;
 		const box = chip.getBoundingClientRect();
-		openEasing( box.left + box.width / 2, box.top, entry, part );
+		openEasing( box.left + box.width / 2, box.top, entry, part, bar );
 	} );
 	bar.appendChild( chip );
 	bar.classList.add( 'has-ease' );
@@ -97,17 +111,18 @@ export function barEase( bar, id, part, container ) {
  * @param {number} clientY
  * @param {Object} entry   { line, row, container }
  * @param {string} part
+ * @param {HTMLElement|null} [bar] The bar it is for (a part with several bars on a row).
  */
-export function openEasing( clientX, clientY, entry, part ) {
+export function openEasing( clientX, clientY, entry, part, bar = null ) {
 	closeMenu();
-	const ease = easingOf( entry, part );
+	const ease = easingOf( entry, part, bar );
 	if ( ! ease ) return;
 
 	const node = el( 'div', 'nm-dock-menu nm-dock-ease', { role: 'dialog', 'aria-label': __( 'Easing', 'novamotion' ) } );
 	node.appendChild( el( 'div', 'nm-dock-menu__title', { text: __( 'Easing', 'novamotion' ) + ' · ' + ease.title } ) );
 
 	const grid = el( 'div', 'nm-dock-ease__grid' );
-	const choices = optionsOf( controlsOf( entry.container ).nm_ease ).filter( ( [ value ] ) => ( '' === value ? ease.defaults : true ) );
+	const choices = optionsOf( controlsOf( entry.container )[ ease.key ] ).filter( ( [ value ] ) => ( '' === value ? ease.defaults : true ) );
 	choices.forEach( ( [ value, label ] ) => {
 		const b = el( 'button', 'nm-dock-ease__item' + ( value === ease.current ? ' is-current' : '' ), { type: 'button', title: label } );
 		b.innerHTML = curveSvg( cssOf( value, defaultEase( entry.container ) ) );

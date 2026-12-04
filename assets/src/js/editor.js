@@ -8,11 +8,15 @@
  *   novaMotion.config     the editor config from PHP (novamotion_editor_config)
  *   novaMotion.panel      the Motion panel's extension points (editor/registry.js)
  *   novaMotion.editor     the panel's way into Elementor: selected, get, write,
- *                         writeMany, controlsOf, visible, timelineOf, replay
+ *                         writeMany, controlsOf, visible, timelineOf, replay,
+ *                         optionsOf( container, name ) (a select's choices as
+ *                         [ value, label ] pairs, its groups flattened) and
+ *                         optionLabel( container, name, value ) ('' for none)
  *   novaMotion.clipboard  copy / paste / remove effects: has, copy, paste,
  *                         reset, targets, typeHasMotion
  *   novaMotion.conflicts  the conflicts explainer's extension points:
- *                         register, warn, inUse, label, rules, explain
+ *                         register, effectValues, warn, inUse, label, rules,
+ *                         effectValueHooks, explain
  *                         (editor/conflicts.js)
  *   novaMotion.dock       the Timeline dock: open, close, refresh, play and
  *                         seek, and its extension points registerPart,
@@ -41,7 +45,7 @@ import { watchSummary } from './editor/summary.js';
 import { clipboardApi, hookLinkSync } from './editor/copy-paste.js';
 import { conflictsApi, startConflicts } from './editor/conflicts.js';
 import { dockApi, startDock } from './editor/dock/index.js';
-import { controlsOf, get, replay, selected, timelineOf, visible, write, writeMany } from './editor/elementor.js';
+import { controlOptions, controlsOf, get, optionLabel, replay, selected, timelineOf, visible, write, writeMany } from './editor/elementor.js';
 import { preview, specApi } from './spec/index.js';
 
 registerFreeKinds();
@@ -54,7 +58,7 @@ window.novaMotion = Object.assign( existing, {
 	version: existing.config?.version || '',
 	config: existing.config || {},
 	panel: api( ui ),
-	editor: { selected, get, write, writeMany, controlsOf, visible, timelineOf, replay },
+	editor: { selected, get, write, writeMany, controlsOf, visible, timelineOf, replay, optionsOf: controlOptions, optionLabel },
 	clipboard: clipboardApi,
 	conflicts: conflictsApi,
 	dock: dockApi,

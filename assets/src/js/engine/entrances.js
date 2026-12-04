@@ -21,7 +21,7 @@
  */
 import { scene, splitText, set, to, whenMedia, whenIntro, introPending } from '../kit/index.js';
 import { parseMotionAttr } from './dsl.js';
-import { queryScoped, resolveTarget, killTransition, splitTarget } from './dom.js';
+import { queryScoped, resolveTarget, killTransition, splitTarget, queryOne, eachSafely } from './dom.js';
 import { entranceParams, clearPose, handBackNone } from './props.js';
 import { createPlayer } from './player.js';
 
@@ -35,10 +35,20 @@ const clearClip = ( targets ) => ( Array.isArray( targets ) ? targets : [ target
  * @return {() => void} Teardown: puts the element back as it was.
  */
 function build( child, config, isSplit ) {
-    const player = createPlayer();
+    const player = createPlayer( { settles: true } );
     let dead = false;
     let split = null;
     let sc = null;
+
+    const teardown = () => {
+        dead = true;
+        sc?.kill();
+        player.animation?.revert();
+        split?.release();
+        child.style.removeProperty( 'visibility' );
+        delete child._nmSplit;
+        delete child._nmEntrance;
+    };
 
     const make = ( targets ) => {
         killTransition( targets );
@@ -51,58 +61,77 @@ function build( child, config, isSplit ) {
         return to( targets, params ); // paused; its start pose is on the element now
     };
 
-    if ( isSplit ) {
-        let type = config.splitType || config.type;
-        if ( 'split' === type || ! type ) type = 'words,lines';
-        // The text element itself, not the widget wrapper (see splitTarget).
-        split = splitText( splitTarget( child ), { type, mask: config.mask } );
-        child._nmSplit = split;
-        split.effect( ( pieces ) => {
-            const anim = make( pieces );
-            player.attach( anim );
-            child.style.removeProperty( 'visibility' );
-            // Before the next re-split reverts it: remember where it was.
-            return () => {
-                player.snapshot();
-                anim.revert();
+    // An entrance that fails part way must not leave the element in its start
+    // pose (or hidden): put it back, then let the caller report it.
+    try {
+        if ( isSplit ) {
+            let type = config.splitType || config.type;
+            if ( 'split' === type || ! type ) type = 'words,lines';
+            // The text element itself, not the widget wrapper (see splitTarget).
+            split = splitText( splitTarget( child ), { type, mask: config.mask } );
+            child._nmSplit = split;
+            split.effect( ( pieces ) => {
+                const anim = make( pieces );
+                player.attach( anim );
+                child.style.removeProperty( 'visibility' );
+                // Before the next re-split reverts it: remember where it was.
+                return () => {
+                    player.snapshot();
+                    anim.revert();
+                };
+            } );
+            // Fonts still loading: the split (and the start pose) come a moment
+            // later. Keep the text out of sight until then, never shown unposed.
+            if ( ! player.animation ) child.style.visibility = 'hidden';
+        } else {
+            player.attach( make( resolveTarget( child, config, false ) ) );
+        }
+
+        child._nmEntrance = player;
+
+        if ( config.scroll ) {
+            const options = {
+                trigger: config.trigger ? queryOne( document, config.trigger ) || child : child,
+                start: config.start ?? 'top 85%',
+                end: config.end,
+                scrub: config.scrub,
+                pin: config.pin,
+                actions: config.toggleActions ?? 'play none none none',
+                animation: player,
             };
-        } );
-        // Fonts still loading: the split (and the start pose) come a moment
-        // later. Keep the text out of sight until then, never shown unposed.
-        if ( ! player.animation ) child.style.visibility = 'hidden';
-    } else {
-        player.attach( make( resolveTarget( child, config, false ) ) );
+            if ( ! config.scrub && introPending() ) whenIntro().then( () => { if ( ! dead ) sc = scene( options ); } );
+            else sc = scene( options );
+        } else if ( config.intro ) {
+            whenIntro().then( () => { if ( ! dead ) player.play(); } );
+        } else {
+            player.play();
+        }
+    } catch ( error ) {
+        teardown();
+        throw error;
     }
 
-    child._nmEntrance = player;
+    return teardown;
+}
 
-    if ( config.scroll ) {
-        const options = {
-            trigger: config.trigger ? document.querySelector( config.trigger ) || child : child,
-            start: config.start ?? 'top 85%',
-            end: config.end,
-            scrub: config.scrub,
-            pin: config.pin,
-            actions: config.toggleActions ?? 'play none none none',
-            animation: player,
-        };
-        if ( ! config.scrub && introPending() ) whenIntro().then( () => { if ( ! dead ) sc = scene( options ); } );
-        else sc = scene( options );
-    } else if ( config.intro ) {
-        whenIntro().then( () => { if ( ! dead ) player.play(); } );
-    } else {
-        player.play();
+/**
+ * Scroll Effects (engine/scroll-effects.js) write `data-nm-scroll` too, but
+ * they move the element alone and leave its entrance to play (PHP already
+ * leaves out the properties they own, D-44). Their value starts with a row
+ * name; a scroll animation of an extension (a scene that builds its own
+ * children, keyframes) does not.
+ */
+const SCROLL_EFFECTS_VALUE = /^\s*(?:y|x|fade|blur|rot|scale|relative)\s*:/;
+
+/** Whether an extension's scroll animation (not a Scroll Effect) holds the element. */
+function inScrollScene( el ) {
+    for ( let node = el; node; node = node.parentElement ) {
+        if ( node.hasAttribute( 'data-nm-scroll' ) ) {
+            const value = node.getAttribute( 'data-nm-scroll' ) || '';
+            if ( ! SCROLL_EFFECTS_VALUE.test( value ) || /keyframes/.test( value ) ) return true;
+        }
     }
-
-    return () => {
-        dead = true;
-        sc?.kill();
-        player.animation?.revert();
-        split?.release();
-        child.style.removeProperty( 'visibility' );
-        delete child._nmSplit;
-        delete child._nmEntrance;
-    };
+    return false;
 }
 
 /**
@@ -112,8 +141,8 @@ function build( child, config, isSplit ) {
  * @param {Document|Element} [root]
  */
 export function initEntrances( root = document ) {
-    queryScoped( root, ENTRANCE_SELECTOR ).forEach( ( child ) => {
-        if ( child.closest( '[data-nm-scroll]' ) || child.closest( '[data-nm-timeline]' ) ) return;
+    eachSafely( queryScoped( root, ENTRANCE_SELECTOR ), 'entrance', ( child ) => {
+        if ( inScrollScene( child ) || child.closest( '[data-nm-timeline]' ) ) return;
         if ( child._nmEntranceStop ) return; // already running: never stack
 
         const isSplit = child.hasAttribute( 'data-nm-split' );
@@ -121,6 +150,10 @@ export function initEntrances( root = document ) {
         child._nmEntranceStop = config.media
             ? whenMedia( String( config.media ), () => build( child, config, isSplit ) )
             : build( child, config, isSplit );
+    }, ( child ) => {
+        // Whatever build() could not undo (a throw before it began).
+        clearPose( child );
+        child.style.removeProperty( 'visibility' );
     } );
 }
 

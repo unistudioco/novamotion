@@ -39,6 +39,27 @@ export function btn( name, label, attrs = '', cls = '' ) {
 	return `<button type="button" class="nm-panel__btn ${ cls }" ${ named } ${ attrs }>${ icon( name ) }</button>`;
 }
 
+/**
+ * The Pro marker (D-59): a small gradient crown, drawn by CSS (.nm-panel__pro)
+ * and named "Pro" for assistive technology and for the panel's tip. Text is
+ * never part of it.
+ */
+export const PRO_MARK = () => {
+	const name = t( __( 'Pro', 'novamotion' ) );
+	return `<span class="nm-panel__pro" role="img" aria-label="${ name }" title="${ name }"></span>`;
+};
+
+/**
+ * The "Soon" marker, for the one Pro entry that does not exist yet: quiet
+ * text where the others show the crown, named "Coming soon to NovaMotion Pro"
+ * for assistive technology and for the panel's tip (the visible word is part
+ * of that name).
+ */
+export const SOON_MARK = () => {
+	const name = t( __( 'Coming soon to NovaMotion Pro', 'novamotion' ) );
+	return `<span class="nm-panel__soon" role="img" aria-label="${ name }" title="${ name }">${ t( __( 'Soon', 'novamotion' ) ) }</span>`;
+};
+
 export const CARET = '<svg class="nm-panel__caret" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 /**
@@ -68,7 +89,7 @@ export function FIELD() {
 	<template x-if="( r.type === 'select' && ! r.anim ) || r.type === 'ease'">
 		<div class="nm-panel__ctl">
 			${ SELECT( 'r.options', 'r.value', 'set( r, v )', 'r.label' ) }
-			<template x-if="r.type === 'ease'">${ btn( 'path', t( __( 'See the curve', 'novamotion' ) ), '@click="openEase( r.name )"', 'nm-panel__btn--box' ) }</template>
+			<template x-if="r.type === 'ease'">${ btn( 'wave-sine', t( __( 'See the curve', 'novamotion' ) ), '@click="openEase( r.name )"', 'nm-panel__btn--box' ) }</template>
 		</div>
 	</template>
 	<template x-if="r.type === 'choose'">

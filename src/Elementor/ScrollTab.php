@@ -16,7 +16,7 @@ defined( 'ABSPATH' ) || exit;
 /**
  * What an element does as the page scrolls.
  *
- * Sticky pins it; the Scroll Speed group reacts to how fast the page moves
+ * Scroll Effects move it with the scroll (ScrollEffects); Sticky pins it; the Scroll Speed group reacts to how fast the page moves
  * (Velocity Skew leans it with the scroll).
  *
  * Everything here runs on the frontend and in Preview only: in the canvas a
@@ -26,7 +26,7 @@ defined( 'ABSPATH' ) || exit;
  * Module after these controls) and write their attributes through
  * `novamotion_resolve`.
  *
- * Writes `data-nm-sticky` (engine/sticky.js) and `data-nm-velocity-skew`
+ * Writes `data-nm-scroll` (Scroll Effects), `data-nm-sticky` (engine/sticky.js) and `data-nm-velocity-skew`
  * (engine/velocity.js).
  */
 final class ScrollTab {
@@ -43,12 +43,14 @@ final class ScrollTab {
 			array(
 				'type'            => Controls_Manager::RAW_HTML,
 				'raw'             => esc_html__(
-					'Everything in this tab plays on the frontend and in Preview, so content stays visible and editable while you build.',
+					'Everything in this tab plays on the frontend and in Preview, so content stays visible and editable while you build. Scroll Effects also play in the canvas when the element\'s Live Preview switch is on.',
 					'novamotion'
 				),
 				'content_classes' => 'elementor-panel-alert elementor-panel-alert-info',
 			)
 		);
+
+		( new ScrollEffects() )->register( $element );
 
 		$this->register_sticky( $element );
 		$this->register_speed( $element );
@@ -66,6 +68,7 @@ final class ScrollTab {
 				'label'        => esc_html__( 'Sticky', 'novamotion' ),
 				'type'         => Controls_Manager::POPOVER_TOGGLE,
 				'return_value' => 'yes',
+				'separator'    => 'before',
 			)
 		);
 
@@ -254,6 +257,12 @@ final class ScrollTab {
 	public function apply( $element, array $settings, array $resolved, string $media, bool $container ): array { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- The signature Module calls; NovaMotion has no Container-only scroll effects.
 		$attrs = array();
 		$off   = (array) ( $resolved['off'] ?? array() );
+
+		$scroll_fx = ScrollEffects::value( $settings, $resolved );
+
+		if ( '' !== $scroll_fx ) {
+			$attrs['data-nm-scroll'] = Dsl::with_media( $scroll_fx, $media );
+		}
 
 		if ( 'yes' === ( $settings['nm_sticky'] ?? '' ) && empty( $off['sticky'] ) ) {
 			$attrs['data-nm-sticky'] = Dsl::with_media( $this->sticky_value( $settings ), $media );

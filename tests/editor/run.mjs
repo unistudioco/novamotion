@@ -9,8 +9,11 @@
  *                                                  # panel, light and dark (and the
  *                                                  # whole editor when a test fails)
  *
- * The site comes from .dev.env (NOVAMOTION_URL, NOVAMOTION_WP_PATH,
- * NOVAMOTION_ADMIN). The run activates the test-only pro-probe plugin
+ * The site comes from .dev.env or the environment (tests/browser/lib.mjs: NOVAMOTION_URL,
+ * NOVAMOTION_WP_PATH, NOVAMOTION_MYSQL_SOCKET for a Local site, NOVAMOTION_ADMIN; without a
+ * password the login is a WP-CLI cookie session). Before it starts the run reads user 1's
+ * meta and the options; at the end it restores the user meta it changed (Elementor's UI
+ * theme) and lists the options that changed. The run activates the test-only pro-probe plugin
  * (tests/editor/pro-probe: what NovaMotion Pro will do, through the panel's
  * extension points only), makes a draft page holding the fixture below, and
  * removes both at the end. Every test starts from the fixture, put back with
@@ -36,32 +39,16 @@
  * range, the keyboard, what is saved and what the page then plays, and the
  * probe's drag / commit / copy seams.
  */
-import { createRequire } from 'node:module';
-import { execSync, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+// The shared harness: the site, WP-CLI (with a Local site's MySQL socket), Chromium, the login
+// (a WP-CLI cookie session, or NOVAMOTION_ADMIN) and the clean-up of that session.
+import { SITE, WP_PATH, OUT as ROOT_OUT, wp, launch, login, cleanup } from '../browser/lib.mjs';
 
 const HERE = path.dirname( fileURLToPath( import.meta.url ) );
-const ROOT = path.resolve( HERE, '../..' );
-const { chromium } = loadPlaywright();
-
-function loadPlaywright() {
-	const require = createRequire( import.meta.url );
-	try {
-		return require( process.env.PLAYWRIGHT_MODULE || 'playwright' );
-	} catch {
-		const globalRoot = execSync( 'npm root -g', { encoding: 'utf8' } ).trim();
-		return require( path.join( globalRoot, 'playwright' ) );
-	}
-}
-
-const ENV = Object.fromEntries( ( fs.existsSync( path.join( ROOT, '.dev.env' ) ) ? fs.readFileSync( path.join( ROOT, '.dev.env' ), 'utf8' ) : '' )
-	.split( '\n' ).map( ( l ) => l.match( /^([A-Z_]+)="?([^"]*)"?$/ ) ).filter( Boolean ).map( ( m ) => [ m[ 1 ], m[ 2 ] ] ) );
-const SITE = ( process.env.NOVAMOTION_URL || ENV.NOVAMOTION_URL || 'http://127.0.0.1:8890' ).replace( /\/$/, '' );
-const WP_PATH = process.env.NOVAMOTION_WP_PATH || ENV.NOVAMOTION_WP_PATH || '';
-const [ USER, PASS ] = ( process.env.NOVAMOTION_ADMIN || ENV.NOVAMOTION_ADMIN || 'admin:admin' ).split( ':' );
 const args = process.argv.slice( 2 );
 const shotsAt = args.indexOf( '--shots' );
 const SHOTS = shotsAt > -1 ? path.resolve( args[ shotsAt + 1 ] ) : '';
@@ -71,8 +58,6 @@ if ( ! WP_PATH ) {
 	console.error( 'No dev site: run bin/dev-site.sh first (it writes .dev.env).' );
 	process.exit( 2 );
 }
-
-const wp = ( ...a ) => execFileSync( 'wp', [ `--path=${ WP_PATH }`, '--allow-root', '--quiet', ...a ], { encoding: 'utf8' } ).trim();
 
 // ── The fixture ──────────────────────────────────────────────────────────────
 
@@ -86,8 +71,17 @@ const DOCK = 'a100007'; // a Timeline of three children, for the dock
 const DA = 'a100008'; // starts at 0, 1s
 const DB = 'a100009'; // starts at 0.8, 0.5s
 const DC = 'a100010'; // starts at 1.5, 1s, then loops
+const DRAW = 'a100011'; // HTML widget holding an inline SVG: a stroked path and a fill-only circle
+const DIMG = 'a100012'; // HTML widget holding an <img src="….svg"> and no inline SVG
+const DT = 'a100013'; // a Timeline with SVG Draw children (Q-077, D-54)
+const DT1 = 'a100014'; // Heading: Reveal, Fade, 0 → 1s
+const DT2 = 'a100015'; // HTML SVG: Reveal at 0.5 for 0.5s, and a Draw 0.25s after its In, 1.5s long
+const DT3 = 'a100016'; // HTML SVG with only a Draw: 1s after the Timeline's start, 1s long
 
 const heading = ( id, title, settings = {} ) => ( { id, elType: 'widget', widgetType: 'heading', isInner: false, settings: Object.assign( { title }, settings ), elements: [] } );
+const svgBox = ( id, title, html ) => ( { id, elType: 'widget', widgetType: 'html', isInner: false, settings: { _title: title, html }, elements: [] } );
+const SVG_ART = ( n ) => `<svg viewBox="0 0 100 100" width="80" height="80"><path class="t${ n }" d="M10 10 L90 10 L90 90" fill="none" stroke="#2857f3" stroke-width="6"/></svg>`;
+const drawBox = ( id, title, n, settings ) => ( { id, elType: 'widget', widgetType: 'html', isInner: false, settings: Object.assign( { _title: title, html: SVG_ART( n ) }, settings ), elements: [] } );
 const FIXTURE = [
 	{ id: BOX, elType: 'container', isInner: false, settings: { _title: 'Box' }, elements: [
 		heading( HEAD, 'Motion heading', { nm_type: 'reveal', nm_effect: 'fade-up' } ),
@@ -101,6 +95,13 @@ const FIXTURE = [
 		heading( DA, 'Dock A', { nm_type: 'reveal', nm_effect: 'fade', nm_duration: 1 } ),
 		heading( DB, 'Dock B', { nm_type: 'reveal', nm_effect: 'fade', nm_duration: 0.5, nm_position: '0.8' } ),
 		heading( DC, 'Dock C', { nm_type: 'reveal', nm_effect: 'fade', nm_duration: 1, nm_position: '1.5', nm_loop_on: 'yes', nm_loop: 'float' } ),
+	] },
+	svgBox( DRAW, 'Draw box', '<svg viewBox="0 0 100 100" width="120" height="120"><path d="M10 10 L90 10 L90 90" fill="none" stroke="#fff" stroke-width="4"/><circle cx="50" cy="50" r="20" fill="#f00" stroke="none"/></svg>' ),
+	svgBox( DIMG, 'Image box', '<img src="/wp-admin/images/wordpress-logo.svg" width="40" height="40" alt="">' ),
+	{ id: DT, elType: 'container', isInner: false, settings: { _title: 'Draw sequence', nm_type: 'timeline' }, elements: [
+		heading( DT1, 'Draw title', { nm_type: 'reveal', nm_effect: 'fade', nm_duration: 1 } ),
+		drawBox( DT2, 'Drawn logo', 2, { nm_type: 'reveal', nm_effect: 'fade', nm_duration: 0.5, nm_position: '0.5', nm_draw: 'yes', nm_draw_dir: 'in', nm_draw_duration: 1.5, nm_draw_delay: 0.25, nm_draw_ease: 'smooth' } ),
+		drawBox( DT3, 'Drawn mark', 3, { nm_draw: 'yes', nm_draw_dir: 'in', nm_draw_duration: 1, nm_draw_delay: 1, nm_draw_ease: 'linear' } ),
 	] },
 ];
 
@@ -131,6 +132,8 @@ async function until( fn, what, arg, timeout = 6000 ) {
 }
 
 const pause = ( ms ) => page.waitForTimeout( ms );
+/** A Pro entry is aria-disabled (it is not an effect you can add) yet opens its line: Playwright would not press it without this. */
+const FORCE = { force: true };
 /**
  * Undo the last step. Elementor closes a settings command's history step
  * after a short debounce, so an undo straight after an edit would undo the
@@ -174,6 +177,17 @@ async function effectNames( expected ) {
 	return listed();
 }
 
+/**
+ * The Add list as drawn: each group (its heading, '' for the top) with its
+ * entries by name; a dimmed Pro entry reads "pro:Name".
+ */
+const addList = () => page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__body > .nm-panel__group' ) ].map( ( g ) => ( {
+	head: g.querySelector( '.nm-panel__group-head' )?.textContent.trim() || '',
+	items: [ ...g.querySelectorAll( '.nm-panel__entry' ) ].map( ( e ) => ( e.classList.contains( 'nm-panel__teaser' ) ? 'pro:' : '' ) + e.querySelector( '.nm-panel__item-name' ).textContent.trim() ),
+} ) ) );
+/** The free entries of one Add group. */
+const addGroup = async ( head ) => ( ( await addList() ).find( ( g ) => g.head === head )?.items || [] ).filter( ( n ) => ! n.startsWith( 'pro:' ) );
+
 /** Select an element, wait for its controls, open the panel (on an effect, when named). */
 async function openPanel( id, effect ) {
 	await select( id );
@@ -215,7 +229,7 @@ async function load() {
 		els.forEach( ( model, at ) => $e.run( 'document/elements/create', { container: elementor.getPreviewContainer(), model: JSON.parse( JSON.stringify( model ) ), options: { at } } ) );
 		doc.history.setActive( true );
 	}, [ FIXTURE, FIXTURE.map( ( e ) => e.id ) ] );
-	await until( ( ids ) => ids.every( ( i ) => elementor.getContainer( i ) ), 'the fixture', [ BOX, HEAD, PLAIN, BTN, TL, CHILD, DOCK, DA, DB, DC ], 20000 );
+	await until( ( ids ) => ids.every( ( i ) => elementor.getContainer( i ) ), 'the fixture', [ BOX, HEAD, PLAIN, BTN, TL, CHILD, DOCK, DA, DB, DC, DRAW, DIMG, DT, DT1, DT2, DT3 ], 20000 );
 }
 
 /** Back to the fixture as loaded, nothing open. */
@@ -252,7 +266,13 @@ async function openEditor() {
 	await page.waitForFunction( () => window.elementor && elementor.getPreviewContainer && elementor.getPreviewContainer() && document.querySelector( '.nm-panel' ) && window.novaMotionProbe?.ready, null, { timeout: 180000 } );
 	// Elementor loads its widgets' controls after the editor opens; a widget
 	// made before then has none at all (an empty panel), so wait for them.
-	await until( ( list ) => list.every( ( t ) => Object.keys( ( elementor.widgetsCache[ t ] || {} ).controls || {} ).length ), 'the widgets’ controls', [ 'heading', 'button' ], 60000 );
+	await until( ( list ) => list.every( ( t ) => Object.keys( ( elementor.widgetsCache[ t ] || {} ).controls || {} ).length ), 'the widgets’ controls', [ 'heading', 'button', 'html' ], 60000 );
+	// On a slow site Elementor's loading screen still covers the editor here,
+	// and takes every press meant for the panel or the dock.
+	await until( () => {
+		const screen = document.getElementById( 'elementor-loading' );
+		return ! screen || 'none' === getComputedStyle( screen ).display;
+	}, 'Elementor’s loading screen to go', null, 60000 );
 }
 
 /** Save the document as a draft and wait for it. */
@@ -342,8 +362,8 @@ test( 'Edit: Add effect › Fade in adds an entrance, its editor opens, Remove t
 	await page.locator( '.nm-panel__empty .nm-panel__primary' ).click();
 	await until( () => 'add' === Alpine.$data( document.querySelector( '.nm-panel' ) ).view, 'the Add list' );
 	const groups = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__group-head' ) ].map( ( n ) => n.textContent.trim() ) );
-	ok( [ 'Appear', 'Loop', 'Interaction', 'Scroll' ].every( ( g ) => groups.includes( g ) ), 'the Add groups: ' + groups.join( ', ' ) );
-	ok( ! groups.includes( 'Sequence' ), 'a widget cannot be a Timeline: no Sequence group' );
+	ok( [ 'Appear & leave', 'Loop', 'Interaction', 'Scroll' ].every( ( g ) => groups.includes( g ) ), 'the Add groups: ' + groups.join( ', ' ) );
+	eq( await addGroup( 'Sequence' ), [], 'a widget cannot be a Timeline: nothing to add under Sequence (Keyframes there is a dimmed Pro entry)' );
 	await shot( 'panel-add', '.nm-panel' );
 	await page.locator( '.nm-panel__pick', { hasText: 'Fade in' } ).click();
 	await until( ( i ) => 'reveal' === elementor.getContainer( i ).settings.get( 'nm_type' ) && 'fade' === elementor.getContainer( i ).settings.get( 'nm_effect' ), 'the entrance written', PLAIN );
@@ -621,11 +641,7 @@ test( 'Layering: Elementor’s Publish menu opens above the panel; docked, the c
 test( 'Probe: its effect kind is in the Add list, adds, edits with its own row type, and its preset is listed', async () => {
 	await openPanel( PLAIN );
 	await panel( 'd.go( "add" );' );
-	const scroll = await page.evaluate( () => {
-		const g = [ ...document.querySelectorAll( '.nm-panel__group' ) ].find( ( n ) => 'Scroll' === n.querySelector( '.nm-panel__group-head' )?.textContent.trim() );
-		return g ? [ ...g.querySelectorAll( '.nm-panel__item-name' ) ].map( ( n ) => n.textContent.trim() ) : [];
-	} );
-	eq( scroll, [ 'Sticky', 'Scroll Speed', 'Probe Wiggle' ], 'the Scroll group' );
+	eq( await addGroup( 'Scroll' ), [ 'Sticky', 'Scroll Speed', 'Scroll Effects', 'Probe Wiggle' ], 'the Scroll group' );
 	ok( await page.locator( '.nm-panel__pick', { hasText: 'Probe Wiggle' } ).locator( 'circle' ).count() === 1, 'its own icon (registerIcon)' );
 	await page.locator( '.nm-panel__pick', { hasText: 'Probe Wiggle' } ).click();
 	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_probe_on' ), 'the probe on', PLAIN );
@@ -688,16 +704,475 @@ test( 'Probe: a view registered after the panel was built rebuilds it, with a wa
 	eq( await effectNames( [ 'Fade Up' ] ), [ 'Fade Up' ], 'the list after the rebuild' );
 } );
 
-// ── NovaMotion Pro in the panel (D-42) ─────────────────────────────────────
+/** The open editor as drawn: each group (its heading, '' for none) with its rows' labels. */
+const editorLayout = () => page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__body > .nm-panel__group--fields' ) ].map( ( g ) => [
+	g.querySelector( '.nm-panel__group-head' )?.textContent.trim() || '',
+	[ ...g.querySelectorAll( '.nm-panel__row > .nm-panel__label > span:first-child' ) ].map( ( l ) => l.textContent.trim() ),
+] ) );
+const editTitle = () => page.evaluate( () => document.querySelector( '.nm-panel__head .nm-panel__title' )?.textContent.trim() || '' );
 
-test( 'Pro teasers: badge, a short preview on request and a link — none when Pro is active', async () => {
+test( 'Scroll Effects: the generic effect editor; six popover rows open their controls as Stagger does, Relative To under Advanced; no intro, no switch, no Pro row', async () => {
+	await openPanel( BOX );
+	eq( await effectNames( [] ), [], 'no effects yet' );
+	await panel( 'd.go( "add" );' );
+	await page.locator( '.nm-panel__pick', { hasText: 'Scroll Effects' } ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'the master key on', BOX );
+	eq( [ await view(), await panel( 'return d.editing;' ) ], [ 'edit', 'scrollfx' ], 'adding it opens the effect editor' );
+	eq( await editTitle(), 'Scroll Effects', 'its name in the head' );
+	eq( await page.locator( '.nm-panel__head .nm-panel__btn[aria-label="Play this effect"]' ).count(), 0, 'nothing to play: it follows the scroll' );
+	eq( await editorLayout(), [ [ '', [ 'Vertical', 'Horizontal', 'Transparency', 'Blur', 'Rotate', 'Scale' ] ], [ 'Advanced', [ 'Relative To' ] ] ], 'six rows, then Relative To under Advanced' );
+	eq( await page.locator( '.nm-panel__body .nm-panel__btn--box' ).count(), 6, 'each row opens its controls' );
+	eq( await page.locator( '.nm-panel__body .nm-panel__switch, .nm-panel__body .nm-panel__note, .nm-panel__body .nm-panel__teaser' ).count(), 0, 'no switch, no intro, no Pro row' );
+	eq( await page.locator( '.nm-panel__body button[aria-label="Reset"]' ).count(), 0, 'no row is on: no Reset' );
+	// A row's button turns it on and opens its controls (the popover view), as Stagger's does.
+	await page.locator( '.nm-panel__row', { hasText: 'Vertical' } ).locator( '.nm-panel__btn--box' ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_sfx_y' ), 'Vertical on', BOX );
+	eq( await view(), 'pop', 'its controls' );
+	eq( await editTitle(), 'Vertical', 'named for the row' );
+	eq( await editorLayout(), [ [ '', [ 'Direction', 'Speed', 'Range Start', 'Range End' ] ] ], 'direction, speed, range' );
+	const speed = page.locator( '.nm-panel__row', { hasText: 'Speed' } ).locator( 'input[type="text"]' );
+	await speed.fill( '7' );
+	await speed.press( 'Enter' );
+	await until( ( i ) => 7 === Number( elementor.getContainer( i ).settings.get( 'nm_sfx_y_speed' ) ), 'speed 7', BOX );
+	await shot( 'panel-scroll-effects-pop', '.nm-panel' );
+	await page.locator( '.nm-panel__head .nm-panel__btn[aria-label="Back"]' ).click();
+	eq( await view(), 'edit', 'back to the editor' );
+	// A row that is on shows its Reset, as Stagger does; Reset turns it off and puts its values back.
+	await until( () => 1 === document.querySelectorAll( '.nm-panel__body button[aria-label="Reset"]' ).length, 'Vertical’s Reset' );
+	eq( await page.locator( '.nm-panel__row', { hasText: 'Vertical' } ).locator( 'button[aria-label="Reset"]' ).count(), 1, 'on the Vertical row' );
+	await shot( 'panel-scroll-effects', '.nm-panel' );
+	await page.locator( '.nm-panel__row', { hasText: 'Vertical' } ).locator( 'button[aria-label="Reset"]' ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_sfx_y' ) && 4 === Number( elementor.getContainer( i ).settings.get( 'nm_sfx_y_speed' ) ), 'the row off, its speed back to 4', BOX );
+	eq( await setting( BOX, 'nm_scroll_fx' ), 'yes', 'the effect stays: the master is only turned off by removing it' );
+	// Relative To writes its own key.
+	await page.locator( '.nm-panel__row', { hasText: 'Relative To' } ).locator( '.nm-panel__select' ).click();
+	await page.locator( '.nm-panel__menu .nm-panel__opt-text:text-is("Entire page")' ).click();
+	await until( ( i ) => 'page' === elementor.getContainer( i ).settings.get( 'nm_sfx_relative' ), 'Relative To: Entire page', BOX );
+	await panel( 'd.go( "list" );' );
+	eq( await effectNames( [ 'Scroll Effects' ] ), [ 'Scroll Effects' ], 'listed by its name, with no row on' );
+	await page.locator( '.nm-panel__remove' ).first().click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'removed', BOX );
+	eq( [ await setting( BOX, 'nm_scroll_fx' ), await setting( BOX, 'nm_sfx_y' ), await setting( BOX, 'nm_sfx_y_speed' ), await setting( BOX, 'nm_sfx_relative' ) ], [ '', '', 4, 'viewport' ], 'the master off, every row and Relative To back to their defaults' );
+	eq( await effectNames( [] ), [], 'gone from the list' );
+} );
+
+test( 'SVG Draw: the generic effect editor with Appear’s layout and words, a play button, Plays for Play Once, the canvas’s notes under the last group; no switch, no Pro row', async () => {
+	await openPanel( DRAW );
+	eq( await effectNames( [] ), [], 'no effects yet' );
+	await panel( 'd.go( "add" );' );
+	await page.locator( '.nm-panel__pick', { hasText: 'SVG Draw' } ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'Draw on', DRAW );
+	eq( [ await view(), await panel( 'return d.editing;' ) ], [ 'edit', 'draw' ], 'adding it opens the effect editor' );
+	eq( await editTitle(), 'SVG Draw', 'its name in the head' );
+	eq( await page.locator( '.nm-panel__head .nm-panel__btn[aria-label="Play this effect"]' ).count(), 1, 'a play button, as Appear has' );
+	eq( await editorLayout(), [
+		[ '', [ 'Starts', 'Direction', 'Fill', 'Plays' ] ],
+		[ 'Timing', [ 'Duration', 'Delay', 'Easing' ] ],
+		[ 'Advanced', [ 'Stagger', 'Target' ] ],
+	], 'Appear’s groups and words' );
+	eq( await page.locator( '.nm-panel__body .nm-panel__switch, .nm-panel__body .nm-panel__teaser' ).count(), 0, 'no switch, no Pro row' );
+	const shown = ( label ) => page.locator( '.nm-panel__row', { hasText: label } ).locator( '.nm-panel__select-text' ).first().textContent().then( ( x ) => x.trim() );
+	eq( [ await shown( 'Starts' ), await shown( 'Plays' ) ], [ 'In view', 'Once' ], 'the panel’s words for the values' );
+	// Plays is the Play Once switch (nm_draw_once): Once = 'yes', Every time = ''.
+	await page.locator( '.nm-panel__row', { hasText: 'Plays' } ).locator( '.nm-panel__select' ).click();
+	eq( await menuItems(), [ 'Once', 'Every time' ], 'Once or Every time' );
+	await page.locator( '.nm-panel__menu .nm-panel__opt-text:text-is("Every time")' ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_draw_once' ), 'Every time writes the switch off', DRAW );
+	await until( () => /Every time/.test( [ ...document.querySelectorAll( '.nm-panel__row' ) ].find( ( r ) => /Plays/.test( r.textContent ) )?.textContent || '' ), 'Plays reads Every time' );
+	await page.locator( '.nm-panel__row', { hasText: 'Plays' } ).locator( '.nm-panel__select' ).click();
+	await page.locator( '.nm-panel__menu .nm-panel__opt-text:text-is("Once")' ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw_once' ), 'Once writes the switch on', DRAW );
+	// A number writes its key.
+	const stagger = page.locator( '.nm-panel__row', { hasText: 'Stagger' } ).locator( 'input[type="text"]' );
+	await stagger.fill( '0.1' );
+	await stagger.press( 'Enter' );
+	await until( ( i ) => 0.1 === Number( elementor.getContainer( i ).settings.get( 'nm_draw_stagger' ) ), 'stagger 0.1', DRAW );
+
+	// The canvas tells the panel what it drew: a shape with no stroke is skipped, and a note under the last group says so.
+	await until( () => /Needs a stroke/.test( document.querySelector( '.nm-panel__body > .nm-panel__group--fields:last-child .nm-panel__note' )?.textContent || '' ), 'the needs-a-stroke note', null, 12000 );
+	const note = page.locator( '.nm-panel__body .nm-panel__note' );
+	ok( /1 shape has no stroke/.test( await note.first().textContent() ), 'the count: ' + await note.first().textContent() );
+	eq( await note.count(), 1, 'and only that note: the SVG is inline' );
+	await page.locator( '.nm-panel__head .nm-panel__btn[aria-label="Play this effect"]' ).click();
+	await shot( 'panel-svg-draw', '.nm-panel' );
+
+	// In the list by its name; its row opens the editor again.
+	await panel( 'd.go( "list" );' );
+	eq( await effectNames( [ 'SVG Draw' ] ), [ 'SVG Draw' ], 'listed by its name' );
+	await page.locator( '.nm-panel__effect .nm-panel__item' ).first().click();
+	eq( [ await view(), await editTitle() ], [ 'edit', 'SVG Draw' ], 'its row opens the editor' );
+
+	// An SVG loaded as an image cannot be drawn.
+	await setSettings( DIMG, { nm_draw: 'yes' } );
+	await openPanel( DIMG, 'draw' );
+	await until( () => /This SVG is an image and cannot be drawn — use the Icon widget with an uploaded SVG, or paste the SVG into an HTML widget/.test( document.querySelector( '.nm-panel__body .nm-panel__note' )?.textContent || '' ), 'the image note', null, 12000 );
+	eq( await page.locator( '.nm-panel__body .nm-panel__note' ).count(), 1, 'one note for an image' );
+	await setSettings( DIMG, { nm_draw: '' } );
+	await until( () => ! document.querySelector( '.nm-panel__body .nm-panel__note' ), 'no note once Draw is off', null, 12000 );
+	await setSettings( DRAW, { nm_draw_stagger: 0 } );
+} );
+
+// ── Scroll Effects and SVG Draw in the Add list (D-52) ──────────────────────
+
+test( 'Add list: Scroll Effects (Scroll) and SVG Draw (Appear & leave, after Text Effects) are entries like the others; no separate sections; they list, hide and remove like them', async () => {
+	await openPanel( PLAIN );
+	// Not sections of the Effects list any more.
+	eq( await page.locator( '.nm-panel__scrollfx-open, .nm-panel__draw-open' ).count(), 0, 'no separate Scroll Effects or SVG Draw entry on the list' );
+	eq( await page.locator( '.nm-panel__body .nm-panel__section-title' ).allTextContents().then( ( l ) => l.map( ( x ) => x.trim() ) ), [ 'Effects' ], 'one section: Effects' );
+	await panel( 'd.go( "add" );' );
+	eq( await addGroup( 'Appear & leave' ), [ 'Fade in', 'Rise in', 'Text Effects', 'SVG Draw' ], 'SVG Draw: Appear & leave, after Text Effects' );
+	eq( await addGroup( 'Scroll' ), [ 'Sticky', 'Scroll Speed', 'Scroll Effects', 'Probe Wiggle' ], 'Scroll Effects: Scroll, beside Sticky and Scroll Speed' );
+	ok( ! ( await addGroup( 'Loop' ) ).some( ( n ) => /Scroll|Draw/.test( n ) ), 'and in no other group' );
+
+	// Adding is like the other kinds: the master key on, the effect editor.
+	await page.locator( '.nm-panel__pick', { hasText: 'SVG Draw' } ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'Draw on', PLAIN );
+	eq( [ await view(), await panel( 'return d.editing;' ) ], [ 'edit', 'draw' ], 'SVG Draw opens the effect editor' );
+	await panel( 'd.go( "add" );' );
+	await page.locator( '.nm-panel__pick', { hasText: 'Scroll Effects' } ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'Scroll Effects on', PLAIN );
+	eq( [ await view(), await panel( 'return d.editing;' ) ], [ 'edit', 'scrollfx' ], 'Scroll Effects opens the effect editor' );
+	await setSettings( PLAIN, { nm_sfx_y: 'yes', nm_sfx_blur: 'yes' } );
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_sfx_y' ) && 'yes' === elementor.getContainer( i ).settings.get( 'nm_sfx_blur' ), 'two rows on', PLAIN );
+
+	// In the Effects list by their names only (D-56).
+	await panel( 'd.go( "list" );' );
+	eq( await effectNames( [ 'Scroll Effects', 'SVG Draw' ] ), [ 'Scroll Effects', 'SVG Draw' ], 'both listed by name' );
+	await shot( 'panel-effects-scroll-draw', '.nm-panel' );
+	// Added once: the Add list says so.
+	await panel( 'd.go( "add" );' );
+	for ( const label of [ 'SVG Draw', 'Scroll Effects' ] ) {
+		const pick = page.locator( '.nm-panel__pick', { hasText: label } );
+		ok( await pick.isDisabled(), label + ' is greyed out once added' );
+		// The tip takes the title over while the pointer rests on it (tooltip.js).
+		eq( await pick.evaluate( ( b ) => b.getAttribute( 'title' ) || b.dataset.nmTip ), 'Already added', 'and says why' );
+	}
+	await panel( 'd.go( "list" );' );
+
+	// The eye hides, with nm_off remembering, and shows again.
+	const row = ( name ) => page.locator( '.nm-panel__effect', { hasText: name } );
+	await row( 'Scroll Effects' ).locator( '.nm-panel__eye' ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'Scroll Effects hidden', PLAIN );
+	eq( await setting( PLAIN, 'nm_off' ), 'scrollfx:yes', 'nm_off remembers how to switch it back on' );
+	eq( await setting( PLAIN, 'nm_sfx_y' ), 'yes', 'its rows keep their settings' );
+	eq( await effectNames( [ 'off:Scroll Effects', 'SVG Draw' ] ), [ 'off:Scroll Effects', 'SVG Draw' ], 'listed as hidden' );
+	await row( 'Scroll Effects' ).locator( '.nm-panel__eye' ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'shown again', PLAIN );
+	await row( 'SVG Draw' ).locator( '.nm-panel__eye' ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_draw' ) && 'draw:yes' === elementor.getContainer( i ).settings.get( 'nm_off' ), 'SVG Draw hidden', PLAIN );
+	await row( 'SVG Draw' ).locator( '.nm-panel__eye' ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ) && '' === elementor.getContainer( i ).settings.get( 'nm_off' ), 'SVG Draw shown again', PLAIN );
+
+	// Pressing a row opens its editor.
+	await row( 'Scroll Effects' ).locator( '.nm-panel__item' ).click();
+	eq( [ await view(), await panel( 'return d.editing;' ) ], [ 'edit', 'scrollfx' ], 'the row opens Scroll Effects' );
+	await panel( 'd.go( "list" );' );
+
+	// Remove: every setting it owns back to its default.
+	await row( 'Scroll Effects' ).locator( '.nm-panel__remove' ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'Scroll Effects removed', PLAIN );
+	eq( [ await setting( PLAIN, 'nm_sfx_y' ), await setting( PLAIN, 'nm_sfx_blur' ) ], [ '', '' ], 'its rows are off again' );
+	await row( 'SVG Draw' ).locator( '.nm-panel__remove' ).click();
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'SVG Draw removed', PLAIN );
+	eq( await effectNames( [] ), [], 'the list is empty again' );
+} );
+
+test( 'Add list: copy and remove effects still cover Scroll Effects and SVG Draw from the Effects list’s footer', async () => {
+	await setSettings( BOX, { nm_scroll_fx: 'yes', nm_sfx_fade: 'yes', nm_draw: 'yes', nm_draw_dir: 'out' } );
+	await openPanel( BOX );
+	ok( await page.locator( '.nm-panel__copy' ).isEnabled(), 'Copy is on' );
+	await page.locator( '.nm-panel__copy' ).click();
+	const clip = await page.evaluate( () => elementorCommon.storage.get( 'novaMotionClipboard' ) );
+	eq( [ clip.spec.scroll.effects.map( ( e ) => e.type ), clip.spec.draw.dir ], [ [ 'fade' ], 'out' ], 'the clipboard holds both' );
+	await openPanel( PLAIN );
+	await page.locator( '.nm-panel__paste' ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ) && 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'pasted', PLAIN );
+	eq( await effectNames( [ 'Scroll Effects', 'SVG Draw' ] ), [ 'Scroll Effects', 'SVG Draw' ], 'both are in the pasted element’s list' );
+	eq( [ await setting( PLAIN, 'nm_sfx_fade' ), await setting( PLAIN, 'nm_draw_dir' ) ], [ 'yes', 'out' ], 'with their settings' );
+	await page.evaluate( ( i ) => window.novaMotion.clipboard.reset( [ elementor.getContainer( i ) ] ), PLAIN );
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ) && '' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'removed', PLAIN );
+	eq( await effectNames( [] ), [], 'Remove effects takes both off' );
+} );
+
+// ── NovaMotion Pro in the panel (D-42, D-52) ───────────────────────────────
+
+const PRO_ADD = [ 'Create with AI', 'Custom', 'Leave', 'Motion Path', 'Morph', 'Keyframes', 'Cursor Effects', 'Scroll Keyframes', 'Scroll Draw', 'Scroll Pin', 'Horizontal Track', 'Text on Scroll', 'Image Distortion', 'Page Background' ];
+
+test( 'Add list: Pro effects sit dimmed in their categories with a Pro crown on the right (D-59); no separate Pro group', async () => {
 	await openPanel( PLAIN );
 	await panel( 'd.go( "add" );' );
-	const names = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__group--pro .nm-panel__item-name' ) ].map( ( n ) => n.textContent.trim() ) );
-	eq( names, [ 'Create with AI', 'Customize an effect', 'Keyframes' ], 'the teasers' );
-	eq( await page.locator( '.nm-panel__group--pro .nm-panel__badge' ).count(), 3, 'each with its badge' );
+	const list = await addList();
+	eq( list.map( ( g ) => g.head ), [ '', 'Appear & leave', 'Loop', 'Sequence', 'Interaction', 'Scroll' ], 'the groups: Create with AI on top, then the categories (no NovaMotion Pro group)' );
+	const pro = ( head ) => list.find( ( g ) => g.head === head ).items.filter( ( n ) => n.startsWith( 'pro:' ) ).map( ( n ) => n.slice( 4 ) );
+	eq( pro( '' ), [ 'Create with AI' ], 'top level' );
+	eq( pro( 'Appear & leave' ), [ 'Custom', 'Leave', 'Motion Path', 'Morph' ], 'Appear & leave' );
+	eq( list.find( ( g ) => g.head === 'Appear & leave' ).items, [ 'Fade in', 'Rise in', 'Text Effects', 'SVG Draw', 'pro:Custom', 'pro:Leave', 'pro:Motion Path', 'pro:Morph' ], 'after the free ones' );
+	eq( pro( 'Loop' ), [], 'Loop has none' );
+	eq( pro( 'Sequence' ), [ 'Keyframes' ], 'Sequence: Keyframes (the free Timeline is not duplicated)' );
+	eq( pro( 'Interaction' ), [ 'Cursor Effects' ], 'Interaction' );
+	eq( pro( 'Scroll' ), [ 'Scroll Keyframes', 'Scroll Draw', 'Scroll Pin', 'Horizontal Track', 'Text on Scroll', 'Image Distortion', 'Page Background' ], 'Scroll' );
+	eq( await page.locator( '.nm-panel__group--pro' ).count(), 0, 'the old bottom group is gone' );
+	eq( list.flatMap( ( g ) => g.items ).filter( ( n ) => n.startsWith( 'pro:' ) ).map( ( n ) => n.slice( 4 ) ).filter( ( n ) => ! PRO_ADD.includes( n ) ), [], 'and nothing else is Pro' );
+	// Each: dimmed, aria-disabled but focusable, a crown on its right (D-59).
+	const rows = page.locator( '.nm-panel__pick--pro' );
+	eq( await rows.count(), PRO_ADD.length, 'fourteen Pro entries' );
+	// Create with AI is the owner's exception (N-05): "Soon" in the crown's place, below.
+	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__pro' ).count(), PRO_ADD.length - 1, 'each with a crown but Create with AI' );
+	eq( await page.locator( '.nm-panel__badge' ).count(), 0, 'and no text badge anywhere' );
+	eq( await rows.nth( 1 ).getByRole( 'img', { name: 'Pro', exact: true } ).count(), 1, 'the crown’s accessible name is "Pro"' );
+	const traits = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__pick--pro' ) ].filter( ( b ) => b.querySelector( '.nm-panel__pro' ) ).map( ( b ) => {
+		const name = b.querySelector( '.nm-panel__item-name' );
+		const icon = b.querySelector( '.nm-panel__item-icon' );
+		const crown = b.querySelector( '.nm-panel__pro' );
+		const cs = getComputedStyle( crown );
+		const box = crown.getBoundingClientRect();
+		const label = name.getBoundingClientRect();
+		// What the crown is really painted with: its own opacity times every ancestor's, up to the panel.
+		let painted = 1;
+		for ( let el = crown; el && el.id !== 'nm-panel'; el = el.parentElement ) painted *= Number( getComputedStyle( el ).opacity );
+		return {
+			disabled: b.disabled,
+			aria: b.getAttribute( 'aria-disabled' ),
+			expanded: b.getAttribute( 'aria-expanded' ),
+			labelOpacity: Number( getComputedStyle( name ).opacity ),
+			iconOpacity: Number( getComputedStyle( icon ).opacity ),
+			painted,
+			text: crown.textContent.trim(),
+			rowText: b.innerText.trim(),
+			role: crown.getAttribute( 'role' ),
+			label: crown.getAttribute( 'aria-label' ),
+			title: crown.getAttribute( 'title' ) || crown.dataset.nmTip || '',
+			size: [ box.width, box.height ],
+			right: box.left >= label.right - 1,
+			centred: Math.abs( ( box.top + box.height / 2 ) - ( label.top + label.height / 2 ) ) <= 1,
+			gradient: /linear-gradient/.test( cs.backgroundImage ) && 4 === ( cs.backgroundImage.match( /rgb\(/g ) || [] ).length,
+			masked: ( cs.maskImage || cs.webkitMaskImage ) && 'none' !== ( cs.maskImage || cs.webkitMaskImage ),
+			boxless: 'rgba(0, 0, 0, 0)' === cs.backgroundColor && '0px' === cs.borderTopWidth && '0px' === cs.borderTopLeftRadius && '0px' === cs.paddingLeft && 'none' === cs.boxShadow,
+			tabindex: b.tabIndex,
+		};
+	} ) );
+	ok( traits.every( ( t ) => ! t.disabled && 'true' === t.aria && 'false' === t.expanded && t.labelOpacity < 1 && t.iconOpacity < 1 && t.tabindex >= 0 ), 'dimmed, aria-disabled, focusable: ' + JSON.stringify( traits[ 0 ] ) );
+	ok( traits.every( ( t ) => 1 === t.painted ), 'the label and the icon dim, the crown keeps full colour: ' + JSON.stringify( traits[ 0 ].painted ) );
+	ok( traits.every( ( t ) => '' === t.text && ! /\bpro\b/i.test( t.rowText ) ), 'no text "PRO" is visible: ' + JSON.stringify( traits[ 0 ].rowText ) );
+	ok( traits.every( ( t ) => 'img' === t.role && 'Pro' === t.label && 'Pro' === t.title ), 'named "Pro" for assistive technology and as a tooltip' );
+	ok( traits.every( ( t ) => t.size[ 0 ] >= 14 && t.size[ 0 ] <= 16 && t.size[ 1 ] >= 14 && t.size[ 1 ] <= 16 ), 'about 14-16px: ' + JSON.stringify( traits[ 0 ].size ) );
+	ok( traits.every( ( t ) => t.right && t.centred ), 'on the right of the label, centred with it' );
+	ok( traits.every( ( t ) => t.gradient && t.masked && t.boxless ), 'the four-stop gradient cut to the crown by a mask; no fill, border, radius or shadow of its own: ' + JSON.stringify( [ traits[ 0 ].gradient, traits[ 0 ].masked, traits[ 0 ].boxless ] ) );
+	// Free entries are not dimmed.
+	eq( await page.evaluate( () => Number( getComputedStyle( document.querySelector( '.nm-panel__pick:not(.nm-panel__pick--pro) .nm-panel__item-name' ) ).opacity ) ), 1, 'free entries are plain' );
+	// Create with AI says "Soon" where the others show the crown: quiet text, named for assistive technology and as a tooltip.
+	const soon = await page.evaluate( () => {
+		const b = [ ...document.querySelectorAll( '.nm-panel__pick--pro' ) ].find( ( x ) => /Create with AI/.test( x.textContent ) );
+		const mark = b.querySelector( '.nm-panel__soon' );
+		const name = b.querySelector( '.nm-panel__item-name' );
+		const cs = getComputedStyle( mark );
+		const box = mark.getBoundingClientRect();
+		const label = name.getBoundingClientRect();
+		let painted = 1;
+		for ( let el = mark; el && el.id !== 'nm-panel'; el = el.parentElement ) painted *= Number( getComputedStyle( el ).opacity );
+		const token = document.createElement( 'span' );
+		token.style.color = 'var(--nm-panel-placeholder)';
+		mark.parentElement.appendChild( token );
+		const tokenColor = getComputedStyle( token ).color;
+		token.remove();
+		return {
+			crown: !! b.querySelector( '.nm-panel__pro' ),
+			text: mark.textContent.trim(),
+			role: mark.getAttribute( 'role' ),
+			label: mark.getAttribute( 'aria-label' ),
+			title: mark.getAttribute( 'title' ) || mark.dataset.nmTip || '',
+			aria: b.getAttribute( 'aria-disabled' ),
+			expanded: b.getAttribute( 'aria-expanded' ),
+			dimmed: Number( getComputedStyle( name ).opacity ) < 1,
+			painted,
+			quiet: 'rgba(0, 0, 0, 0)' === cs.backgroundColor && '0px' === cs.borderTopWidth && '0px' === cs.borderTopLeftRadius && '0px' === cs.paddingLeft && 'none' === cs.boxShadow && 'none' === cs.backgroundImage,
+			fromToken: cs.color === tokenColor,
+			right: box.left >= label.right - 1,
+			centred: Math.abs( ( box.top + box.height / 2 ) - ( label.top + label.height / 2 ) ) <= 1,
+			size: Math.round( box.height ),
+		};
+	} );
+	ok( ! soon.crown && 'Soon' === soon.text, 'Create with AI has "Soon", not the crown: ' + JSON.stringify( soon ) );
+	ok( 'img' === soon.role && 'Coming soon to NovaMotion Pro' === soon.label && 'Coming soon to NovaMotion Pro' === soon.title, 'named "Coming soon to NovaMotion Pro" for assistive technology and as a tooltip' );
+	ok( 'true' === soon.aria && 'false' === soon.expanded && soon.dimmed && 1 === soon.painted, 'still dimmed and aria-disabled; the word keeps its colour' );
+	ok( soon.quiet && soon.fromToken, 'plain text in a panel token: no fill, border, radius or shadow' );
+	ok( soon.right && soon.centred, 'on the right of the label, centred with it' );
+	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__soon' ).count(), 1, 'and no other entry has it' );
 	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'nothing open by itself' );
-	await page.locator( '.nm-panel__teaser .nm-panel__pick', { hasText: 'Create with AI' } ).click();
+	// The Add list as a whole (scrolled to its start, then to its end), the panel as tall as the window,
+	// in both themes (the crown's gradient reads on the light and the dark panel).
+	for ( const theme of SHOTS ? [ 'light', 'dark' ] : [] ) {
+		await setTheme( theme );
+		await page.evaluate( () => {
+			// The screenshot shows the free plugin: leave out the test-only probe's entry.
+			[ ...document.querySelectorAll( '.nm-panel__entry' ) ].filter( ( e ) => /Probe Wiggle/.test( e.textContent ) ).forEach( ( e ) => {
+				e.style.display = 'none';
+			} );
+			const r = document.querySelector( '.nm-panel' );
+			r.style.top = '8px';
+			r.style.height = ( innerHeight - 16 ) + 'px';
+		} );
+		await pause( 200 );
+		await page.evaluate( () => document.querySelector( '.nm-panel__body' ).scrollTo( 0, 0 ) );
+		await shot( 'panel-add-pro-top', '.nm-panel' );
+		await page.evaluate( () => document.querySelector( '.nm-panel__body' ).scrollTo( 0, 99999 ) );
+		await pause( 150 );
+		await shot( 'panel-add-pro-bottom', '.nm-panel' );
+		await page.evaluate( () => {
+			const r = document.querySelector( '.nm-panel' );
+			r.style.top = '';
+			r.style.height = '';
+		} );
+	}
+	// A Container has the free Timeline under Sequence, and Keyframes beside it.
+	await openPanel( BOX );
+	await panel( 'd.go( "add" );' );
+	eq( ( await addList() ).find( ( g ) => 'Sequence' === g.head ).items, [ 'Timeline', 'pro:Keyframes' ], 'Sequence on a Container: the free Timeline, then Keyframes' );
+} );
+
+test( 'Icons: no two effects share an icon (Add list, Pro entries, the Easing curve button), and each one is drawn', async () => {
+	// Every entry of the Add list (Pro entries too) on a plain element and on a Container
+	// (which also has the Timeline).
+	const seen = [];
+	for ( const id of [ PLAIN, BOX ] ) {
+		await openPanel( id );
+		await panel( 'd.go( "add" );' );
+		seen.push( ...await panel( 'return d.addGroups.flatMap( ( g ) => g.items.map( ( i ) => ( { name: i.label, icon: i.icon, svg: d.ico( i.icon ) } ) ) );' ) );
+	}
+	// The Easing row's curve button has an icon of its own (D-60: wave-sine), and it is
+	// compared with every effect's below.
+	await openPanel( HEAD );
+	await panel( 'd.edit( "appear" );' );
+	seen.push( { name: 'Easing: See the curve', icon: 'wave-sine', svg: await page.locator( '.nm-panel__ctl .nm-panel__btn--box' ).first().evaluate( ( b ) => b.querySelector( 'svg' ).innerHTML ) } );
+	await panel( 'd.go( "list" );' );
+	// The same effect read twice (on the Heading and on the Container) has one icon.
+	const byName = new Map();
+	seen.forEach( ( s ) => {
+		const first = byName.get( s.name );
+		if ( first ) eq( [ s.icon, s.svg ], [ first.icon, first.svg ], s.name + ' has the same icon wherever it is shown' );
+		else byName.set( s.name, s );
+	} );
+	// The test-only probe's Wiggle has no drawing and is not an effect that ships.
+	const effects = [ ...byName.values() ].filter( ( s ) => 'Probe Wiggle' !== s.name );
+	ok( effects.length >= 24, 'the whole Add list was read: ' + effects.length + ' effects' );
+	ok( effects.every( ( s ) => /<path[ >]/.test( s.svg ) ), 'every icon is drawn: ' + effects.filter( ( s ) => ! /<path[ >]/.test( s.svg ) ).map( ( s ) => s.name + ' (' + s.icon + ')' ).join( ', ' ) );
+	const dupes = ( key ) => {
+		const by = {};
+		effects.forEach( ( s ) => ( by[ s[ key ] ] = by[ s[ key ] ] || [] ).push( s.name ) );
+		return Object.values( by ).filter( ( names ) => names.length > 1 );
+	};
+	// No exceptions: every effect has an id and a drawing of its own.
+	eq( dupes( 'icon' ), [], 'no two effects share an icon id' );
+	eq( dupes( 'svg' ), [], 'nor a drawing' );
+	eq( byName.get( 'Scroll Effects' ).icon, 'scroll-effects', 'Scroll Effects has its own icon' );
+	// D-60: the curve button, Morph and Keyframes.
+	eq( [ 'Easing: See the curve', 'Morph', 'Keyframes' ].map( ( n ) => byName.get( n ).icon ), [ 'wave-sine', 'bounding-box', 'diamonds-four' ], 'wave-sine, bounding-box and diamonds-four (D-60)' );
+	// (Both read back as the browser serialises them, so they are comparable.)
+	eq( await panel( 'const t = document.createElement( "div" ); t.innerHTML = d.ico( "wave-sine" ); return t.querySelector( "svg" ).innerHTML;' ), byName.get( 'Easing: See the curve' ).svg, 'the curve button draws wave-sine' );
+} );
+
+test( 'Add list: pressing a Pro entry opens one line and the Get Pro link under it, again closes it; keys work; search filters them; nothing is written', async () => {
+	await openPanel( PLAIN );
+	await panel( 'd.go( "add" );' );
+	const entry = ( name ) => page.locator( '.nm-panel__entry.nm-panel__teaser', { hasText: name } );
+	const button = ( name ) => entry( name ).locator( '.nm-panel__pick--pro' );
+	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'closed to begin with' );
+	// Create with AI is not in Pro yet (N-05): the same press, the same link, a line in the future tense.
+	await button( 'Create with AI' ).click( FORCE );
+	eq( await button( 'Create with AI' ).getAttribute( 'aria-expanded' ), 'true', 'Create with AI: expanded' );
+	const soonBody = entry( 'Create with AI' ).locator( '.nm-panel__teaser-body' );
+	eq( ( await soonBody.locator( 'p' ).textContent() ).trim(), 'Coming to NovaMotion Pro: describe the motion you want, and the assistant builds it on the page, ready to adjust.', 'Create with AI: its line is in the future tense' );
+	const soonLink = soonBody.locator( 'a' );
+	eq( [ await soonLink.textContent().then( ( x ) => x.trim() ), await soonLink.getAttribute( 'href' ), await soonLink.getAttribute( 'target' ), await soonLink.getAttribute( 'rel' ) ], [ 'Get Pro', 'https://novamotion.unistudio.co/pro/', '_blank', 'noopener noreferrer' ], 'Create with AI: the same Get Pro link' );
+	eq( await button( 'Create with AI' ).getByRole( 'img', { name: 'Coming soon to NovaMotion Pro', exact: true } ).count(), 1, 'Create with AI: its accessible name' );
+	eq( [ await setting( PLAIN, 'nm_type' ), await setting( PLAIN, 'nm_loop_on' ) ], [ '', '' ], 'Create with AI: pressing it writes nothing' );
+	await shot( 'panel-add-soon-preview', '.nm-panel' );
+	await button( 'Create with AI' ).click( FORCE );
+	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'Create with AI: a second press closes it' );
+	await button( 'Scroll Pin' ).click( FORCE );
+	eq( await button( 'Scroll Pin' ).getAttribute( 'aria-expanded' ), 'true', 'expanded' );
+	const body = entry( 'Scroll Pin' ).locator( '.nm-panel__teaser-body' );
+	ok( ( await body.locator( 'p' ).textContent() ).trim().length > 20, 'a line about it' );
+	const link = body.locator( 'a' );
+	eq( [ await link.textContent().then( ( x ) => x.trim() ), await link.getAttribute( 'href' ), await link.getAttribute( 'target' ), await link.getAttribute( 'rel' ) ], [ 'Get Pro', 'https://novamotion.unistudio.co/pro/', '_blank', 'noopener noreferrer' ], 'the Get Pro link: the settings screen’s address, a new tab' );
+	// Under its row, in its own category.
+	ok( await page.evaluate( () => {
+		const b = document.querySelector( '.nm-panel__teaser-body' ).getBoundingClientRect();
+		const r = document.querySelector( '.nm-panel__pick--pro[aria-expanded="true"]' ).getBoundingClientRect();
+		return b.top >= r.bottom - 1 && b.top - r.bottom < 12;
+	} ), 'the preview sits right under the row' );
+	await shot( 'panel-add-pro-preview', '.nm-panel' );
+	// Another one: only one at a time. The same again: closed.
+	await button( 'Page Background' ).click( FORCE );
+	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 1, 'one open at a time' );
+	eq( await button( 'Scroll Pin' ).getAttribute( 'aria-expanded' ), 'false', 'the first closed' );
+	await button( 'Page Background' ).click( FORCE );
+	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'a second press closes it' );
+	eq( await button( 'Page Background' ).getAttribute( 'aria-expanded' ), 'false', 'aria-expanded follows' );
+	// Keyboard: focus, Enter opens, Enter closes; Space too.
+	await button( 'Leave' ).focus();
+	await page.keyboard.press( 'Enter' );
+	eq( await button( 'Leave' ).getAttribute( 'aria-expanded' ), 'true', 'Enter opens' );
+	ok( await page.evaluate( () => document.activeElement?.classList.contains( 'nm-panel__pick--pro' ) ), 'focus stays on the row' );
+	await page.keyboard.press( 'Enter' );
+	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'Enter closes' );
+	await page.keyboard.press( 'Space' );
+	eq( await button( 'Leave' ).getAttribute( 'aria-expanded' ), 'true', 'Space opens' );
+	await page.keyboard.press( 'Space' );
+	// Leaving the list closes it for good.
+	await button( 'Custom' ).click( FORCE );
+	await panel( 'd.go( "list" ); d.go( "add" );' );
+	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'closed again on coming back' );
+	// Pressing a Pro entry writes nothing and adds nothing.
+	eq( [ await setting( PLAIN, 'nm_type' ), await setting( PLAIN, 'nm_loop_on' ), await setting( PLAIN, 'nm_sticky' ) ], [ '', '', '' ], 'nothing written' );
+	eq( await view(), 'add', 'and the Add list stays' );
+	// The search box filters them too.
+	await page.locator( '.nm-panel__search input' ).fill( 'scroll' );
+	const found = ( await addList() ).flatMap( ( g ) => g.items );
+	ok( found.length > 0 && found.every( ( n ) => /scroll/i.test( n ) ), 'only the matches: ' + found.join( ', ' ) );
+	eq( found.filter( ( n ) => n.startsWith( 'pro:' ) ), [ 'pro:Scroll Keyframes', 'pro:Scroll Draw', 'pro:Scroll Pin', 'pro:Text on Scroll' ], 'among them the Pro ones' );
+	await page.locator( '.nm-panel__search input' ).fill( 'keyfr' );
+	eq( await addList(), [ { head: 'Sequence', items: [ 'pro:Keyframes' ] }, { head: 'Scroll', items: [ 'pro:Scroll Keyframes' ] } ], 'Pro entries alone keep their categories' );
+	await page.locator( '.nm-panel__search input' ).fill( 'zzzz' );
+	eq( ( await page.locator( '.nm-panel__empty' ).textContent() ).trim(), 'Nothing matches', 'no match says so' );
+} );
+
+test( 'Add list: a Pro kind registered with the id of a teaser replaces it by the real entry', async () => {
+	await openPanel( PLAIN );
+	await panel( 'd.go( "add" );' );
+	eq( ( await addList() ).find( ( g ) => 'Interaction' === g.head ).items.slice( -1 ), [ 'pro:Cursor Effects' ], 'the teaser first' );
+	// What NovaMotion Pro does: register the kind (the probe's switch stands in for its controls).
+	await page.evaluate( () => window.novaMotion.panel.registerEffectKind( 'cursor', {
+		label: 'Cursor Effects',
+		group: 'interaction',
+		key: 'nm_probe_on',
+		icon: () => 'probe',
+		owns: ( name ) => 'nm_probe_on' === name,
+		groups: [],
+	} ) );
+	await panel( 'd.go( "list" ); d.go( "add" );' );
+	const interaction = ( await addList() ).find( ( g ) => 'Interaction' === g.head ).items;
+	eq( interaction.filter( ( n ) => /Cursor/.test( n ) ), [ 'Cursor Effects' ], 'the real entry, not dimmed, and the teaser is gone' );
+	eq( await page.locator( '.nm-panel__pick--pro' ).count(), PRO_ADD.length - 1, 'the other thirteen stay' );
+	await page.locator( '.nm-panel__pick', { hasText: 'Cursor Effects' } ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_probe_on' ), 'the real kind adds', PLAIN );
+	await panel( 'd.go( "list" );' );
+	// The probe's own kind answers to the same switch, so both are listed.
+	eq( await effectNames( [ 'Probe Wiggle', 'Cursor Effects' ] ), [ 'Probe Wiggle', 'Cursor Effects' ], 'and is listed' );
+	// Leave the page clean for the next test: the kind cannot be unregistered.
+	await openEditor();
+	await load();
+} );
+
+test( 'Pro teasers: crown, a short preview on request and a link — none when Pro is active', async () => {
+	await openPanel( PLAIN );
+	await panel( 'd.go( "add" );' );
+	const names = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__pick--pro .nm-panel__item-name' ) ].map( ( n ) => n.textContent.trim() ) );
+	eq( names, PRO_ADD, 'the teasers, in the Add list’s order' );
+	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__pro' ).count(), PRO_ADD.length - 1, 'each with its crown, but Create with AI (it says "Soon")' );
+	eq( await page.locator( '.nm-panel__pick--pro .nm-panel__soon' ).count(), 1, 'one "Soon"' );
+	eq( await page.locator( '.nm-panel__teaser-body' ).count(), 0, 'nothing open by itself' );
+	await page.locator( '.nm-panel__teaser .nm-panel__pick', { hasText: 'Create with AI' } ).click( FORCE );
 	const body = page.locator( '.nm-panel__teaser-body' );
 	ok( ( await body.locator( 'p' ).textContent() ).trim().length > 20, 'a short preview' );
 	eq( await body.locator( 'a' ).getAttribute( 'href' ), 'https://novamotion.unistudio.co/pro/', 'the link' );
@@ -705,7 +1180,9 @@ test( 'Pro teasers: badge, a short preview on request and a link — none when P
 	eq( await setting( PLAIN, 'nm_type' ), '', 'pressing one writes nothing' );
 	await shot( 'panel-teaser', '.nm-panel' );
 	await page.locator( '.nm-panel__search input' ).fill( 'keyfr' );
-	eq( await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__group--pro .nm-panel__item-name' ) ].map( ( n ) => n.textContent.trim() ) ), [ 'Keyframes' ], 'search narrows them too' );
+	eq( await page.evaluate( () => [ ...document.querySelectorAll( '.nm-panel__pick--pro .nm-panel__item-name' ) ].map( ( n ) => n.textContent.trim() ) ), [ 'Keyframes', 'Scroll Keyframes' ], 'search narrows them too' );
+	// The address comes from the PHP boot data (ProLink::url()): the same as the settings screen.
+	eq( await page.evaluate( () => window.novaMotion.config.pro.url ), 'https://novamotion.unistudio.co/pro/', 'the boot data carries the Pro address' );
 	// With Pro active (the probe empties the list through novamotion_editor_config).
 	wp( 'option', 'update', 'novamotion_probe_hide_teasers', '1' );
 	try {
@@ -713,7 +1190,8 @@ test( 'Pro teasers: badge, a short preview on request and a link — none when P
 		await load();
 		await openPanel( PLAIN );
 		await panel( 'd.go( "add" );' );
-		eq( await page.locator( '.nm-panel__group--pro' ).count(), 0, 'no teasers with Pro active' );
+		eq( await page.locator( '.nm-panel__pick--pro' ).count(), 0, 'no teasers with Pro active' );
+		eq( ( await addList() ).map( ( g ) => g.head ), [ 'Appear & leave', 'Loop', 'Interaction', 'Scroll' ], 'only the free groups remain' );
 	} finally {
 		wp( 'option', 'delete', 'novamotion_probe_hide_teasers' );
 	}
@@ -769,7 +1247,7 @@ const READ_ATTRS = `
 		if ( ! el ) return null;
 		const out = {};
 		for ( const a of el.attributes ) if ( a.name.startsWith( 'data-nm-' ) ) out[ a.name ] = a.value;
-		const cls = [ 'nm-reveal-hidden', 'nm-reveal-touch' ].filter( ( c ) => el.classList.contains( c ) );
+		const cls = [ 'nm-reveal-hidden', 'nm-reveal-touch', 'nm-reveal-gated' ].filter( ( c ) => el.classList.contains( c ) );
 		if ( cls.length ) out.class = cls.join( ' ' );
 		return out;
 	};`;
@@ -845,6 +1323,72 @@ test( 'Canvas: Live Preview off stops the motion; the eye stops it; each comes b
 	}, 'the eye: no entrance', HEAD );
 	await page.locator( '.nm-panel__eye' ).first().click();
 	await until( ( i ) => document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?._nmEntrance, 'the eye again: the entrance is back', HEAD );
+} );
+
+/** [ start, end ] of the drawn part of the first path in an element of the canvas, 0..1 (what Anime writes: spec of tests/kit/run.mjs). */
+const drawnIn = ( id ) => inCanvas( `
+	const p = w.document.querySelector( ".elementor-element-" + a + " path" );
+	if ( ! p || ! p.hasAttribute( "stroke-dasharray" ) ) return null;
+	const offset = Number( p.getAttribute( "stroke-dashoffset" ) );
+	const dash = Number( String( p.getAttribute( "stroke-dasharray" ) ).split( /[\\s,]+/ )[ 0 ] );
+	return [ -offset / 1000, ( dash - offset ) / 1000 ];`, id );
+
+test( 'Canvas: SVG Draw is written and plays while Live Preview is on, plays again when a control changes, and stops with Live Preview off', async () => {
+	await setSettings( DRAW, { nm_draw: 'yes', nm_draw_start: 'load', nm_draw_duration: 0.3, nm_draw_ease: 'linear' } );
+	await until( ( i ) => /start: load; dir: in; dur: 0\.3;/.test( document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?.getAttribute( 'data-nm-draw' ) || '' ), 'data-nm-draw in the canvas', DRAW );
+	await until( async ( i ) => {
+		const p = document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i + ' path' );
+		if ( ! p || ! p.hasAttribute( 'stroke-dasharray' ) ) return false;
+		const offset = Number( p.getAttribute( 'stroke-dashoffset' ) );
+		return ( Number( String( p.getAttribute( 'stroke-dasharray' ) ).split( /[\s,]+/ )[ 0 ] ) - offset ) / 1000 > 0.99;
+	}, 'the outline drawn in', DRAW, 10000 );
+
+	// A control changes: the draw starts over (the outline is back near nothing, and runs again).
+	await setSettings( DRAW, { nm_draw_duration: 8, nm_draw_dir: 'in' } );
+	await until( ( i ) => /dur: 8;/.test( document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?.getAttribute( 'data-nm-draw' ) || '' ), 'the new value in the canvas', DRAW );
+	await pause( 700 );
+	const [ , end ] = await drawnIn( DRAW );
+	ok( end < 0.6, 'the draw started over: drawn ' + end );
+	await pause( 600 );
+	const [ , later ] = await drawnIn( DRAW );
+	ok( later > end, 'and is running: ' + end + ' → ' + later );
+
+	// Live Preview off: nothing written, the shapes as the SVG has them.
+	await setSettings( DRAW, { nm_editor_preview: '' } );
+	await until( ( i ) => {
+		const el = document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i );
+		const p = el?.querySelector( 'path' );
+		return el && ! el.hasAttribute( 'data-nm-draw' ) && p && ! p.hasAttribute( 'stroke-dasharray' );
+	}, 'Live Preview off: no Draw, the SVG as it is', DRAW );
+	await setSettings( DRAW, { nm_editor_preview: 'yes' } );
+	await until( ( i ) => document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?.hasAttribute( 'data-nm-draw' ), 'Live Preview on: Draw again', DRAW );
+	await setSettings( DRAW, { nm_draw: '' } );
+	await until( ( i ) => ! document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?.hasAttribute( 'data-nm-draw' ), 'Draw off: the attribute is gone', DRAW );
+} );
+
+test( 'Conflicts: SVG Draw takes no part in them — it adds no line, and only marks the Entrance tab as in use', async () => {
+	await setSettings( HEAD, { nm_loop_on: 'yes', nm_loop: 'float', nm_interaction: 'hover', nm_interaction_effect: 'lift', nm_scroll_fx: 'yes', nm_sfx_y: 'yes', nm_sticky: 'yes' } );
+	await until( ( i ) => document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?.hasAttribute( 'data-nm-sticky' ), 'the layers written in the canvas', HEAD );
+	await pause( 500 );
+	const before = await page.evaluate( ( i ) => window.novaMotion.conflicts.explain( elementor.getContainer( i ) ), HEAD );
+	const attrsBefore = await canvasAttrs( HEAD );
+	await setSettings( HEAD, { nm_draw: 'yes', nm_draw_dir: 'in-out', nm_draw_fill: 'fade' } );
+	await until( ( i ) => document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i )?.hasAttribute( 'data-nm-draw' ), 'Draw written in the canvas', HEAD );
+	await pause( 400 );
+	const after = await page.evaluate( ( i ) => window.novaMotion.conflicts.explain( elementor.getContainer( i ) ), HEAD );
+	eq( after.warnings, before.warnings, 'the same lines with Draw on' );
+	eq( Object.values( after.warnings ).flat().length, Object.values( before.warnings ).flat().length, 'no line more' );
+	// What the page does is the same: Draw's attribute is added, no other layer loses anything.
+	const attrsAfter = await canvasAttrs( HEAD );
+	ok( /dir: in-out;/.test( attrsAfter[ 'data-nm-draw' ] || '' ), 'Draw written: ' + JSON.stringify( attrsAfter ) );
+	delete attrsAfter[ 'data-nm-draw' ];
+	eq( sorted( attrsAfter ), sorted( attrsBefore ), 'every other layer written as before' );
+	// On a bare element: nothing to explain, the Entrance tab marked.
+	await setSettings( PLAIN, { nm_draw: 'yes' } );
+	const bare = await page.evaluate( ( i ) => window.novaMotion.conflicts.explain( elementor.getContainer( i ) ), PLAIN );
+	eq( Object.values( bare.warnings ).flat(), [], 'a bare element with Draw: no line' );
+	eq( bare.inUse.entrance, true, 'the Entrance tab is in use' );
+	eq( [ bare.inUse.interaction, bare.inUse.scroll ], [ false, false ], 'the others are not' );
 } );
 
 /** Open the NovaMotion section of an element in Elementor's panel, unfolded, on a tab. */
@@ -926,6 +1470,132 @@ test( 'Probe: its conflict rule, line and tab mark (novaMotion.conflicts) and it
 	await page.evaluate( () => localStorage.removeItem( 'novaMotionFolded' ) );
 } );
 
+test( 'Editor options (N-11): novaMotion.editor.optionsOf and optionLabel read a control’s choices, its groups flattened', async () => {
+	const r = await page.evaluate( ( i ) => {
+		const c = elementor.getContainer( i );
+		const e = window.novaMotion.editor;
+		const effects = e.optionsOf( c, 'nm_effect' );
+		return {
+			pairs: effects.every( ( p ) => Array.isArray( p ) && 2 === p.length && 'string' === typeof p[ 0 ] && 'string' === typeof p[ 1 ] ),
+			values: effects.map( ( [ v ] ) => v ),
+			label: e.optionLabel( c, 'nm_effect', 'fade-up' ),
+			found: ( effects.find( ( [ v ] ) => 'fade-up' === v ) || [] )[ 1 ],
+			unknown: [ e.optionsOf( c, 'nm_nothing_here' ), e.optionLabel( c, 'nm_effect', 'no-such-effect' ) ],
+		};
+	}, PLAIN );
+	ok( r.pairs && r.values.includes( 'fade-up' ) && r.values.includes( 'fade' ), 'the effect list as [ value, label ] pairs, from its groups: ' + r.values.slice( 0, 6 ).join( ', ' ) );
+	eq( new Set( r.values ).size, r.values.length, 'each value once' );
+	ok( '' !== r.label && r.label === r.found, 'optionLabel gives the label optionsOf lists: ' + r.label );
+	eq( r.unknown, [ [], '' ], 'an unknown control or value has none' );
+} );
+
+test( 'Canvas extend context (N-10b): an extension is told the conflict rule, the media query and whether it is a Container, as PHP’s novamotion_resolve is', async () => {
+	await inCanvas( `
+		w.__ctxOff = w.novaMotion.canvas.extend( ( container, settings, attrs, ctx ) => {
+			if ( a !== container.id || ! ctx ) return {};
+			ctx.resolved.pin = 'changed by one extension';
+			return { 'data-nm-probe-ctx': JSON.stringify( ctx ) };
+		} );
+		w.__ctxSecond = w.novaMotion.canvas.extend( ( container, settings, attrs, ctx ) => ( a === container.id ? { 'data-nm-probe-pin': ctx.resolved.pin } : {} ) );
+	`, PLAIN );
+	await setSettings( PLAIN, { nm_type: 'reveal', nm_effect: 'fade-up', nm_sticky: 'yes', nm_mobile_off: 'yes' } );
+	const got = await until( ( i ) => {
+		const el = document.getElementById( 'elementor-preview-iframe' ).contentDocument.querySelector( '.elementor-element-' + i );
+		const ctx = el?.getAttribute( 'data-nm-probe-ctx' );
+		return ctx && /from:/.test( el.getAttribute( 'data-nm-motion' ) || '' ) && { ctx: JSON.parse( ctx ), pin: el.getAttribute( 'data-nm-probe-pin' ), motion: el.getAttribute( 'data-nm-motion' ) };
+	}, 'the extension’s attribute in the canvas', PLAIN );
+	eq( Object.keys( got.ctx ), [ 'resolved', 'media', 'container' ], 'the fourth argument has resolved, media and container' );
+	eq( got.ctx.resolved.skip.entrance, [ 'y' ], 'resolved: the pin takes the entrance’s rise' );
+	ok( '' !== got.ctx.media && got.motion.includes( "media: '" + got.ctx.media + "'" ), 'media is the query the element’s own attribute carries: ' + got.ctx.media );
+	eq( got.ctx.container, false, 'a widget is not a Container' );
+	eq( got.pin, 'sticky', 'each extension gets its own copy' );
+	await inCanvas( 'w.__ctxOff(); w.__ctxSecond();' );
+	await setSettings( PLAIN, { nm_type: '', nm_effect: 'fade-up', nm_sticky: '', nm_mobile_off: '' } );
+} );
+
+test( 'Canvas media query hooks (novaMotion.canvas.mediaQuery, N-07): every media: key and the reveal gate follow them; removing one goes back', async () => {
+	const r = await inCanvas( `
+		const c = w.novaMotion.canvas;
+		const s = { nm_type: 'reveal', nm_effect: 'fade', nm_loop_on: 'yes', nm_interaction: 'hover', nm_interaction_effect: 'fade', nm_interaction_hidden: 'yes',
+			nm_draw: 'yes', nm_sticky: 'yes', nm_scroll_fx: 'yes', nm_sfx_y: 'yes', nm_mouse_tilt: '', nm_velocity_skew: '' };
+		// data-nm-trigger names the trigger ("hover"); it carries no media key.
+		const medias = ( a ) => Object.entries( a ).filter( ( [ k ] ) => k.startsWith( 'data-nm-' ) && 'data-nm-trigger' !== k ).map( ( [ k, v ] ) => [ k, ( String( v ).match( /media: '([^']*)'/ ) || [] )[ 1 ] || '' ] );
+		const before = c.attributes( s );
+		const seen = [];
+		const offA = c.mediaQuery( ( q, settings ) => { seen.push( [ q, settings.nm_type ] ); return '(min-width: 1px) and (max-width: 2px)'; } );
+		const offB = c.mediaQuery( ( q ) => q + ' and (orientation: landscape)' );
+		const offBad = c.mediaQuery( () => { throw new Error( 'boom' ); } );
+		const hooked = c.attributes( s );
+		offA(); offB(); offBad();
+		const after = c.attributes( s );
+		return { before: medias( before ), hooked: medias( hooked ), after: medias( after ), seen, cls: [ before.class || '', hooked.class || '', after.class || '' ] };
+	` );
+	ok( r.before.length >= 4 && r.before.every( ( [ , m ] ) => '' === m ), 'no hook, no Turn off on mobile: no media key (' + r.before.map( ( [ k ] ) => k ).join( ', ' ) + ')' );
+	ok( r.hooked.every( ( [ , m ] ) => '(min-width: 1px) and (max-width: 2px) and (orientation: landscape)' === m ), 'every attribute carries the hooks\' query, in order: ' + JSON.stringify( r.hooked ) );
+	eq( r.seen[ 0 ], [ '', 'reveal' ], 'a hook gets the query so far and the settings' );
+	ok( ! /nm-reveal-gated/.test( r.cls[ 0 ] ) && /nm-reveal-gated/.test( r.cls[ 1 ] ) && ! /nm-reveal-gated/.test( r.cls[ 2 ] ), 'Hidden Until Triggered is gated only while a query applies: ' + JSON.stringify( r.cls ) );
+	eq( r.after, r.before, 'removed: back to the free switch' );
+	// The throwing hook is skipped and reported once (the query stays as it was):
+	// that console error is this test's, not a failure of the page.
+	const reported = errors.filter( ( e ) => e.includes( 'a canvas media query hook failed' ) );
+	eq( reported.length, 1, 'the throwing hook is reported once' );
+	for ( let i = errors.length - 1; i >= 0; i-- ) if ( errors[ i ].includes( 'a canvas media query hook failed' ) ) errors.splice( i, 1 );
+} );
+
+test( 'Effect values hooks (novaMotion.conflicts.effectValues, N-09): the canvas attributes and the conflict explainer both read them; removing one goes back', async () => {
+	// A fade does not move x; Sticky pins the element, so it only matters once x is there.
+	const fade = { nm_type: 'reveal', nm_effect: 'fade', nm_interaction: 'hover', nm_interaction_effect: 'grow' };
+	await setSettings( PLAIN, { ...fade, nm_sticky: 'yes' } );
+	const told = () => page.evaluate( ( i ) => JSON.stringify( window.novaMotion.conflicts.explain( elementor.getContainer( i ) ).warnings.entrance ), PLAIN );
+	const toldWhen = async ( want, what ) => {
+		for ( let i = 0; i < 60; i++ ) {
+			const t = await told();
+			if ( want === /horizontal position/.test( t ) ) return t;
+			await pause( 100 );
+		}
+		throw new Fail( 'timed out waiting for ' + what );
+	};
+	const canvas = ( sticky ) => inCanvas( `
+		const attrs = w.novaMotion.canvas.attributes( { nm_type: 'reveal', nm_effect: 'fade', nm_interaction: 'hover', nm_interaction_effect: 'grow', nm_sticky: a ? 'yes' : '' } );
+		return { motion: attrs[ 'data-nm-motion' ] || '', anim: attrs[ 'data-nm-trigger-anim' ] || '' };
+	`, sticky );
+
+	const before = { told: await told(), plain: await canvas( false ) };
+	ok( ! /horizontal position/.test( before.told ), 'before: a pin skips nothing of a fade: ' + before.told );
+	ok( ! /x:/.test( before.plain.motion ), 'before: no x in the canvas attribute: ' + before.plain.motion );
+
+	const seen = await page.evaluate( () => {
+		window.__effectSeen = [];
+		window.__effectOff = [
+			window.novaMotion.conflicts.effectValues( ( values, layer, settings ) => {
+				window.__effectSeen.push( [ layer, settings.nm_effect ] );
+				return 'entrance' === layer ? { ...values, x: 123 } : { ...values, y: 'bad', unknown: 5 };
+			} ),
+			window.novaMotion.conflicts.effectValues( () => { throw new Error( 'boom' ); } ),
+		];
+		return window.novaMotion.conflicts.effectValueHooks().length;
+	} );
+	eq( seen, 2, 'both functions are registered in the editor window' );
+
+	const hooked = { told: await toldWhen( true, 'the explainer to see x as moved' ), plain: await canvas( false ) };
+	ok( /x: 123/.test( hooked.plain.motion ), 'the canvas attribute carries x 123 (read through window.top): ' + hooked.plain.motion );
+	ok( ! /y:/.test( hooked.plain.anim ) && /scale: 1.05/.test( hooked.plain.anim ), 'a wrong kind of value falls back to the preset’s, an unknown field is dropped: ' + hooked.plain.anim );
+	ok( await page.evaluate( () => window.__effectSeen.some( ( [ l, e ] ) => 'entrance' === l && 'fade' === e ) && window.__effectSeen.some( ( [ l ] ) => 'interaction' === l ) ), 'a function is told the layer and the settings' );
+
+	await page.evaluate( () => { window.__effectOff.forEach( ( off ) => off() ); } );
+	eq( await page.evaluate( () => window.novaMotion.conflicts.effectValueHooks().length ), 0, 'unregistered' );
+	const after = { told: await toldWhen( false, 'the explainer back to the preset' ), plain: await canvas( false ) };
+	eq( after, before, 'removed: the explainer and the canvas are back to the preset' );
+
+	// The throwing function is skipped and reported (the values stay as they were):
+	// those console errors are this test's, not a failure of the page.
+	const reported = errors.filter( ( e ) => e.includes( 'an effect values hook failed' ) );
+	ok( reported.length >= 1, 'the throwing function is reported' );
+	for ( let i = errors.length - 1; i >= 0; i-- ) if ( errors[ i ].includes( 'an effect values hook failed' ) ) errors.splice( i, 1 );
+
+	await setSettings( PLAIN, { nm_type: '', nm_effect: 'fade-up', nm_interaction: '', nm_interaction_effect: 'grow', nm_sticky: '' } );
+} );
+
 // ── Parity: the canvas writes what PHP writes ───────────────────────────────
 
 const P = ( n ) => 'c' + String( n ).padStart( 6, '0' );
@@ -973,6 +1643,16 @@ const PARITY = [
 		PW( 36, { nm_probe_on: 'yes', nm_probe_amount: '7', nm_velocity_skew: 'yes' } ),
 		PW( 37, { nm_type: 'reveal', nm_effect: 'fade', nm_editor_preview: '', nm_interaction: 'hover', nm_sticky: 'yes' } ),
 		PW( 38, { nm_type: 'reveal', nm_effect: 'clip', nm_stagger: 'yes', nm_stagger_duration: 0, nm_delay: '-1', nm_position: '' } ),
+		PW( 41, { nm_draw: 'yes' } ),
+		PW( 42, { nm_draw: 'yes', nm_draw_start: 'load', nm_draw_dir: 'in-out', nm_draw_duration: '2.25', nm_draw_delay: 0.5, nm_draw_ease: 'elastic', nm_draw_stagger: '0.1', nm_draw_fill: 'fade', nm_draw_once: '', nm_draw_target: ".logo path; <b>x</b> 'y'", nm_mobile_off: 'yes' } ),
+		PW( 43, { nm_draw: 'yes', nm_draw_dir: 'bogus', nm_draw_duration: 99, nm_draw_delay: '-3', nm_draw_stagger: 'abc', nm_draw_ease: 'no-such-ease', nm_draw_target: 'g > '.repeat( 60 ) } ),
+		PW( 44, { nm_draw: 'yes', nm_draw_dir: 'out', nm_editor_preview: '' } ),
+		PW( 45, { nm_draw: 'yes', nm_type: 'reveal', nm_effect: 'blur-up', nm_loop_on: 'yes', nm_loop: 'float', nm_sticky: 'yes' } ),
+		PW( 46, { nm_scroll_fx: 'yes', nm_sfx_y: 'yes', nm_sfx_y_dir: 'down', nm_sfx_y_speed: '6.5', nm_sfx_y_from: 10, nm_sfx_y_to: '90', nm_sfx_fade: 'yes', nm_sfx_fade_dir: 'out-in', nm_sfx_blur: 'yes', nm_sfx_blur_speed: 99, nm_sfx_relative: 'page' } ),
+		PW( 47, { nm_scroll_fx: 'yes', nm_sfx_scale: 'yes', nm_sfx_scale_dir: 'bogus', nm_sfx_scale_from: '70', nm_sfx_scale_to: 5, nm_sfx_rot: 'yes', nm_mobile_off: 'yes', nm_type: 'reveal', nm_effect: 'fade-up' } ),
+		PW( 48, { nm_scroll_fx: 'yes', nm_sfx_x: 'yes', nm_sfx_fade: 'yes', nm_editor_preview: '' } ),
+		PW( 49, { nm_interaction: 'hover', nm_interaction_effect: 'fade', nm_interaction_hidden: 'yes', nm_mobile_off: 'yes' } ),
+		PW( 50, { nm_interaction: 'click', nm_interaction_effect: 'lift', nm_interaction_hidden: 'yes', nm_interaction_hidden_touch: 'yes', nm_mobile_off: 'yes' } ),
 	] ),
 	PC( 4, { nm_type: 'reveal', nm_effect: 'clip-bottom', nm_stagger: 'yes', nm_stagger_duration: 0.2, nm_delay: '0', nm_ease: 'unknown-ease' } ),
 	PC( 13, { nm_type: 'timeline', nm_timeline_trigger: 'visible', nm_timeline_replay: 'first', nm_timeline_repeat: 2, nm_timeline_hold: 1, nm_timeline_fade: '0.5', nm_timeline_gap: 0.4, nm_timeline_delay: 0.2, nm_timeline_reduced: 'fade' }, [
@@ -1010,6 +1690,9 @@ const sorted = ( o ) => o && Object.fromEntries( Object.entries( o ).sort( ( a, 
 
 let parityId = 0;
 
+/** Cases with Live Preview off: the page plays them, the canvas only the Scroll tab's Sticky and Scroll Speed. */
+const PREVIEW_OFF = () => [ P( 37 ), P( 44 ), P( 48 ) ];
+
 test( 'Parity: for every case, the attributes PHP renders on the page are the ones the canvas writes in the editor', async () => {
 	const ids = parityIds();
 	const html = await ( await ctx.request.get( `${ SITE }/?page_id=${ parityId }&preview=true` ) ).text();
@@ -1028,7 +1711,7 @@ test( 'Parity: for every case, the attributes PHP renders on the page are the on
 		const doc = document.getElementById( 'elementor-preview-iframe' ).contentDocument;
 		const read = new Function( 'doc', 'id', reader + 'return read( doc, id );' );
 		return list.every( ( [ id, want ] ) => ! want || Object.keys( read( doc, id ) || {} ).length );
-	}, 'the canvas written', [ ids.map( ( id ) => [ id, Object.keys( php[ id ] ).filter( ( k ) => 'data-nm-sticky' !== k && 'data-nm-velocity-skew' !== k ).length > 0 && P( 37 ) !== id ] ), READ_ATTRS ], 30000 );
+	}, 'the canvas written', [ ids.map( ( id ) => [ id, Object.keys( php[ id ] ).filter( ( k ) => 'data-nm-sticky' !== k && 'data-nm-velocity-skew' !== k ).length > 0 && ! PREVIEW_OFF().includes( id ) ] ), READ_ATTRS ], 30000 );
 	await pause( 800 );
 
 	const editor = await page.evaluate( ( [ list, reader ] ) => {
@@ -1053,7 +1736,7 @@ test( 'Parity: for every case, the attributes PHP renders on the page are the on
 		}
 		// The canvas: the page's, minus the scroll / intro gates; with Live Preview off, only the Scroll tab.
 		let want = sorted( canvasVersion( onPage ) );
-		if ( P( 37 ) === id ) want = sorted( Object.fromEntries( Object.entries( want ).filter( ( [ k ] ) => 'data-nm-sticky' === k ) ) );
+		if ( PREVIEW_OFF().includes( id ) ) want = sorted( Object.fromEntries( Object.entries( want ).filter( ( [ k ] ) => [ 'data-nm-sticky', 'data-nm-velocity-skew' ].includes( k ) ) ) );
 		if ( JSON.stringify( sorted( editor[ id ].dom ) ) !== JSON.stringify( want ) ) {
 			fails.push( `${ id } canvas:\n          want   ${ JSON.stringify( want ) }\n          canvas ${ JSON.stringify( sorted( editor[ id ].dom ) ) }` );
 		}
@@ -1065,6 +1748,9 @@ test( 'Parity: for every case, the attributes PHP renders on the page are the on
 	// Live Preview off: the page still plays it (above); the canvas does not.
 	eq( editor[ P( 37 ) ].dom[ 'data-nm-motion' ], undefined, 'Live Preview off: no entrance in the canvas' );
 	ok( /scroll: true/.test( php[ P( 37 ) ][ 'data-nm-motion' ] || '' ), 'Live Preview off: the page still has it' );
+	eq( [ editor[ P( 44 ) ].dom[ 'data-nm-draw' ], editor[ P( 48 ) ].dom[ 'data-nm-scroll' ] ], [ undefined, undefined ], 'Live Preview off: no Draw and no Scroll Effects in the canvas' );
+	ok( !! php[ P( 44 ) ][ 'data-nm-draw' ] && !! php[ P( 48 ) ][ 'data-nm-scroll' ], 'Live Preview off: the page still has both' );
+	ok( /^start: view; dir: in; dur: 1\.5; delay: 0; ease: smooth; stagger: 0; fill: none; once: 1;$/.test( php[ P( 41 ) ][ 'data-nm-draw' ] || '' ), 'Draw’s default attribute: ' + php[ P( 41 ) ][ 'data-nm-draw' ] );
 
 	await openEditor();
 	await load();
@@ -1809,7 +2495,7 @@ test( 'Dock editing: a marker is added with M, named, dragged, renamed and delet
 	// Double-click renames.
 	await page.locator( '.nm-dock__marker' ).dblclick();
 	await until( () => document.querySelector( '.nm-dock__marker-input' ), 'double-click opens the name' );
-	await page.keyboard.press( 'Control+a' );
+	await page.keyboard.press( 'ControlOrMeta+a' );
 	await page.keyboard.type( 'Beat' );
 	await page.keyboard.press( 'Enter' );
 	await until( ( i ) => /"name":"Beat"/.test( elementor.getContainer( i ).settings.get( 'nm_timeline_markers' ) ), 'renamed', DOCK );
@@ -1975,7 +2661,409 @@ test( 'Dock editing: a registered part is dragged, committed, copied and deleted
 } );
 
 
+test( 'Dock editing: a part with several bars on a row is told which bar — drag, limits, commit, ease, copy, remove, facts and the menu get it (N-12)', async () => {
+	await page.evaluate( () => {
+		const seen = window.__multiSeen = [];
+		const k = ( bar ) => ( bar ? bar.dataset.key : null );
+		const at = ( bar ) => ( 'two' === k( bar ) ? 0.6 : 0 );
+		window.__multiOff = [
+			window.novaMotion.dock.registerPart( 'multi', {
+				label: 'Multi',
+				draw( lane, row, entry, kit ) {
+					if ( ! row.in ) return;
+					[ 'one', 'two' ].forEach( ( key ) => {
+						const bar = kit.el( 'div', 'nm-dock__bar multi-bar multi-' + key, { text: key } );
+						const from = row.in[ 1 ] + 0.35 + ( 'two' === key ? 0.6 : 0 );
+						kit.position( bar, from, from + 0.4 );
+						bar.dataset.part = 'multi';
+						bar.dataset.key = key;
+						lane.appendChild( bar );
+					} );
+				},
+				drag( entry, bar ) {
+					seen.push( [ 'drag', k( bar ) ] );
+					const from = entry.row.in[ 1 ] + 0.35 + at( bar );
+					return [ from, from + 0.4 ];
+				},
+				limits( entry, bar ) {
+					seen.push( [ 'limits', k( bar ) ] );
+					return { min: 0 };
+				},
+				commit( d ) {
+					if ( 'multi' === d.part ) seen.push( [ 'commit', k( d.bar ) ] );
+				},
+				ease( entry, bar ) {
+					seen.push( [ 'ease', k( bar ) ] );
+					return { current: '', set() {}, title: 'Multi ' + k( bar ), defaults: true };
+				},
+				copy( entry, bar ) {
+					seen.push( [ 'copy', k( bar ) ] );
+					return { keys: [] };
+				},
+				remove( entry, bar ) {
+					seen.push( [ 'remove', k( bar ) ] );
+					return null;
+				},
+				facts( entry, bar ) {
+					if ( bar ) seen.push( [ 'facts', k( bar ) ] );
+					return [];
+				},
+			} ),
+			window.novaMotion.dock.registerMenu( ( entry, part, extra ) => {
+				if ( 'multi' === part ) seen.push( [ 'menu', k( extra.bar ) ] );
+				return [];
+			} ),
+		];
+	} );
+	const seen = () => page.evaluate( () => window.__multiSeen.splice( 0 ).map( ( e ) => e.join( ':' ) ) );
+	await openDock();
+	await pause( 600 );
+	const pps = await ppsNow();
+
+	// Dragged, the second bar: every hook of the drag hears of the second bar.
+	const two = await boxOf( `.nm-dock__line[data-id="${ DB }"] .multi-two` );
+	await seen();
+	await dragFrom( two.x + 8, two.y + two.height / 2, Math.round( 0.2 * pps ), { alt: true } );
+	await pause( 300 );
+	const dragged = await seen();
+	ok( dragged.includes( 'drag:two' ) && dragged.includes( 'limits:two' ) && dragged.includes( 'commit:two' ) && ! dragged.some( ( e ) => e.endsWith( ':one' ) ), 'drag, limits and commit get the second bar: ' + dragged.join( ', ' ) );
+
+	// Its menu, its easing and its copy.
+	await page.locator( `.nm-dock__line[data-id="${ DB }"] .multi-two` ).click( { button: 'right' } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Easing…' } ).click();
+	await until( () => /Multi two/.test( document.querySelector( '.nm-dock-ease .nm-dock-menu__title' )?.textContent || '' ), 'the easing picker of the second bar' );
+	await page.keyboard.press( 'Escape' );
+	await page.locator( `.nm-dock__line[data-id="${ DB }"] .multi-two` ).click( { button: 'right' } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Copy Multi' } ).click();
+	const menu = await seen();
+	ok( menu.includes( 'menu:two' ) && menu.includes( 'ease:two' ) && menu.includes( 'copy:two' ) && ! menu.some( ( e ) => e.endsWith( ':one' ) ), 'the menu, Easing… and Copy get the second bar: ' + menu.join( ', ' ) );
+
+	// Pressed, the first bar is the one marked; the footer and Delete hear of it.
+	await page.locator( `.nm-dock__line[data-id="${ DB }"] .multi-one` ).click();
+	await pause( 300 );
+	eq( await page.evaluate( ( i ) => [ 'one', 'two' ].map( ( key ) => document.querySelector( `.nm-dock__line[data-id="${ i }"] .multi-${ key }` ).classList.contains( 'is-active' ) ), DB ), [ true, false ], 'only the pressed bar is marked' );
+	await page.locator( '.nm-dock' ).focus();
+	await page.keyboard.press( 'Delete' );
+	const pressed = await seen();
+	ok( pressed.includes( 'facts:one' ) && pressed.includes( 'remove:one' ) && ! pressed.some( ( e ) => e.endsWith( ':two' ) ), 'facts and Delete get the first bar: ' + pressed.join( ', ' ) );
+
+	await page.evaluate( () => window.__multiOff.forEach( ( off ) => off() ) );
+	await until( () => ! document.querySelector( '.multi-bar' ), 'the part taken back' );
+} );
+
 // ── The Motion Spec (Q-044) ─────────────────────────────────────────────────
+
+// ── Dock: SVG Draw as a bar (Q-077, D-54, D-58) ─────────────────────────────
+
+/** The Draw sequence's scale: pixels a second, from its first row's In bar (1s long). */
+const drawPps = async () => ( await boxOf( `.nm-dock__line[data-id="${ DT1 }"] .nm-dock__bar--in` ) ).width;
+const drawBar = ( id ) => boxOf( `.nm-dock__line[data-id="${ id }"] .nm-dock__bar--draw` );
+const drawGrip = ( id, edge ) => boxOf( `.nm-dock__line[data-id="${ id }"] .nm-dock__bar--draw .nm-dock__grip--${ edge }` );
+/** The engine's own map of the Draw sequence: each row's in and draw, to the millisecond. */
+const drawMap = () => inCanvas( `const m = w.document.querySelector( ".elementor-element-" + a )?._nmTimelineMap;
+	const r = ( s ) => ( s ? s.map( ( n ) => Math.round( n * 1000 ) / 1000 ) : null );
+	return m ? m.rows.map( ( row ) => ( { id: row.el.dataset.id, in: r( row.in ), draw: r( row.draw ), ease: row.drawEase || null } ) ) : null;`, DT );
+const drawSettingIs = ( id, key, value, what ) => until( ( [ i, k, v ] ) => JSON.stringify( elementor.getContainer( i ).settings.get( k ) ) === JSON.stringify( v ), what, [ id, key, value ] );
+const openDrawDock = async ( id = DT1 ) => {
+	await openDock( id, 3 );
+	await until( () => document.querySelector( '.nm-dock__host' )?.textContent === 'Draw sequence', 'the dock on the Draw sequence', null, 20000 );
+	await pause( 600 );
+};
+
+test( 'Dock: SVG Draw is a bar on its element’s row — beside the In, alone on a Draw-only row; its name, legend, tooltip, colour; the canvas plays it on the Timeline’s clock', async () => {
+	// The logo selected: its row keeps its colours (the others go grey, as for any row).
+	await openDrawDock( DT2 );
+	eq( await page.evaluate( () => [ ...document.querySelectorAll( '.nm-dock__line[data-id]' ) ].map( ( l ) => l.dataset.id ) ), [ DT1, DT2, DT3 ], 'one row per child, the Draw-only child included' );
+	eq( await drawMap(), [
+		{ id: DT1, in: [ 0, 1 ], draw: null, ease: null },
+		{ id: DT2, in: [ 0.5, 1 ], draw: [ 0.75, 2.25 ], ease: 'smooth' },
+		{ id: DT3, in: null, draw: [ 1, 2 ], ease: 'linear' },
+	], 'the engine’s map: the Draw 0.25s after the In’s start; the Draw-only child 1s after the Timeline’s start' );
+
+	const pps = await drawPps();
+	const lane = await boxOf( `.nm-dock__line[data-id="${ DT1 }"] .nm-dock__lane` );
+	const at = ( box ) => ( box.x - lane.x - 20 ) / pps;
+	const d2 = await drawBar( DT2 );
+	const d3 = await drawBar( DT3 );
+	near( at( d2 ), 0.75, 'the logo’s Draw starts at 0.75s' );
+	near( d2.width / pps, 1.5, 'and lasts 1.5s' );
+	near( at( d3 ), 1, 'the mark’s Draw starts at 1s' );
+	near( d3.width / pps, 1, 'and lasts 1s' );
+	const rowsOf = await page.evaluate( ( ids ) => ids.map( ( id ) => {
+		const l = document.querySelector( `.nm-dock__line[data-id="${ id }"]` );
+		const bar = l.querySelector( '.nm-dock__bar--draw' );
+		return {
+			bars: [ ...l.querySelectorAll( '.nm-dock__bar' ) ].map( ( b ) => b.dataset.part ).filter( ( p ) => 'probe' !== p ), // the probe draws its own on every In row
+			effect: l.querySelector( '.nm-dock__effect' ).textContent,
+			under: bar.classList.contains( 'is-under' ),
+			grips: bar.querySelectorAll( '.nm-dock__grip' ).length,
+			name: bar.querySelector( '.nm-dock__bar-name' )?.textContent || '',
+			icon: !! bar.querySelector( '.nm-dock__bar-name svg path' ),
+			title: bar.title,
+			ease: !! bar.querySelector( '.nm-dock__bar-ease' ),
+			bg: getComputedStyle( bar ).backgroundColor,
+		};
+	} ), [ DT2, DT3 ] );
+	eq( rowsOf.map( ( r ) => r.bars ), [ [ 'in', 'draw' ], [ 'draw' ] ], 'the logo’s row: its In and its Draw; the mark’s: its Draw alone' );
+	eq( rowsOf.map( ( r ) => r.effect ), [ 'Fade', 'SVG Draw' ], 'the name cell: the In’s effect, or SVG Draw on a Draw-only row' );
+	ok( rowsOf[ 0 ].under && ! rowsOf[ 1 ].under, 'the longer Draw lies under the In (the shorter bar on top)' );
+	ok( rowsOf.every( ( r ) => 2 === r.grips && 'SVG Draw' === r.name && r.icon && r.ease ), 'grips at both ends, the scribble and its name, an easing chip: ' + JSON.stringify( rowsOf ) );
+	ok( /^SVG Draw · Draw in · 1\.50s$/.test( rowsOf[ 0 ].title ), 'its tooltip: ' + rowsOf[ 0 ].title );
+	eq( rowsOf[ 0 ].bg, 'rgb(163, 230, 53)', 'the lime of the source palette (--nm-dock-draw)' );
+	const legend = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-dock__legend-key' ) ].map( ( k ) => k.textContent.trim() + ':' + getComputedStyle( k.querySelector( '.nm-dock__swatch' ) ).backgroundColor ) );
+	ok( legend.includes( 'SVG Draw:rgb(163, 230, 53)' ), 'the legend has SVG Draw in its colour: ' + legend.join( ' | ' ) );
+
+	// The canvas: the dock holds the Timeline and the Draw follows its clock.
+	await page.evaluate( () => window.novaMotion.dock.seekTo( 0.5 ) );
+	await pause( 300 );
+	eq( ( await drawnIn( DT2 ) ).map( ( n ) => Math.round( n * 100 ) / 100 ), [ 0, 0 ], 'at 0.5s the logo is not drawn yet (no flash)' );
+	eq( ( await drawnIn( DT3 ) ).map( ( n ) => Math.round( n * 100 ) / 100 ), [ 0, 0 ], 'nor the mark' );
+	await page.evaluate( () => window.novaMotion.dock.seekTo( 1.5 ) );
+	await pause( 300 );
+	near( ( await drawnIn( DT3 ) )[ 1 ], 0.5, 'at 1.5s the mark (linear, 1 → 2s) is half drawn', 0.03 );
+	await page.evaluate( () => window.novaMotion.dock.seekTo( 2.3 ) );
+	await pause( 300 );
+	eq( ( await drawnIn( DT2 ) ).map( ( n ) => Math.round( n * 100 ) / 100 ), [ 0, 1 ], 'at 2.3s the logo is drawn' );
+	ok( await inCanvas( 'return 0 === w.novaMotion.kit.allScenes().filter( ( s ) => s.trigger && s.trigger.closest && s.trigger.closest( ".elementor-element-" + a ) ).length;', DT ), 'no scroll scene of its own for a Draw in the Timeline' );
+	// Side by side for the eye (--shots): the Timeline itself selected (every
+	// row in colour), and with the logo's row selected, beside the dock
+	// sequence's In and Loop bars; dark, then light.
+	for ( const theme of [ 'dark', 'light' ] ) {
+		await setTheme( theme );
+		await select( DT );
+		await until( () => ! document.querySelector( '.nm-dock' ).classList.contains( 'has-focus' ), 'no row in focus' );
+		await page.evaluate( () => window.novaMotion.dock.seekTo( 1.2 ) );
+		await pause( 500 );
+		await shot( 'q077-draw-timeline', '.nm-dock' );
+		await select( DT2 );
+		await pause( 500 );
+		await shot( 'q077-draw-selected', '.nm-dock' );
+		await select( DOCK );
+		await until( () => document.querySelector( '.nm-dock__host' )?.textContent === 'Dock sequence', 'the dock sequence' );
+		await page.evaluate( () => window.novaMotion.dock.seekTo( 1.2 ) );
+		await pause( 500 );
+		await shot( 'q077-inloop-timeline', '.nm-dock' );
+	}
+} );
+
+test( 'Dock editing: dragging the Draw bar writes its Draw Delay, its grips its Draw Duration; never before its In; one undo each', async () => {
+	await openDrawDock();
+	const pps = await drawPps();
+
+	// The mark's Draw (Draw-only): +0.5s → Draw Delay 1.5 (from the Timeline's start).
+	const d3 = await drawBar( DT3 );
+	await dragFrom( d3.x + d3.width / 2, d3.y + d3.height / 2, Math.round( 0.5 * pps ), { alt: true } );
+	await drawSettingIs( DT3, 'nm_draw_delay', 1.5, 'the mark’s Draw Delay 1.5' );
+	eq( await setting( DT3, 'nm_draw_duration' ), 1, 'its Duration untouched' );
+	await until( ( i ) => {
+		const r = document.getElementById( 'elementor-preview-iframe' ).contentWindow.document.querySelector( '.elementor-element-' + i )._nmTimelineMap.rows[ 2 ];
+		return Math.abs( r.draw[ 0 ] - 1.5 ) < 0.005;
+	}, 'the engine’s map has it at 1.5s', DT );
+	await undo();
+	await drawSettingIs( DT3, 'nm_draw_delay', 1, 'one undo: back to 1' );
+
+	// Its left grip, -0.4s: starts at 0.6 and still ends at 2 — Delay and Duration in one step.
+	await pause( 600 );
+	const start = await drawGrip( DT3, 'start' );
+	await dragFrom( start.x + start.width / 2, start.y + start.height / 2, -Math.round( 0.4 * pps ), { alt: true } );
+	await drawSettingIs( DT3, 'nm_draw_delay', 0.6, 'Draw Delay 0.6' );
+	near( await setting( DT3, 'nm_draw_duration' ), 1.4, 'Draw Duration 1.4, the end kept' );
+	await undo();
+	await until( ( i ) => 1 === elementor.getContainer( i ).settings.get( 'nm_draw_delay' ) && 1 === elementor.getContainer( i ).settings.get( 'nm_draw_duration' ), 'one undo restores both', DT3 );
+
+	// The logo's Draw: its right grip +0.5s → Draw Duration 2.0; its Delay and the In untouched.
+	await pause( 600 );
+	const end = await drawGrip( DT2, 'end' );
+	await dragFrom( end.x + end.width / 2, end.y + end.height / 2, Math.round( 0.5 * pps ), { alt: true } );
+	await drawSettingIs( DT2, 'nm_draw_duration', 2, 'Draw Duration 2' );
+	eq( [ await setting( DT2, 'nm_draw_delay' ), await setting( DT2, 'nm_position' ), await setting( DT2, 'nm_duration' ) ], [ 0.25, '0.5', 0.5 ], 'the Delay and the In untouched' );
+	await undo();
+	await drawSettingIs( DT2, 'nm_draw_duration', 1.5, 'one undo' );
+
+	// Dragged far left it stops at its In's start: Draw Delay 0, never less.
+	await pause( 600 );
+	const d2 = await drawBar( DT2 );
+	await dragFrom( d2.x + d2.width - 40, d2.y + d2.height / 2, -Math.round( 2 * pps ), { alt: true } );
+	await drawSettingIs( DT2, 'nm_draw_delay', 0, 'Draw Delay 0: the Draw starts with its In' );
+	eq( await setting( DT2, 'nm_position' ), '0.5', 'the In stays' );
+} );
+
+test( 'Dock editing: the Draw bar’s easing — chip, double-click and Easing… open the picker with the Draw’s own easings and write nm_draw_ease; one undo', async () => {
+	await openDrawDock();
+	await page.locator( `.nm-dock__line[data-id="${ DT2 }"] .nm-dock__bar--draw .nm-dock__bar-ease` ).click();
+	const title = await until( () => document.querySelector( '.nm-dock-ease .nm-dock-menu__title' )?.textContent, 'the easing picker' );
+	eq( title, 'Easing · SVG Draw', 'the picker names the bar' );
+	const items = await page.evaluate( () => [ ...document.querySelectorAll( '.nm-dock-ease__item' ) ].map( ( b ) => b.textContent.trim() + ( b.classList.contains( 'is-current' ) ? '*' : '' ) ) );
+	eq( items.length, 8, 'the Draw’s eight easings, no Default: ' + items.join( ', ' ) );
+	ok( items.includes( 'Smooth*' ) && ! items.some( ( t ) => /^Default/.test( t ) ), 'Smooth is the current one: ' + items.join( ', ' ) );
+	await page.locator( '.nm-dock-ease__item', { hasText: 'Bounce' } ).click();
+	await drawSettingIs( DT2, 'nm_draw_ease', 'bounce', 'nm_draw_ease written' );
+	eq( await setting( DT2, 'nm_ease' ), '', 'the In’s easing untouched' );
+	await undo();
+	await drawSettingIs( DT2, 'nm_draw_ease', 'smooth', 'one undo restores it' );
+
+	// The right-click menu: Easing…, copy, paste, delete — named SVG Draw.
+	await pause( 600 );
+	await page.locator( `.nm-dock__line[data-id="${ DT3 }"] .nm-dock__bar--draw` ).click( { button: 'right', position: { x: 30, y: 10 } } );
+	const menu = await until( () => [ ...document.querySelectorAll( '.nm-dock-menu__item' ) ].map( ( b ) => b.textContent.trim() ), 'the bar’s menu' );
+	eq( await page.evaluate( () => document.querySelector( '.nm-dock-menu__title' ).textContent ), 'Drawn mark · SVG Draw', 'the menu names the element and the bar' );
+	ok( [ 'Play this element', 'Easing…' ].every( ( t ) => menu.includes( t ) ) && menu.some( ( t ) => /^Copy SVG Draw/.test( t ) ) && menu.some( ( t ) => /^Delete SVG Draw/.test( t ) ), 'its items: ' + menu.join( ' | ' ) );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Easing…' } ).click();
+	await page.locator( '.nm-dock-ease__item', { hasText: 'Expo' } ).click();
+	await drawSettingIs( DT3, 'nm_draw_ease', 'expo', 'Easing… writes it too' );
+
+	// A double-click on the bar opens the same picker.
+	await pause( 600 );
+	const d3 = await drawBar( DT3 );
+	await page.mouse.dblclick( d3.x + 30, d3.y + d3.height / 2 );
+	eq( await until( () => document.querySelector( '.nm-dock-ease .nm-dock-menu__title' )?.textContent, 'the picker from a double-click' ), 'Easing · SVG Draw', 'double-click: the picker' );
+	await page.keyboard.press( 'Escape' );
+
+	// The footer, with the row selected.
+	await page.mouse.click( d3.x + 30, d3.y + d3.height / 2 );
+	const facts = await until( () => document.querySelector( '.nm-dock__facts' )?.textContent.includes( 'Draw' ) && document.querySelector( '.nm-dock__facts' ).textContent, 'the footer' );
+	ok( /Drawn mark/.test( facts ) && /SVG Draw · Draw in/.test( facts ) && /Draw 1\.00s → 2\.00s/.test( facts ) && /Expo/.test( facts ), 'the footer: name, SVG Draw, its span and easing: ' + facts );
+} );
+
+test( 'Dock editing: a Draw-only row moves whole (nudge, align, a group drag write its Draw Delay); a Draw moves with its In, and stays put when the In’s start is resized', async () => {
+	await openDrawDock();
+	const pps = await drawPps();
+
+	// Nudge the mark (its Draw bar active): +0.05s.
+	const d3 = await drawBar( DT3 );
+	await page.mouse.click( d3.x + 30, d3.y + d3.height / 2 );
+	await pause( 400 );
+	await page.locator( '.nm-dock' ).focus();
+	await page.keyboard.press( 'Alt+ArrowRight' );
+	await drawSettingIs( DT3, 'nm_draw_delay', 1.05, 'nudged: Draw Delay 1.05' );
+	await undo();
+	await drawSettingIs( DT3, 'nm_draw_delay', 1, 'undone' );
+
+	// Pick the title and the mark, align their starts: the mark's Draw goes to 0.
+	await pause( 600 );
+	const t1 = await barBox( DT1 );
+	await page.mouse.click( t1.x + 20, t1.y + t1.height / 2 );
+	await page.keyboard.down( 'Shift' );
+	await page.mouse.click( d3.x + 30, d3.y + d3.height / 2 );
+	await page.keyboard.up( 'Shift' );
+	await until( () => document.querySelectorAll( '.nm-dock__line.is-picked' ).length === 2, 'two rows picked' );
+	await page.locator( '.nm-dock__arrange-btn', { hasText: 'Align starts' } ).click();
+	await drawSettingIs( DT3, 'nm_draw_delay', 0, 'aligned: the mark’s Draw starts at 0' );
+	eq( await setting( DT1, 'nm_position' ) || '', '', 'the title stays where it is' );
+	await undo();
+	await drawSettingIs( DT3, 'nm_draw_delay', 1, 'one undo' );
+
+	// The two still picked: dragging the mark's Draw moves both (+0.5s).
+	await pause( 800 );
+	const again = await drawBar( DT3 );
+	await dragFrom( again.x + 30, again.y + again.height / 2, Math.round( 0.5 * pps ), { alt: true } );
+	await drawSettingIs( DT3, 'nm_draw_delay', 1.5, 'group drag: the mark +0.5' );
+	await positionIs( DT1, '0.5', 'and the title with it' );
+	await undo();
+	await drawSettingIs( DT3, 'nm_draw_delay', 1, 'one undo for both' );
+	await page.keyboard.press( 'Escape' );
+
+	// The logo's In dragged +0.5s: nm_position moves, the Draw goes with it (its Delay unchanged).
+	await pause( 800 );
+	const in2 = await barBox( DT2 );
+	await dragFrom( in2.x + 10, in2.y + in2.height / 2, Math.round( 0.5 * pps ), { alt: true } );
+	await positionIs( DT2, '1', 'the In at 1s' );
+	eq( await setting( DT2, 'nm_draw_delay' ), 0.25, 'the Draw Delay unchanged' );
+	await until( ( i ) => {
+		const r = document.getElementById( 'elementor-preview-iframe' ).contentWindow.document.querySelector( '.elementor-element-' + i )._nmTimelineMap.rows[ 1 ];
+		return Math.abs( r.draw[ 0 ] - 1.25 ) < 0.005;
+	}, 'the Draw follows: now at 1.25s', DT );
+	await undo();
+	await positionIs( DT2, '0.5', 'undone' );
+
+	// Its In's left grip -0.3s: the In starts at 0.2, the Draw stays at 0.75 (Delay 0.55).
+	await pause( 800 );
+	const g = await boxOf( `.nm-dock__line[data-id="${ DT2 }"] .nm-dock__bar--in .nm-dock__grip--start` );
+	await dragFrom( g.x + g.width / 2, g.y + g.height / 2, -Math.round( 0.3 * pps ), { alt: true } );
+	await positionIs( DT2, '0.2', 'the In starts at 0.2' );
+	near( await setting( DT2, 'nm_draw_delay' ), 0.55, 'the Draw stays where it was: Delay 0.55' );
+	await undo();
+	await until( ( i ) => '0.5' === elementor.getContainer( i ).settings.get( 'nm_position' ) && 0.25 === elementor.getContainer( i ).settings.get( 'nm_draw_delay' ), 'one undo restores the In and the Draw', DT2 );
+} );
+
+test( 'Dock editing: copy / paste and delete the SVG Draw part (as a Spec); copy / paste a Timeline’s timing carries each Draw', async () => {
+	await openDrawDock();
+
+	// Copy the logo's Draw, paste it on the mark: its settings, as the Spec's `draw`.
+	await page.locator( `.nm-dock__line[data-id="${ DT2 }"] .nm-dock__bar--draw` ).click( { button: 'right', position: { x: 120, y: 10 } } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Copy SVG Draw' } ).click();
+	const clip = await page.evaluate( () => JSON.parse( localStorage.getItem( 'novaMotionDockClipboard' ) ) );
+	// Duration 1.5 is the default, which a Spec leaves out; pasting (replace) writes it back.
+	eq( [ clip.part, clip.spec?.draw?.on, clip.spec?.draw?.duration ?? 'default', clip.spec?.draw?.delay ], [ 'draw', true, 'default', 0.25 ], 'kept as a Spec' );
+	await page.locator( `.nm-dock__line[data-id="${ DT3 }"] .nm-dock__bar--draw` ).click( { button: 'right', position: { x: 30, y: 10 } } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Paste SVG Draw' } ).click();
+	await drawSettingIs( DT3, 'nm_draw_duration', 1.5, 'the mark has the logo’s Draw Duration' );
+	eq( [ await setting( DT3, 'nm_draw_delay' ), await setting( DT3, 'nm_draw_ease' ), await setting( DT3, 'nm_type' ) || '' ], [ 0.25, 'smooth', '' ], 'its Delay and easing, and no In' );
+	await undo();
+	await drawSettingIs( DT3, 'nm_draw_duration', 1, 'one undo' );
+
+	// Delete with the key: the Draw goes off, the element stays; one undo brings it back.
+	await pause( 600 );
+	const d3 = await drawBar( DT3 );
+	await page.mouse.click( d3.x + 30, d3.y + d3.height / 2 );
+	await pause( 400 );
+	await page.locator( '.nm-dock' ).focus();
+	await page.keyboard.press( 'Delete' );
+	await drawSettingIs( DT3, 'nm_draw', '', 'Delete switched the Draw off' );
+	await until( ( i ) => ! document.querySelector( `.nm-dock__line[data-id="${ i }"]` ), 'its row is gone', DT3 );
+	await undo();
+	await drawSettingIs( DT3, 'nm_draw', 'yes', 'one undo brings it back' );
+	await until( ( i ) => document.querySelector( `.nm-dock__line[data-id="${ i }"] .nm-dock__bar--draw` ), 'and its bar', DT3 );
+
+	// Timing: copy, change both Draws, paste back: each Draw where it was — one undo step.
+	await pause( 600 );
+	await page.locator( '.nm-dock__ruler' ).click( { button: 'right', position: { x: 400, y: 12 } } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Copy this Timeline’s timing' } ).click();
+	const timing = await page.evaluate( () => JSON.parse( localStorage.getItem( 'novaMotionDockTiming' ) ) );
+	eq( timing.rows.map( ( r ) => [ r.in, r.parts?.draw || null ] ), [ [ [ 0, 1 ], null ], [ [ 0.5, 1 ], { at: 0.75, length: 1.5 } ], [ null, { at: 1, length: 1 } ] ], 'every row, the Draw-only one included, with its Draw' );
+	await setSettings( DT2, { nm_draw_delay: 1, nm_draw_duration: 0.5 } );
+	await setSettings( DT3, { nm_draw_delay: 3, nm_draw_duration: 2 } );
+	await until( ( i ) => document.getElementById( 'elementor-preview-iframe' ).contentWindow.document.querySelector( '.elementor-element-' + i )._nmTimelineMap.rows[ 2 ].draw[ 0 ] > 2.9, 'the changed Timeline', DT );
+	await pause( 1200 );
+	await page.locator( '.nm-dock__ruler' ).click( { button: 'right', position: { x: 400, y: 12 } } );
+	await page.locator( '.nm-dock-menu__item', { hasText: 'Paste timing onto this Timeline' } ).click();
+	await drawSettingIs( DT3, 'nm_draw_delay', 1, 'the mark’s Draw back at 1s' );
+	eq( [ await setting( DT3, 'nm_draw_duration' ), await setting( DT2, 'nm_draw_delay' ), await setting( DT2, 'nm_draw_duration' ) ], [ 1, 0.25, 1.5 ], 'its length, and the logo’s Draw' );
+	await undo();
+	await drawSettingIs( DT3, 'nm_draw_delay', 3, 'ONE undo restores both Draws' );
+	eq( await setting( DT2, 'nm_draw_delay' ), 1, 'the logo’s too' );
+	// End on a step in force: an undone step left here is discarded by the
+	// next write, and "Spec: write()" counts history steps.
+	await setSettings( DT3, { nm_draw_delay: 1, nm_draw_duration: 1 } );
+	await drawSettingIs( DT3, 'nm_draw_delay', 1, 'put back' );
+} );
+
+test( 'Canvas: a Timeline’s Draw child follows Live Preview — off, it leaves the Timeline and its shapes stay drawn; on, it is back on the clock', async () => {
+	await openDrawDock();
+	await setSettings( DT3, { nm_editor_preview: '' } );
+	await until( ( i ) => {
+		const m = document.getElementById( 'elementor-preview-iframe' ).contentWindow.document.querySelector( '.elementor-element-' + i )?._nmTimelineMap;
+		return m && 2 === m.rows.length;
+	}, 'the Timeline without the mark', DT );
+	eq( await drawnIn( DT3 ), null, 'Live Preview off: nothing written on its shapes (fully drawn)' );
+	await until( ( i ) => ! document.querySelector( `.nm-dock__line[data-id="${ i }"]` ), 'its row is gone from the dock', DT3 );
+	await setSettings( DT3, { nm_editor_preview: 'yes' } );
+	await until( ( i ) => document.querySelector( `.nm-dock__line[data-id="${ i }"] .nm-dock__bar--draw` ), 'back on the Timeline', DT3 );
+	eq( ( await drawMap() )[ 2 ].draw, [ 1, 2 ], 'at its place on the clock' );
+} );
+
+test( 'Spec: context() gives a Timeline’s Draw rows — draw spans, a Draw-only child with in: null; the panel’s Sequence lists it', async () => {
+	await openDrawDock();
+	const ctxRows = await spec( 'return s.context( a ).tree.timeline.rows;', DT );
+	eq( ctxRows, [
+		{ element: DT1, in: [ 0, 1 ] },
+		{ element: DT2, in: [ 0.5, 1 ], draw: [ 0.75, 2.25 ] },
+		{ element: DT3, in: null, draw: [ 1, 2 ] },
+	], 'context(): the engine’s map, Draw included' );
+	await openPanel( DT );
+	const seq = await until( () => document.querySelectorAll( '.nm-panel__seq' ).length >= 3 && [ ...document.querySelectorAll( '.nm-panel__seq' ) ].map( ( n ) => n.textContent.replace( /\s+/g, ' ' ).trim() ), 'the Sequence list' );
+	ok( seq.some( ( t ) => /Drawn mark/.test( t ) && /1–2s/.test( t ) ), 'the Draw-only child is in the Sequence with its span: ' + seq.join( ' | ' ) );
+} );
 
 const spec = ( body, arg ) => page.evaluate( ( [ b, a ] ) => ( new Function( 's', 'a', b ) )( window.novaMotion.spec, a ), [ body, arg ] );
 /** Every setting of an element, as Elementor holds it (for exact before / after). */
@@ -1989,7 +3077,7 @@ function phpSpec( method, value ) {
 	try {
 		fs.writeFileSync( file, JSON.stringify( value ) );
 		const code = `echo wp_json_encode( NovaMotion\\Spec::${ method }( json_decode( file_get_contents( ${ JSON.stringify( file ) } ), true ) ) );`;
-		const out = execFileSync( 'wp', [ `--path=${ WP_PATH }`, '--allow-root', '--quiet', '--exec=define( "REST_REQUEST", true );', 'eval', code ], { encoding: 'utf8', stdio: [ 'ignore', 'pipe', 'ignore' ] } );
+		const out = wp( '--exec=define( "REST_REQUEST", true );', 'eval', code );
 		return JSON.parse( out.slice( out.indexOf( '{' ) ) );
 	} finally {
 		fs.rmSync( path.dirname( file ), { recursive: true, force: true } );
@@ -2081,9 +3169,11 @@ test( 'Spec: describe() lists every free effect, easing, loop and field from PHP
 	const f = Object.fromEntries( d.fields.map( ( x ) => [ x.path, x ] ) );
 	eq( [ f[ 'entrance.duration' ].min, f[ 'entrance.duration' ].max, f[ 'entrance.duration' ].default ], [ 0.1, 5, 0.8 ], 'limits from the control' );
 	eq( f[ 'timeline.trigger' ].options.map( ( o ) => o.value ), [ 'autoplay', 'visible' ], 'the free triggers' );
-	ok( d.fields.filter( ( x ) => x.key.startsWith( 'nm_probe' ) ).every( ( x ) => x.pro ), 'the probe’s parts are marked Pro' );
-	ok( d.fields.filter( ( x ) => ! x.key.startsWith( 'nm_probe' ) ).every( ( x ) => ! x.pro ), 'free fields are not' );
-	eq( d.pro, [ 'probe.on', 'probe.amount', 'probe.mode', 'entrance.tracks' ], 'the Pro list' );
+	const probes = ( x ) => x.key.startsWith( 'nm_probe' ) || 'nm_devices' === x.key;
+	ok( d.fields.filter( probes ).every( ( x ) => x.pro ), 'the probe’s parts are marked Pro' );
+	ok( d.fields.filter( ( x ) => ! probes( x ) ).every( ( x ) => ! x.pro ), 'free fields are not' );
+	eq( d.pro, [ 'probe.on', 'probe.amount', 'probe.mode', 'entrance.tracks', 'devices' ], 'the Pro list' );
+	eq( [ f.devices.base, f.devices.default, f.devices.options ], [ 'list', [], [ 'desktop', 'tablet', 'mobile' ].map( ( value ) => ( { value, label: value } ) ) ], 'a list: its base, an empty default, and its options like an enum’s' );
 	eq( f[ 'entrance.tracks' ].type, 'probe-tracks', 'a part with a type of its own' );
 	const registered = await spec( 'const r = s.register( "probe.note", { key: "nm_probe_note", type: "text", pro: true } ); return [ r, s.register( "entrance.type", { key: "nm_x", type: "text" } ), s.describe().pro.includes( "probe.note" ) ];' );
 	eq( registered, [ true, false, true ], 'a part claimed from JavaScript is listed; a free path cannot be taken' );
@@ -2156,8 +3246,10 @@ test( 'Spec: PHP and JS validate alike — the same Spec, cleaned the same, the 
 		loop: { on: true, motion: 'spin', shine: { global: 'globals/colors?id=accent' }, strength: 0, count: 3.9, origin_x: 'middle' },
 		interaction: { type: 'hover', effect: 'lift', selector: 'a[href^=http]' },
 		mouse: { tilt: { on: true, speed: 75.5, depth: '.layer' } },
-		scroll: { sticky: { on: true, offset: -10, z_index: '12' } },
+		scroll: { sticky: { on: true, offset: -10, z_index: '12' }, effects: [ { type: 'scale', dir: 'sideways', speed: 99, range: [ 80, 20 ] }, { type: 'y' }, { type: 'y', dir: 'down' }, { type: 'spin' }, { type: 'fade', dir: 'in-out', speed: '2.5', range: [ 10.4, 140 ] }, 'x' ], relative: 'moon' },
+		draw: { on: true, start: 'scrub', dir: 'in-out', duration: 99, delay: '0.5', ease: 'smooth', stagger: -1, fill: 'fade', once: false, target: '<b>x</b>.logo   path; "a" ' + 'z'.repeat( 150 ) },
 		off: { loop: 'yes', 'bad kind': 'x' },
+		devices: [ 'mobile', 'nope', 'desktop', 'mobile', 7, [ 'x' ], null ],
 		preview: false,
 		nope: { deep: 1 },
 		children: [ { element: 'ok1', entrance: { at: 0.333 } }, { entrance: {} }, 'x' ],
@@ -2168,13 +3260,174 @@ test( 'Spec: PHP and JS validate alike — the same Spec, cleaned the same, the 
 	eq( js.issues.map( ( i ) => i.path + ':' + i.code ).sort(), php.issues.map( ( i ) => i.path + ':' + i.code ).sort(), 'the same issues' );
 	eq( js.ok && php.ok, true, 'both read it' );
 	ok( js.issues.length > 15, 'and there are many: ' + js.issues.length );
+	eq( js.spec.devices, [ 'desktop', 'mobile' ], 'a list: the allowed strings, each once, in the options order (the same in PHP, above)' );
+
+	// A list that is not a list, and the lists that are fine, are told alike by both.
+	for ( const devices of [ 'desktop', 3, true, { a: 'desktop' }, [], [ 'tablet', 'desktop' ], [ 'desktop', 'tablet', 'mobile' ] ] ) {
+		const one = { spec: 1, devices };
+		const a = await spec( 'return s.validate( a );', one );
+		const b = phpSpec( 'validate', one );
+		eq( [ ordered( a.spec ), a.issues.map( ( i ) => i.path + ':' + i.code ) ], [ ordered( b.spec ), b.issues.map( ( i ) => i.path + ':' + i.code ) ], 'a list, PHP and JS alike: ' + JSON.stringify( devices ) );
+	}
 
 	// Read the same: an element's settings as PHP and JavaScript see them.
-	await setSettings( HEAD, { nm_position: '+=0.2', nm_loop_on: 'yes', nm_loop_amount: { unit: 'px', size: 3, sizes: [] }, nm_off: 'sticky:yes', nm_timeline_markers: '[{"t":1,"name":"M"}]', nm_mouse_tilt_glare: '' } );
+	await setSettings( HEAD, { nm_position: '+=0.2', nm_loop_on: 'yes', nm_loop_amount: { unit: 'px', size: 3, sizes: [] }, nm_off: 'sticky:yes', nm_timeline_markers: '[{"t":1,"name":"M"}]', nm_mouse_tilt_glare: '', nm_scroll_fx: 'yes', nm_sfx_y: 'yes', nm_sfx_y_speed: 7, nm_sfx_fade: 'yes', nm_sfx_fade_dir: 'out-in', nm_sfx_fade_from: 15, nm_sfx_relative: 'page', nm_draw: 'yes', nm_draw_dir: 'out', nm_draw_duration: 2.5, nm_draw_stagger: 0.1, nm_draw_once: '', nm_draw_target: '.a path', nm_devices: [ 'mobile', 'desktop', 'gone' ] } );
 	const settings = await page.evaluate( ( i ) => elementor.getContainer( i ).settings.toJSON( { remove: [ 'default' ] } ), HEAD );
 	const jsRead = await spec( 'return s.read( a );', HEAD );
 	delete jsRead.element;
 	eq( ordered( jsRead ), ordered( phpSpec( 'from_settings', settings ) ), 'the same Spec from the same settings' );
+} );
+
+test( 'Panel rows: a hidden control gets no row — not even the "Edit in the panel" link — while a control Elementor shows still does', async () => {
+	await openPanel( PLAIN );
+	const names = () => panel( 'return d.sharedRows.map( ( r ) => [ r.name, r.type ] );' );
+	const before = await names();
+	ok( before.length > 0 && before.every( ( [ , type ] ) => 'panel' !== type ), 'the shared rows as they are: ' + JSON.stringify( before ) );
+	const kept = await page.evaluate( () => window.novaMotion.panel.sharedRows() );
+	try {
+		// nm_probe_tracks and nm_devices are HIDDEN controls (the probe's); nm_scroll_fx is a switch Elementor shows.
+		await page.evaluate( () => window.novaMotion.panel.sharedRows( ( list ) => list.concat( [ 'nm_probe_tracks', 'nm_devices', 'nm_scroll_fx' ] ) ) );
+		const after = await names();
+		eq( after.map( ( [ n ] ) => n ), before.map( ( [ n ] ) => n ).concat( [ 'nm_scroll_fx' ] ), 'only the visible control joined the rows' );
+		ok( await page.evaluate( () => 'hidden' === elementor.getContainer( 'a100003' ).settings.controls.nm_devices.type ), 'and nm_devices is a hidden control' );
+		await panel( 'd.go( "list" );' );
+		eq( await page.locator( '.nm-panel__fld--link' ).count(), 0, 'no "Edit in the panel" link is drawn for a hidden control' );
+	} finally {
+		await page.evaluate( ( list ) => window.novaMotion.panel.sharedRows( () => list ), kept );
+	}
+	eq( await names(), before, 'put back' );
+} );
+
+test( 'Spec: a list (devices, N-08) is the array setting — written in the options order, read back, copied and pasted, saved clean, and cleared again', async () => {
+	const written = await page.evaluate( ( id ) => window.novaMotion.spec.write( id, { spec: 1, devices: [ 'tablet', 'desktop', 'tablet', 'nope' ] }, { mode: 'merge' } ), BOX );
+	eq( [ written.ok, written.issues.map( ( i ) => i.path + ':' + i.code ) ], [ true, [ 'devices:cleaned' ] ], 'written; what it may not pick is reported' );
+	eq( await setting( BOX, 'nm_devices' ), [ 'desktop', 'tablet' ], 'the setting is the array, in the options order' );
+	eq( await spec( 'return s.read( a ).devices;', BOX ), [ 'desktop', 'tablet' ], 'read back as the same array' );
+
+	// The clipboard API, not the panel's Copy button: that one is for elements with an effect.
+	await page.evaluate( ( i ) => window.novaMotion.clipboard.copy( elementor.getContainer( i ) ), BOX );
+	const clip = await page.evaluate( () => elementorCommon.storage.get( 'novaMotionClipboard' ) );
+	eq( clip.spec.devices, [ 'desktop', 'tablet' ], 'the clipboard carries devices' );
+	await page.evaluate( ( i ) => window.novaMotion.clipboard.paste( [ elementor.getContainer( i ) ] ), PLAIN );
+	await until( ( i ) => elementor.getContainer( i ).settings.get( 'nm_devices' ).length, 'pasted', PLAIN );
+	eq( await setting( PLAIN, 'nm_devices' ), [ 'desktop', 'tablet' ], 'paste writes the same devices' );
+
+	// Garbage is refused and changes nothing; an empty list is a value.
+	const refused = await spec( 'return s.write( a, { spec: 1, devices: "desktop" }, { mode: "merge" } );', BOX );
+	eq( [ refused.issues.map( ( i ) => i.path + ':' + i.code ), await setting( BOX, 'nm_devices' ) ], [ [ 'devices:invalid' ], [ 'desktop', 'tablet' ] ], 'text is refused and the setting stays' );
+	await spec( 'return s.write( a, { spec: 1, devices: [] }, { mode: "merge" } );', BOX );
+	eq( await setting( BOX, 'nm_devices' ), [], 'an empty list clears it' );
+	await spec( 'return s.write( a, { spec: 1, devices: [ "mobile" ] }, { mode: "merge" } );', BOX );
+	await spec( 'return s.write( a, { spec: 1 } );', BOX );
+	eq( await setting( BOX, 'nm_devices' ), [], 'a whole write puts it back to the empty list' );
+
+	// Registered from JavaScript, a list names its options or is not registered.
+	eq( await spec( `return [
+		s.register( 'probe.list_none', { key: 'nm_probe_list_none', type: 'list' } ),
+		s.register( 'probe.list_empty', { key: 'nm_probe_list_empty', type: 'list', options: [] } ),
+		s.register( 'probe.list_mixed', { key: 'nm_probe_list_mixed', type: 'list', options: [ 'a', 1 ] } ),
+		s.register( 'probe.list_own', { key: 'nm_probe_list_own', type: 'probe-list', base: 'list' } ),
+		s.register( 'probe.list', { key: 'nm_probe_list', type: 'list', options: [ 'a', 'b', 'a' ], pro: true } ),
+	];` ), [ false, false, false, false, true ], 'a list without a non-empty list of strings as options is refused' );
+	eq( await spec( `const f = s.describe().fields.find( ( x ) => 'probe.list' === x.path );
+		return [ f.base, f.options, f.default, s.validate( { spec: 1, probe: { list: [ 'b', 'x', 'a', 'b' ] } } ).spec.probe.list, s.toSettings( { probe: { list: [ 'b' ] } }, { mode: 'merge' } ), s.fromSettings( { nm_probe_list: [ 'b', 'a' ] } ).probe.list ];` ),
+	[ 'list', [ { value: 'a', label: 'a' }, { value: 'b', label: 'b' } ], [], [ 'a', 'b' ], { nm_probe_list: [ 'b' ] }, [ 'a', 'b' ] ], 'a registered list: options like an enum’s, cleaned, written and read as the array' );
+
+	// A json part with `store: 'array'` keeps the array in its setting (N-08 widened), read back from either form.
+	eq( await spec( `const clips = [ { at: 0.5 }, { at: 1 } ];
+		return [
+			s.register( 'probe.clips', { key: 'nm_probe_clips', type: 'json', store: 'array' } ),
+			s.register( 'probe.clip_text', { key: 'nm_probe_clip_text', type: 'json', store: 'yes' } ),
+			s.toSettings( { probe: { clips } }, { mode: 'merge' } ),
+			s.fromSettings( { nm_probe_clips: clips } ).probe.clips,
+			s.fromSettings( { nm_probe_clips: '[{"at":2}]' } ).probe.clips,
+			s.toSettings( { probe: { clip_text: [ 1 ] } }, { mode: 'merge' } ),
+		];` ), [ true, true, { nm_probe_clips: [ { at: 0.5 }, { at: 1 } ] }, [ { at: 0.5 }, { at: 1 } ], [ { at: 2 } ], { nm_probe_clip_text: '[1]' } ], 'store "array": the setting is the array; text still reads; another store value keeps JSON text' );
+	eq( await spec( `return s.describe().fields.find( ( f ) => 'entrance.tracks' === f.path ).store ?? 'none';` ), 'none', 'a json part without it is text, as before' );
+
+	// Saved: what is invalid goes (the save guard), a valid list stays as stored.
+	await setSettings( BOX, { nm_devices: [ 'mobile', 'gone', 'desktop' ] } );
+	await setSettings( PLAIN, { nm_devices: [ 'tablet' ] } );
+	await saveDraft();
+	eq( [ stored( BOX ).nm_devices, stored( PLAIN ).nm_devices ], [ [ 'desktop', 'mobile' ], [ 'tablet' ] ], 'saved: the invalid list cleaned, the valid one as it was' );
+	eq( phpSpec( 'from_settings', stored( BOX ) ).devices, [ 'desktop', 'mobile' ], 'PHP reads the same array' );
+	await setSettings( BOX, { nm_devices: [] } );
+	await setSettings( PLAIN, { nm_devices: [] } );
+} );
+
+test( 'Spec: Scroll Effects write the stored settings, read back as written, copy and paste as a Spec, and clear again', async () => {
+	const effects = [ { type: 'y', dir: 'down', speed: 6, range: [ 10, 90 ] }, { type: 'blur', dir: 'in-out', speed: 2.5, range: [ 0, 100 ] } ];
+	const written = await page.evaluate( ( [ id, list ] ) => window.novaMotion.spec.write( id, { spec: 1, scroll: { effects: list, relative: 'page' } }, { mode: 'merge' } ), [ BOX, effects ] );
+	eq( [ written.ok, written.issues ], [ true, [] ], 'written with no issues' );
+	eq(
+		await page.evaluate( ( id ) => [ 'nm_scroll_fx', 'nm_sfx_y', 'nm_sfx_y_dir', 'nm_sfx_y_speed', 'nm_sfx_y_from', 'nm_sfx_y_to', 'nm_sfx_blur', 'nm_sfx_blur_dir', 'nm_sfx_x', 'nm_sfx_relative' ].map( ( k ) => elementor.getContainer( id ).settings.get( k ) ), BOX ),
+		[ 'yes', 'yes', 'down', 6, 10, 90, 'yes', 'in-out', '', 'page' ],
+		'the master switch, the rows that are on with their values, the others off'
+	);
+	eq( await spec( 'return s.read( a ).scroll;', BOX ), { effects, relative: 'page' }, 'read back as written' );
+
+	// The panel's Copy is on for an element whose only motion is a Scroll Effect, and the clipboard holds the list.
+	await openPanel( BOX );
+	ok( await page.locator( '.nm-panel__copy' ).isEnabled(), 'Copy is on with only Scroll Effects' );
+	await page.locator( '.nm-panel__copy' ).click();
+	const clip = await page.evaluate( () => elementorCommon.storage.get( 'novaMotionClipboard' ) );
+	eq( clip.spec.scroll, { effects, relative: 'page' }, 'the clipboard carries scroll.effects' );
+
+	await spec( 'return s.write( a, { spec: 1, scroll: { effects: null } }, { mode: "merge" } );', BOX );
+	eq( [ await setting( BOX, 'nm_scroll_fx' ), await setting( BOX, 'nm_sfx_y' ), await setting( BOX, 'nm_sfx_relative' ) ], [ '', '', 'page' ], 'null switches every row off and leaves Relative to' );
+
+	await page.locator( '.nm-panel__paste' ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_scroll_fx' ), 'pasted back', BOX );
+	eq( await spec( 'return s.read( a ).scroll;', BOX ), { effects, relative: 'page' }, 'paste writes the same effects' );
+
+	await spec( 'return s.write( a, { spec: 1 } );', BOX );
+	eq( [ await setting( BOX, 'nm_sfx_relative' ), await setting( BOX, 'nm_sfx_y_speed' ), await setting( BOX, 'nm_scroll_fx' ) ], [ 'viewport', 4, '' ], 'a whole write puts everything back to its defaults' );
+} );
+
+test( 'Spec: SVG Draw writes the stored settings, read back as written, copies and pastes as a Spec, and clears again', async () => {
+	const draw = { on: true, start: 'load', dir: 'in-out', duration: 2.5, delay: 0.5, ease: 'expo', stagger: 0.1, fill: 'fade', once: false, target: '.logo path' };
+	const written = await page.evaluate( ( [ id, d ] ) => window.novaMotion.spec.write( id, { spec: 1, draw: d }, { mode: 'merge' } ), [ DRAW, draw ] );
+	eq( [ written.ok, written.issues ], [ true, [] ], 'written with no issues' );
+	eq(
+		await page.evaluate( ( id ) => [ 'nm_draw', 'nm_draw_start', 'nm_draw_dir', 'nm_draw_duration', 'nm_draw_delay', 'nm_draw_ease', 'nm_draw_stagger', 'nm_draw_fill', 'nm_draw_once', 'nm_draw_target' ].map( ( k ) => elementor.getContainer( id ).settings.get( k ) ), DRAW ),
+		[ 'yes', 'load', 'in-out', 2.5, 0.5, 'expo', 0.1, 'fade', '', '.logo path' ],
+		'every stored key'
+	);
+	eq( await spec( 'return s.read( a ).draw;', DRAW ), draw, 'read back as written' );
+	// The same Spec as PHP reads from the same settings.
+	const settings = await page.evaluate( ( i ) => elementor.getContainer( i ).settings.toJSON( { remove: [ 'default' ] } ), DRAW );
+	eq( ordered( ( await spec( 'return s.read( a );', DRAW ) ).draw ), ordered( phpSpec( 'from_settings', settings ).draw ), 'JavaScript and PHP read the same draw' );
+	// A bad value is cleaned the way PHP cleans it: numbers clamped, the selector capped at 120.
+	const bad = await spec( 'return s.validate( a );', { spec: 1, draw: { on: true, duration: 50, target: 'a;b ' + 'z'.repeat( 200 ) } } );
+	eq( [ bad.spec.draw.duration, bad.spec.draw.target.length, bad.spec.draw.target.startsWith( 'ab ' ) ], [ 10, 120, true ], 'clamped and capped' );
+	eq( ordered( bad ), ordered( phpSpec( 'validate', { spec: 1, draw: { on: true, duration: 50, target: 'a;b ' + 'z'.repeat( 200 ) } } ) ), 'the same as PHP, issues included' );
+
+	// Copy is on for an element whose only motion is Draw, and the clipboard holds it.
+	await openPanel( DRAW );
+	ok( await page.locator( '.nm-panel__copy' ).isEnabled(), 'Copy is on with only SVG Draw' );
+	await page.locator( '.nm-panel__copy' ).click();
+	const clip = await page.evaluate( () => elementorCommon.storage.get( 'novaMotionClipboard' ) );
+	eq( clip.spec.draw, draw, 'the clipboard carries draw' );
+	ok( await page.evaluate( ( i ) => window.novaMotion.clipboard.has() && true, DRAW ), 'and Paste has something' );
+
+	// Paste on another element writes the same draw.
+	await openPanel( PLAIN );
+	await page.locator( '.nm-panel__paste' ).click();
+	await until( ( i ) => 'yes' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'pasted', PLAIN );
+	eq( await spec( 'return s.read( a ).draw;', PLAIN ), draw, 'paste writes the same draw' );
+
+	// Remove effects (the panel's, through the menu's clipboard API) takes it off an element that has nothing else.
+	eq( await page.evaluate( () => typeof window.novaMotion.clipboard.reset ), 'function', 'the clipboard can reset' );
+	await page.evaluate( ( i ) => window.novaMotion.clipboard.reset( [ elementor.getContainer( i ) ] ), PLAIN );
+	await until( ( i ) => '' === elementor.getContainer( i ).settings.get( 'nm_draw' ), 'removed', PLAIN );
+	eq( await spec( 'return s.read( a );', PLAIN ), { spec: 1, element: PLAIN }, 'an empty Spec again' );
+
+	// Clearing: null switches it off and keeps nothing else changed; a whole write puts every key back.
+	await spec( 'return s.write( a, { spec: 1, draw: { on: false } }, { mode: "merge" } );', DRAW );
+	eq( await setting( DRAW, 'nm_draw' ), '', 'on: false switches it off' );
+	eq( await setting( DRAW, 'nm_draw_dir' ), 'in-out', 'and keeps the rest' );
+	await spec( 'return s.write( a, { spec: 1 } );', DRAW );
+	eq( [ await setting( DRAW, 'nm_draw_dir' ), await setting( DRAW, 'nm_draw_duration' ), await setting( DRAW, 'nm_draw_once' ), await setting( DRAW, 'nm_draw_target' ) ], [ 'in', 1.5, 'yes', '' ], 'a whole write puts everything back to its defaults' );
 } );
 
 test( 'Spec: the save guard strips an invalid value written behind the API’s back, and keeps every valid one', async () => {
@@ -2245,7 +3498,7 @@ if ( SHOTS ) {
 			await panel( 'd.go( "add" );' );
 			await pause( 300 );
 			await shot( 'panel-add', '.nm-panel' );
-			await page.locator( '.nm-panel__teaser .nm-panel__pick', { hasText: 'Create with AI' } ).click();
+			await page.locator( '.nm-panel__teaser .nm-panel__pick', { hasText: 'Create with AI' } ).click( FORCE );
 			await page.locator( '.nm-panel__teaser-body' ).scrollIntoViewIfNeeded();
 			await pause( 300 );
 			await shot( 'panel-teaser', '.nm-panel' );
@@ -2362,30 +3615,95 @@ function probeOff() {
 	} catch ( e ) { /* none */ }
 }
 
-// Interrupted (Ctrl-C, a timeout): still leave the site as it was.
-for ( const signal of [ 'SIGINT', 'SIGTERM' ] ) {
-	process.on( signal, () => {
-		try {
-			if ( pageId ) wp( 'post', 'delete', String( pageId ), '--force' );
-			if ( parityId ) wp( 'post', 'delete', String( parityId ), '--force' );
-		} catch ( e ) { /* gone */ }
-		probeOff();
-		process.exit( 130 );
-	} );
+// ── Leave the site as it was ────────────────────────────────────────────────
+// Every test sets Elementor's UI theme (user meta `elementor_preferences`), and the run may
+// touch other per-user state. Before anything changes, user 1's meta and the options are
+// read; at the end every user-1 meta key the run changed or added goes back (added ones are
+// deleted; session_tokens is the harness's own and is left to it), and options that changed
+// are only REPORTED (the owner decides). Runs from the process exit hook, so it covers a
+// normal end, a failure, SIGINT/SIGTERM (the harness exits, which fires 'exit') and an
+// uncaught exception.
+const metaRows = () => JSON.parse( wp( 'user', 'meta', 'list', '1', '--format=json' ) ).filter( ( r ) => 'session_tokens' !== r.meta_key );
+const optionRows = () => JSON.parse( wp( 'option', 'list', '--no-transients', '--format=json' ) );
+const metaBefore = metaRows();
+const optionsBefore = optionRows();
+if ( process.env.NOVAMOTION_STATE_DUMP ) fs.writeFileSync( process.env.NOVAMOTION_STATE_DUMP, JSON.stringify( { metaBefore, optionsBefore } ) );
+
+function restoreMeta() {
+	const now = metaRows();
+	const group = ( rows ) => rows.reduce( ( m, r ) => m.set( r.meta_key, [ ...( m.get( r.meta_key ) || [] ), r.meta_value ] ), new Map() );
+	const was = group( metaBefore );
+	const is = group( now );
+	const fix = [];
+	for ( const [ key, values ] of is ) if ( ! was.has( key ) || JSON.stringify( was.get( key ) ) !== JSON.stringify( values ) ) fix.push( key );
+	for ( const key of was.keys() ) if ( ! is.has( key ) ) fix.push( key );
+	if ( ! fix.length ) return [];
+	const file = path.join( fs.mkdtempSync( path.join( os.tmpdir(), 'nm-meta-' ) ), 'meta.json' );
+	try {
+		fs.writeFileSync( file, JSON.stringify( fix.map( ( key ) => ( { key, values: was.get( key ) || [] } ) ) ) );
+		wp( 'eval', `global $wpdb; foreach ( json_decode( file_get_contents( ${ JSON.stringify( file ) } ), true ) as $m ) { $wpdb->delete( $wpdb->usermeta, array( 'user_id' => 1, 'meta_key' => $m['key'] ) ); foreach ( $m['values'] as $v ) { $wpdb->insert( $wpdb->usermeta, array( 'user_id' => 1, 'meta_key' => $m['key'], 'meta_value' => $v ) ); } } wp_cache_delete( 1, 'user_meta' ); echo 'ok';` );
+	} finally {
+		fs.rmSync( path.dirname( file ), { recursive: true, force: true } );
+	}
+	return fix;
 }
 
-probeOn();
-pageId = Number( wp( 'post', 'create', '--post_type=page', '--post_status=draft', '--post_title=NovaMotion editor tests (temporary)', '--porcelain' ) );
-wp( 'post', 'meta', 'update', String( pageId ), '_elementor_edit_mode', 'builder' );
-wp( 'post', 'meta', 'update', String( pageId ), '_elementor_template_type', 'wp-page' );
-wp( 'post', 'meta', 'update', String( pageId ), '_elementor_data', JSON.stringify( FIXTURE ) );
-parityId = Number( wp( 'post', 'create', '--post_type=page', '--post_status=draft', '--post_title=NovaMotion parity cases (temporary)', '--porcelain' ) );
-wp( 'post', 'meta', 'update', String( parityId ), '_elementor_edit_mode', 'builder' );
-wp( 'post', 'meta', 'update', String( parityId ), '_elementor_template_type', 'wp-page' );
-wp( 'post', 'meta', 'update', String( parityId ), '_elementor_data', JSON.stringify( PARITY ) );
+function optionDiff() {
+	const was = new Map( optionsBefore.map( ( o ) => [ o.option_name, o.option_value ] ) );
+	const is = new Map( optionRows().map( ( o ) => [ o.option_name, o.option_value ] ) );
+	const out = [];
+	for ( const [ k, v ] of is ) if ( ! was.has( k ) ) out.push( { option: k, change: 'added', after: String( v ).slice( 0, 300 ) } );
+	else if ( was.get( k ) !== v ) out.push( { option: k, change: 'changed', before: String( was.get( k ) ).slice( 0, 300 ), after: String( v ).slice( 0, 300 ) } );
+	for ( const [ k, v ] of was ) if ( ! is.has( k ) ) out.push( { option: k, change: 'removed', before: String( v ).slice( 0, 300 ) } );
+	return out;
+}
 
-const browser = await chromium.launch();
-ctx = await browser.newContext( { viewport: { width: 1600, height: 1000 } } );
+let tidied = false;
+function tidy() {
+	if ( tidied ) return;
+	tidied = true;
+	const step = ( name, fn ) => { try { fn(); } catch ( e ) { console.error( `cleanup: ${ name }: ${ String( e.message ).split( '\n' )[ 0 ] }` ); } };
+	step( 'pages', () => {
+		for ( const id of [ pageId, parityId ] ) if ( id ) { try { wp( 'post', 'delete', String( id ), '--force' ); } catch ( e ) { /* gone */ } }
+	} );
+	step( 'probe', probeOff );
+	step( 'lib (session)', cleanup );
+	step( 'user 1 meta', () => {
+		const fixed = restoreMeta();
+		console.log( fixed.length ? `restored user 1 meta: ${ fixed.join( ', ' ) }` : 'user 1 meta: unchanged' );
+	} );
+	step( 'options report', () => {
+		const diff = optionDiff();
+		if ( ! diff.length ) return console.log( 'options: unchanged' );
+		const file = path.join( ROOT_OUT, 'editor-option-diff.json' );
+		fs.mkdirSync( ROOT_OUT, { recursive: true } );
+		fs.writeFileSync( file, JSON.stringify( diff, null, 1 ) );
+		console.log( `OPTIONS CHANGED (not restored; full diff in ${ file }):` );
+		diff.forEach( ( d ) => console.log( `  ${ d.change.padEnd( 7 ) } ${ d.option }` ) );
+	} );
+}
+process.on( 'exit', tidy );
+process.on( 'uncaughtException', ( e ) => { console.error( e && e.stack || e ); process.exit( 1 ); } );
+process.on( 'unhandledRejection', ( e ) => { console.error( e && e.stack || e ); process.exit( 1 ); } );
+
+try {
+	probeOn();
+	pageId = Number( wp( 'post', 'create', '--post_type=page', '--post_status=draft', '--post_title=NovaMotion editor tests (temporary)', '--porcelain' ) );
+	wp( 'post', 'meta', 'update', String( pageId ), '_elementor_edit_mode', 'builder' );
+	wp( 'post', 'meta', 'update', String( pageId ), '_elementor_template_type', 'wp-page' );
+	wp( 'post', 'meta', 'update', String( pageId ), '_elementor_data', JSON.stringify( FIXTURE ) );
+	parityId = Number( wp( 'post', 'create', '--post_type=page', '--post_status=draft', '--post_title=NovaMotion parity cases (temporary)', '--porcelain' ) );
+	wp( 'post', 'meta', 'update', String( parityId ), '_elementor_edit_mode', 'builder' );
+	wp( 'post', 'meta', 'update', String( parityId ), '_elementor_template_type', 'wp-page' );
+	wp( 'post', 'meta', 'update', String( parityId ), '_elementor_data', JSON.stringify( PARITY ) );
+} catch ( e ) {
+	console.error( e.stack || e );
+	process.exit( 1 );
+}
+
+const browser = await launch();
+// NOVAMOTION_DSF=2 for sharp screenshots (--shots); the tests themselves run at 1.
+ctx = await browser.newContext( { viewport: { width: 1600, height: 1000 }, deviceScaleFactor: Number( process.env.NOVAMOTION_DSF || 1 ) } );
 page = await ctx.newPage();
 const errors = [];
 // Elementor's own React development warnings and blocked outside requests are not ours.
@@ -2399,11 +3717,7 @@ if ( SHOTS ) fs.mkdirSync( SHOTS, { recursive: true } );
 let failed = 0;
 let ran = 0;
 try {
-	await page.goto( SITE + '/wp-login.php', { waitUntil: 'domcontentloaded', timeout: 120000 } );
-	await page.fill( '#user_login', USER );
-	await page.fill( '#user_pass', PASS );
-	await page.click( '#wp-submit' );
-	await page.waitForURL( /wp-admin/, { timeout: 60000 } );
+	await login( ctx );
 
 	await openEditor();
 	await load();
@@ -2430,11 +3744,7 @@ try {
 	}
 } finally {
 	await browser.close();
-	try {
-		wp( 'post', 'delete', String( pageId ), '--force' );
-		if ( parityId ) wp( 'post', 'delete', String( parityId ), '--force' );
-	} catch ( e ) { /* gone */ }
-	probeOff();
+	tidy();
 }
 
 console.log( failed ? `\n${ failed } of ${ ran } failed` : `\nall ${ ran } passed` );

@@ -8,7 +8,7 @@
  * - A popover's toggle (Stagger) is a row that opens its controls.
  * - An easing is a list with a curve button (the easing view).
  * - What the panel does not edit itself is a row that shows the control in
- *   Elementor's panel.
+ *   Elementor's panel; a hidden control has no row at all.
  * - A row type registered with the panel (registry.js registerField) draws
  *   its row its own way.
  *
@@ -38,6 +38,14 @@ const LABELS = () => ( {
 	nm_stagger_duration: __( 'Gap', 'novamotion' ),
 	nm_selector: __( 'Target', 'novamotion' ),
 	nm_interaction_selector: __( 'Target', 'novamotion' ),
+	// SVG Draw: the effect's name says what is drawn; the rest are Appear's words.
+	nm_draw_start: __( 'Starts', 'novamotion' ),
+	nm_draw_once: __( 'Plays', 'novamotion' ),
+	nm_draw_stagger: __( 'Stagger', 'novamotion' ),
+	nm_draw_duration: __( 'Duration', 'novamotion' ),
+	nm_draw_delay: __( 'Delay', 'novamotion' ),
+	nm_draw_ease: __( 'Easing', 'novamotion' ),
+	nm_draw_target: __( 'Target', 'novamotion' ),
 	nm_editor_preview: __( 'Live Preview', 'novamotion' ),
 	nm_mobile_off: __( 'Off on mobile', 'novamotion' ),
 	nm_loop_gap: __( 'Rest', 'novamotion' ),
@@ -50,10 +58,24 @@ const LABELS = () => ( {
 /** The panel's shorter words for some options (Elementor's panel has room for the long ones). */
 const OPTION_LABELS = () => ( {
 	nm_plays: { once: __( 'Once', 'novamotion' ), every: __( 'Every time', 'novamotion' ), reverse: __( 'Reverses', 'novamotion' ) },
+	nm_draw_start: { view: __( 'In view', 'novamotion' ), load: __( 'On load', 'novamotion' ) },
+	nm_draw_dir: { 'in-out': __( 'Draw in, then out', 'novamotion' ) },
+	nm_draw_fill: { fade: __( 'Fill fades in', 'novamotion' ) },
+} );
+
+/**
+ * Switches the panel shows as a choice of two, in the words of the setting
+ * beside them (SVG Draw's Play Once reads as Appear's "Plays": Once / Every
+ * time). Each: [ label when on, label when off ]. The stored value is the
+ * switch's own: its return value, or ''.
+ */
+const SWITCH_CHOICES = () => ( {
+	nm_draw_once: [ __( 'Once', 'novamotion' ), __( 'Every time', 'novamotion' ) ],
 } );
 
 let labels = null;
 let optionLabels = null;
+let switchChoices = null;
 
 /** Types the panel edits itself; anything else opens in Elementor's panel. */
 const OWN = [ 'select', 'choose', 'number', 'slider', 'switcher', 'text', 'color', 'popover_toggle' ];
@@ -161,6 +183,11 @@ function row( container, name ) {
 		return own ? Object.assign( base, own, { type: ext.type || own.type } ) : null;
 	}
 
+	// A hidden control (Elementor's HIDDEN) holds data and has no field to
+	// edit, in Elementor's panel either, so its row would be a link to nothing.
+	// An extension that gave it a row type of its own was served above.
+	if ( 'hidden' === control.type ) return null;
+
 	if ( 'popover_toggle' === control.type ) {
 		return Object.assign( base, { type: 'popover', on: !! get( container, name ), children: popoverChildren( controls, name ) } );
 	}
@@ -191,6 +218,12 @@ function row( container, name ) {
 		} );
 	}
 	if ( 'switcher' === control.type ) {
+		switchChoices ??= SWITCH_CHOICES();
+		const yes = control.return_value || 'yes';
+		if ( switchChoices[ name ] ) {
+			// Its description speaks of the switch ("Off draws it again…"): not of these words.
+			return Object.assign( base, { type: 'select', value: yes === base.value ? yes : '', options: [ [ yes, switchChoices[ name ][ 0 ] ], [ '', switchChoices[ name ][ 1 ] ] ], help: '' } );
+		}
 		return Object.assign( base, { type: 'switch', on: ( control.return_value || 'yes' ) === base.value, yes: control.return_value || 'yes' } );
 	}
 	return Object.assign( base, { type: control.type } );

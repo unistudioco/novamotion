@@ -33,7 +33,7 @@
  * custom curves, Animation Out, Keyframes, Clips and Cursor are not in it:
  * NovaMotion Pro adds its attributes through extend().
  */
-import { attributes } from '../attributes/build.js';
+import { attributes, context } from '../attributes/build.js';
 import { displaySettings, isContainer } from '../attributes/settings.js';
 
 /** What the bridge wrote on an element, so the next pass removes exactly that. */
@@ -43,6 +43,7 @@ const WROTE = '_nmCanvasWrote';
 const NAME = /^[a-z][a-z0-9_.:-]*$/;
 
 const extensions = [];
+const mediaHooks = [];
 
 const config = () => window.novaMotion?.config?.canvas || {};
 
@@ -53,6 +54,19 @@ const config = () => window.novaMotion?.config?.canvas || {};
 export function rules() {
 	try {
 		return window.top?.novaMotion?.conflicts?.rules?.() || [];
+	} catch ( e ) {
+		return [];
+	}
+}
+
+/**
+ * The extensions' effect values functions, the twin of `novamotion_effect_values`:
+ * registered once, in the editor's window (`novaMotion.conflicts.effectValues`),
+ * so the canvas and the conflicts explainer read the same ones.
+ */
+export function effectValues() {
+	try {
+		return window.top?.novaMotion?.conflicts?.effectValueHooks?.() || [];
 	} catch ( e ) {
 		return [];
 	}
@@ -73,11 +87,14 @@ export function containerOf( el ) {
  * Add attributes of an extension's own — the canvas twin of the
  * `novamotion_resolve` filter.
  *
- * `fn( container, settings, attrs )` gets the element's Elementor container,
- * its display settings and the attributes so far (a copy), and returns the
- * attributes to add or change: name => value, null to remove one, `class`
- * for classes to add. Runs on every element, whatever its settings; the
- * "Live Preview in Editor" switch is `settings.nm_editor_preview`.
+ * `fn( container, settings, attrs, context )` gets the element's Elementor
+ * container, its display settings, the attributes so far (a copy) and what
+ * NovaMotion worked out for the element, `{ resolved, media, container }`
+ * (a copy; the fourth argument of the PHP filter: the conflict rule, the
+ * media query every `media:` key carries, whether it is a Container). It
+ * returns the attributes to add or change: name => value, null to remove one,
+ * `class` for classes to add. Runs on every element, whatever its settings;
+ * the "Live Preview in Editor" switch is `settings.nm_editor_preview`.
  *
  * @param {Function} fn
  * @return {() => void} Remove it again.
@@ -92,6 +109,31 @@ export function extend( fn ) {
 }
 
 /**
+ * The canvas twin of the PHP filter `novamotion_media_query`: change the
+ * query an element's motion runs under, as NovaMotion Pro's Apply On does on
+ * the page. `fn( query, settings )` gets the query so far (from "Turn off on
+ * mobile" and earlier functions) and the element's display settings, and
+ * returns the query to use ('' = everywhere). Every `media:` key and the
+ * "Hidden Until Triggered" gate follow it, as they do on the page.
+ *
+ * @param {Function} fn
+ * @return {() => void} Remove it again.
+ */
+export function mediaQuery( fn ) {
+	if ( 'function' !== typeof fn ) return () => {};
+	mediaHooks.push( fn );
+	return () => {
+		const at = mediaHooks.indexOf( fn );
+		if ( at > -1 ) mediaHooks.splice( at, 1 );
+	};
+}
+
+/** The registered media query functions, in order (a copy). */
+export function mediaQueries() {
+	return mediaHooks.slice();
+}
+
+/**
  * The attributes the canvas writes for one element.
  *
  * @param {Object} container An Elementor container.
@@ -103,11 +145,13 @@ export function canvasAttributes( container, over ) {
 	const { vocab, mobileQuery } = config();
 	if ( ! s || ! vocab ) return null;
 
-	const attrs = attributes( s, { vocab, container: isContainer( container ), canvas: true, mobileQuery, rules: rules() } );
+	const options = { vocab, container: isContainer( container ), canvas: true, mobileQuery, rules: rules(), effectValues: effectValues(), mediaQueries: mediaQueries() };
+	const ctx = context( s, options );
+	const attrs = attributes( s, { ...options, context: ctx } );
 
 	extensions.forEach( ( fn ) => {
 		try {
-			const more = fn( container, s, { ...attrs } );
+			const more = fn( container, s, { ...attrs }, JSON.parse( JSON.stringify( ctx ) ) );
 			Object.keys( more && 'object' === typeof more ? more : {} ).forEach( ( name ) => {
 				const value = more[ name ];
 				if ( null === value || undefined === value ) {

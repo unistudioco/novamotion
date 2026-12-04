@@ -19,7 +19,7 @@
  */
 import { timeline, set, splitText, whenMedia } from '../kit/index.js';
 import { parseMotionAttr } from './dsl.js';
-import { queryScoped, resolveTarget, killTransition, splitTarget } from './dom.js';
+import { queryScoped, resolveTarget, killTransition, splitTarget, queryOne, closestOne, eachSafely } from './dom.js';
 import { entranceParams } from './props.js';
 import { createPlayer } from './player.js';
 
@@ -32,13 +32,8 @@ const splitType = ( config ) => {
 
 /** The element whose hover / click plays an interaction. */
 function triggerHost( el, config ) {
-    if ( config.trigger ) {
-        try {
-            return el.parentElement?.closest( String( config.trigger ) ) || document.querySelector( String( config.trigger ) ) || el;
-        } catch ( e ) {
-            return el; // Not a valid selector.
-        }
-    }
+    // A selector that is not valid CSS finds nothing: the element is its own trigger.
+    if ( config.trigger ) return closestOne( el.parentElement, config.trigger ) || queryOne( document, config.trigger ) || el;
 
     if ( 'parent' === config.on ) return el.parentElement?.closest( '.e-con' ) || el.parentElement || el;
 
@@ -84,7 +79,15 @@ function build( el, triggerType, configs ) {
         } );
         player.attach( tl );
     };
-    make();
+    // A hover's start pose is written while it is built: one that fails part
+    // way must not leave the element waiting in it with nothing to play it.
+    try {
+        make();
+    } catch ( error ) {
+        tl?.revert();
+        splits.forEach( ( s ) => s.split.release() );
+        throw error;
+    }
 
     let first = true;
     splits.forEach( ( s ) => s.split.effect( () => {
@@ -118,9 +121,18 @@ function build( el, triggerType, configs ) {
         } );
     }
 
+    // "Hidden Until Triggered" with "Turn off on mobile": the page's CSS hides
+    // the element only while this interaction exists (nm-reveal-gated), so where
+    // the media query does not match nothing hides it. Marked here, in the same
+    // pass that poses it and before the engine lifts its first-paint hold, so it
+    // never shows for a frame.
+    const gated = el.classList.contains( 'nm-reveal-gated' );
+    if ( gated ) el.classList.add( 'nm-reveal-live' );
+
     return () => {
         listeners.forEach( ( [ event, handler ] ) => host.removeEventListener( event, handler ) );
         tl.revert();
+        if ( gated ) el.classList.remove( 'nm-reveal-live' );
         splits.forEach( ( s ) => s.split.release() );
     };
 }
@@ -132,7 +144,7 @@ function build( el, triggerType, configs ) {
  * @param {Document|Element} [root]
  */
 export function initInteractions( root = document ) {
-    queryScoped( root, TRIGGER ).forEach( ( el ) => {
+    eachSafely( queryScoped( root, TRIGGER ), 'interaction', ( el ) => {
         const triggerType = el.getAttribute( 'data-nm-trigger' );
         const raw = el.getAttribute( 'data-nm-trigger-anim' );
         if ( ! raw ) return; // a Timeline's own trigger: motion/timelines.js

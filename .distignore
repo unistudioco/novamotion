@@ -22,7 +22,6 @@
 /phpcs.xml.dist
 /phpstan.neon.dist
 /composer.lock
-/package-lock.json
 .DS_Store
 /playwright.config.js
 /test-results

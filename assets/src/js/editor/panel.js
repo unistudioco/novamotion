@@ -9,9 +9,10 @@
  * (elementor.js), so the panel and the NovaMotion tabs are two views of one
  * set of settings.
  *
- * Views: the effects list, Add, Motion presets, an effect's editor, a
- * popover's controls (Stagger) and the easing view — plus any view, section,
- * row type or effect kind registered with registry.js (NovaMotion Pro's).
+ * Views: the effects list, Add, Motion presets, an effect's editor (one for
+ * every kind), a popover's controls (Stagger, a Scroll Effects row) and the
+ * easing view — plus any view, section, row type or effect kind registered
+ * with registry.js (NovaMotion Pro's).
  * Light or dark follows Elementor.
  *
  * Ported from ns-framework assets/src/js/motion-editor/index.js
@@ -25,7 +26,7 @@ import { icon } from './icons.js';
 import { createShell } from './shell.js';
 import { watchEditorTheme } from './theme.js';
 import { controlsOf, dock, get, hasMotion, nameOf, replay, reveal, selected, timelineOf, write } from './elementor.js';
-import { add, blockedBy, canAdd, effectsOf, remove, supports, toggle } from './effects.js';
+import { add, blockedBy, canAdd, effectsOf, hasMotionSet, remove, supports, toggle } from './effects.js';
 import { groups, numberValue, rows } from './fields.js';
 import { setFolded } from './summary.js';
 import { clipboardApi } from './copy-paste.js';
@@ -35,7 +36,7 @@ import { PICKER, colorMixin } from './color.js';
 import { TIP, tipMixin, watchTips } from './tooltip.js';
 import { EASE_VIEW, easeMixin } from './views/ease.js';
 import { allViews, addList, attach, emit, kindOf, presetList, routeFor, sectionsAt, sharedRows, viewOf } from './registry.js';
-import { ROWS, btn, q, t } from './ui.js';
+import { PRO_MARK, ROWS, SOON_MARK, btn, q, t } from './ui.js';
 
 /**
  * The Alpine already in the editor's window, if another script brought one
@@ -51,6 +52,9 @@ let root = null;
 /** Where the container's settings change: re-read, once per frame at most. */
 let watched = null;
 let watchedOff = null;
+
+/** How long Elementor takes to draw an element again after a change, before an editor's notes read it. */
+const REDRAW_MS = 450;
 
 /** Text Effects show their pieces one after another: a 0.15s stagger, unless one is set. */
 const splitStagger = ( c ) => ( 'yes' === get( c, 'nm_stagger' ) ? {} : { nm_stagger: 'yes', nm_stagger_duration: 0.15 } );
@@ -123,7 +127,7 @@ function template() {
 			<button type="button" class="nm-panel__ghost" @click="preview()">${ icon( 'play', 14 ) }${ t( __( 'Preview', 'novamotion' ) ) }</button>
 			<template x-if="hasDock"><button type="button" class="nm-panel__ghost" :disabled="! inTimeline" @click="openTimeline()">${ icon( 'clips', 14 ) }${ t( __( 'Timeline', 'novamotion' ) ) }</button></template>
 			<span class="nm-panel__grow"></span>
-			${ btn( 'copy', t( __( 'Copy effects', 'novamotion' ) ), ':disabled="! effects.length" @click="copy()"', 'nm-panel__copy' ) }
+			${ btn( 'copy', t( __( 'Copy effects', 'novamotion' ) ), ':disabled="! canCopy" @click="copy()"', 'nm-panel__copy' ) }
 			${ btn( 'paste', t( __( 'Paste effects', 'novamotion' ) ), ':disabled="! canPaste" @click="paste()"', 'nm-panel__paste' ) }
 		</div></template>
 	</div></template>
@@ -136,31 +140,31 @@ function template() {
 		</div>
 		<label class="nm-panel__search">${ icon( 'presets', 14 ) }<input type="search" x-model="query" placeholder="${ t( __( 'Search', 'novamotion' ) ) }" aria-label="${ t( __( 'Search', 'novamotion' ) ) }" @keydown.escape.stop="query ? query = '' : go( 'list' )"></label>
 		<div class="nm-panel__body">
-			<template x-for="g in ( view === 'add' ? addGroups : presetGroups )" :key="g.head">
+			<template x-for="g in ( view === 'add' ? addGroups : presetGroups )" :key="g.id">
 				<div class="nm-panel__group">
-					<div class="nm-panel__group-head" x-text="g.head"></div>
+					<template x-if="g.head"><div class="nm-panel__group-head" x-text="g.head"></div></template>
 					<template x-for="it in g.items" :key="it.key">
-						<button type="button" class="nm-panel__pick" :disabled="it.disabled" :title="it.disabled ? it.why : it.label" @click="pick( it )">
-							<span class="nm-panel__item-icon" x-html="ico( it.icon )"></span><span class="nm-panel__item-name" x-text="it.label"></span>
-						</button>
+						<div class="nm-panel__entry" :class="{ 'nm-panel__teaser': it.pro, 'is-open': it.pro && teaser === it.id }">
+							<template x-if="! it.pro">
+								<button type="button" class="nm-panel__pick" :disabled="it.disabled" :title="it.disabled ? it.why : it.label" @click="pick( it )">
+									<span class="nm-panel__item-icon" x-html="ico( it.icon )"></span><span class="nm-panel__item-name" x-text="it.label"></span>
+								</button>
+							</template>
+							<template x-if="it.pro">
+								<button type="button" class="nm-panel__pick nm-panel__pick--pro" aria-disabled="true" :aria-expanded="teaser === it.id" @click="teaser = teaser === it.id ? '' : it.id">
+									<span class="nm-panel__item-icon" x-html="ico( it.icon )"></span><span class="nm-panel__item-name" x-text="it.label"></span>
+									<template x-if="! it.soon">${ PRO_MARK() }</template><template x-if="it.soon">${ SOON_MARK() }</template>
+								</button>
+							</template>
+							<template x-if="it.pro && teaser === it.id"><div class="nm-panel__teaser-body">
+								<p x-text="it.summary"></p>
+								<a class="nm-panel__teaser-link" :href="proUrl" target="_blank" rel="noopener noreferrer">${ t( __( 'Get Pro', 'novamotion' ) ) }</a>
+							</div></template>
+						</div>
 					</template>
 				</div>
 			</template>
-			<template x-if="view === 'add' && teasers.length"><div class="nm-panel__group nm-panel__group--pro">
-				<div class="nm-panel__group-head">${ t( __( 'NovaMotion Pro', 'novamotion' ) ) }</div>
-				<template x-for="p in teasers" :key="p.id">
-					<div class="nm-panel__teaser" :class="{ 'is-open': teaser === p.id }">
-						<button type="button" class="nm-panel__pick" :aria-expanded="teaser === p.id" @click="teaser = teaser === p.id ? '' : p.id">
-							<span class="nm-panel__item-icon" x-html="ico( p.icon )"></span><span class="nm-panel__item-name" x-text="p.label"></span><span class="nm-panel__badge">${ t( __( 'Pro', 'novamotion' ) ) }</span>
-						</button>
-						<template x-if="teaser === p.id"><div class="nm-panel__teaser-body">
-							<p x-text="p.text"></p>
-							<a class="nm-panel__teaser-link" :href="proUrl" target="_blank" rel="noopener noreferrer">${ t( __( 'See NovaMotion Pro', 'novamotion' ) ) }</a>
-						</div></template>
-					</div>
-				</template>
-			</div></template>
-			<template x-if="! ( view === 'add' ? addGroups.length || teasers.length : presetGroups.length )"><div class="nm-panel__section"><div class="nm-panel__empty">${ t( __( 'Nothing matches', 'novamotion' ) ) }</div></div></template>
+			<template x-if="! ( view === 'add' ? addGroups : presetGroups ).length"><div class="nm-panel__section"><div class="nm-panel__empty">${ t( __( 'Nothing matches', 'novamotion' ) ) }</div></div></template>
 		</div>
 	</div></template>
 
@@ -172,10 +176,11 @@ function template() {
 			${ close }
 		</div>
 		<div class="nm-panel__body">
-			<template x-for="g in editGroups" :key="g.head">
+			<template x-for="( g, i ) in editGroups" :key="g.head">
 				<section class="nm-panel__group nm-panel__group--fields">
 					<template x-if="g.head"><div class="nm-panel__group-head" x-text="g.head"></div></template>
 					${ ROWS( 'g.rows' ) }
+					<template x-for="n in ( i === editGroups.length - 1 ? editNotes : [] )" :key="n"><div class="nm-panel__note" role="status" x-text="n"></div></template>
 				</section>
 			</template>
 		</div>
@@ -219,6 +224,7 @@ function component() {
 		editing: null,
 		pop: null,
 		showTimer: 0,
+		notesTimer: 0,
 		teaser: '',
 
 		init() {
@@ -268,6 +274,11 @@ function component() {
 					const now = selected();
 					this.element = nameOf( now );
 					allViews().forEach( ( [ , def ] ) => def.onChange?.call( this, now ) );
+					// An editor's notes read the canvas, which Elementor draws again a moment later.
+					if ( 'edit' === this.view && kindOf( this.editing )?.notes ) {
+						clearTimeout( this.notesTimer );
+						this.notesTimer = window.setTimeout( () => this.rev++, REDRAW_MS );
+					}
 					emit( 'change', now );
 				} );
 			};
@@ -322,10 +333,13 @@ function component() {
 			const map = doc?.querySelector( '.elementor-element-' + c.id )?._nmTimelineMap;
 			if ( ! map || ! Array.isArray( map.rows ) ) return [];
 			const fmt = ( n ) => String( Math.round( n * 100 ) / 100 );
-			return map.rows.filter( ( r ) => r.el?.dataset?.id && Array.isArray( r.in ) ).map( ( r ) => {
-				const end = Math.max( r.in[ 1 ], Array.isArray( r.out ) ? r.out[ 1 ] : 0 );
+			// A child with only an SVG Draw has no In: its Draw is its span.
+			return map.rows.filter( ( r ) => r.el?.dataset?.id && ( Array.isArray( r.in ) || Array.isArray( r.draw ) ) ).map( ( r ) => {
+				const spans = [ r.in, r.draw, r.out ].filter( Array.isArray );
+				const start = Math.min( ...spans.map( ( x ) => x[ 0 ] ) );
+				const end = Math.max( ...spans.map( ( x ) => x[ 1 ] ) );
 				const child = window.elementor?.getContainer?.( r.el.dataset.id );
-				return { id: r.el.dataset.id, name: nameOf( child ) || r.el.dataset.id, span: fmt( r.in[ 0 ] ) + '–' + fmt( end ) + 's' };
+				return { id: r.el.dataset.id, name: nameOf( child ) || r.el.dataset.id, span: fmt( start ) + '–' + fmt( end ) + 's' };
 			} );
 		},
 		selectElement( id ) {
@@ -367,7 +381,8 @@ function component() {
 			this.rev; // eslint-disable-line no-unused-expressions
 			const c = selected();
 			const query = this.query.trim().toLowerCase();
-			return addList().map( ( g ) => ( {
+			const groups = addList().map( ( g ) => ( {
+				id: g.id,
 				head: g.head,
 				items: g.items.filter( ( e ) => supports( c, e.kind ) ).map( ( e, i ) => {
 					const kind = kindOf( e.kind );
@@ -384,17 +399,24 @@ function component() {
 						why: clash || ( has ? __( 'Already added', 'novamotion' ) : ( kind.needsText || '' ) ),
 					};
 				} ).filter( ( it ) => ! query || it.label.toLowerCase().includes( query ) ),
-			} ) ).filter( ( g ) => g.items.length );
+			} ) );
+			// NovaMotion Pro's features, dimmed, in their own category (the end of it);
+			// the ones with no category of their own are at the top.
+			const known = groups.map( ( g ) => g.id );
+			const top = { id: '_top', head: '', items: [] };
+			teasers( this.query ).forEach( ( p ) => {
+				const into = known.includes( p.group ) ? groups[ known.indexOf( p.group ) ] : top;
+				into.items.push( Object.assign( { key: 'pro:' + p.id, pro: true, disabled: false }, p ) );
+			} );
+			return [ top ].concat( groups ).filter( ( g ) => g.items.length );
 		},
 		get presetGroups() {
 			const query = this.query.trim().toLowerCase();
 			return presetList().map( ( g ) => ( {
+				id: g.id,
 				head: g.head,
 				items: g.items.filter( ( p ) => ! query || p.label.toLowerCase().includes( query ) ).map( ( p, i ) => Object.assign( { key: g.id + i, disabled: false }, p ) ),
 			} ) ).filter( ( g ) => g.items.length );
-		},
-		get teasers() {
-			return teasers( this.query );
 		},
 		get proUrl() {
 			return proUrl();
@@ -425,6 +447,13 @@ function component() {
 			this.rev; // eslint-disable-line no-unused-expressions
 			const kind = kindOf( this.editing );
 			return kind ? groups( selected(), kind.groups ) : [];
+		},
+		/** What the effect says under its last group (registry.js `notes`). */
+		get editNotes() {
+			this.rev; // eslint-disable-line no-unused-expressions
+			const kind = kindOf( this.editing );
+			const c = selected();
+			return kind?.notes && c ? ( kind.notes( c ) || [] ).map( String ) : [];
 		},
 		set( r, value ) {
 			const c = selected();
@@ -539,6 +568,10 @@ function component() {
 			if ( ! host ) return;
 			if ( host !== selected() ) window.$e.run( 'document/elements/select', { container: host } );
 			dock()?.open?.();
+		},
+		get canCopy() {
+			this.rev; // eslint-disable-line no-unused-expressions
+			return hasMotionSet( selected() );
 		},
 		get canPaste() {
 			this.rev; // eslint-disable-line no-unused-expressions

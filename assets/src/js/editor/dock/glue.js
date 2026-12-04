@@ -13,6 +13,8 @@
  */
 import { __, sprintf } from '../../lib/i18n.js';
 import { get, historyStep, nameOf, optionLabel, selected, timelineOf } from '../elementor.js';
+import { partOf } from './registry.js';
+import { leadPart } from './span.js';
 import { hooks, state, ui } from './state.js';
 import { invalid } from './util.js';
 
@@ -54,9 +56,11 @@ export function presetOf( container ) {
 
 /**
  * The row's label: always the effect, so rows compare like for like. A Split
- * Text entrance says so first; Reveal is the plain case and doesn't.
+ * Text entrance says so first; Reveal is the plain case and doesn't. A row
+ * with no In (only an SVG Draw) is named by the part that stands for it.
  */
 export function effectOf( container, row ) {
+	if ( ! row.in ) return partOf( leadPart( row ) )?.label || '';
 	const effect = presetOf( container );
 	return row.split ? sprintf( __( 'Split · %s', 'novamotion' ), effect ) : effect;
 }

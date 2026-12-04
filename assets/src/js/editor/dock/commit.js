@@ -27,7 +27,7 @@
  *
  * Ported from ns-framework assets/dist/js/timeline-dock.js (@62ac893),
  * lines 3021-3079 (shiftRows, moveRows, shiftRow) and 4481-4549 (commit):
- * the Animation In branch only. Scroll Animation, Scroll Scene, tracks, Out
+ * the Animation In branch only. Scroll Keyframes, Scroll Scene, tracks, Out
  * and clips are NovaMotion Pro's, through the seams above.
  */
 import { batch, setting, write } from './glue.js';
@@ -107,9 +107,13 @@ export function shiftRow( entry, delta ) {
 	if ( 'function' === typeof modeDef()?.shift ) {
 		settings = modeDef().shift( entry, delta ) || {};
 	} else {
-		const delay = Math.max( 0, Number( setting( entry.container, 'nm_delay' ) ) || 0 );
-		const start = Math.max( 0, entry.row.in[ 0 ] + delta - delay );
-		settings = { nm_position: String( round( start ) ) };
+		settings = {};
+		// A row with no In (only an SVG Draw) moves through its part's `shift`.
+		if ( entry.row.in ) {
+			const delay = Math.max( 0, Number( setting( entry.container, 'nm_delay' ) ) || 0 );
+			const start = Math.max( 0, entry.row.in[ 0 ] + delta - delay );
+			settings.nm_position = String( round( start ) );
+		}
 	}
 
 	through( 'shift', entry, [ delta ], settings );

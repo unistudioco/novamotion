@@ -10,6 +10,7 @@ declare( strict_types = 1 );
 namespace NovaMotion\Spec;
 
 use NovaMotion\Elementor\Dsl;
+use NovaMotion\Elementor\ScrollEffects;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -22,7 +23,8 @@ defined( 'ABSPATH' ) || exit;
  * Each cleaner answers with { keep, value, code }:
  *   code ''         the value is fine as it is
  *   code 'clamped'  a number was brought into its range
- *   code 'cleaned'  text lost characters it may not hold
+ *   code 'cleaned'  text lost characters it may not hold, or a list lost what
+ *                   it may not pick
  *   code 'invalid'  not a value of this type: refused (keep false)
  *   code 'unknown'  not one of the choices: refused — unless `lenient`, where
  *                   a plain word is kept (an extension that is switched off
@@ -77,12 +79,14 @@ final class Clean {
 			'int'      => self::number( $field, $value, true ),
 			'slider'   => self::number( $field, $value, false ),
 			'bool'     => is_bool( $value ) ? self::ok( $value ) : self::refused(),
-			'selector' => is_string( $value ) ? self::changed( $value, self::selector( $value ) ) : self::refused(),
+			'selector' => is_string( $value ) ? self::changed( $value, self::selector( $value, (int) ( $field['max_length'] ?? self::LIMITS['selector'] ) ) ) : self::refused(),
 			'text'     => is_string( $value ) ? self::changed( $value, self::text( $value, (int) ( $field['max_length'] ?? self::LIMITS['text'] ) ) ) : self::refused(),
 			'color'    => self::color( $value ),
 			'markers'  => self::markers( $value ),
 			'off'      => self::off( $value ),
 			'json'     => self::json( $value ),
+			'effects'  => self::effects( $value ),
+			'list'     => self::choices( $field, $value ),
 			default    => self::refused(),
 		};
 
@@ -123,16 +127,18 @@ final class Clean {
 	/**
 	 * A CSS selector: text, without the characters that end a value in the
 	 * engine's attribute language (Dsl::safe()) or open markup, spaces
-	 * collapsed, at most 200 characters.
+	 * collapsed, at most 200 characters (a field may state a lower
+	 * `max_length`, e.g. SVG Draw's 120).
 	 *
 	 * @param string $value Selector.
+	 * @param int    $max   Most characters kept.
 	 */
-	public static function selector( string $value ): string {
+	public static function selector( string $value, int $max = self::LIMITS['selector'] ): string {
 		$value = self::text( $value, self::LIMITS['text'] );
 		$value = str_replace( array( "'", '"', ';', '<', '{', '}', '\\', '`' ), '', $value );
 		$value = trim( (string) preg_replace( '/ {2,}/', ' ', $value ), ' ' );
 
-		return mb_substr( $value, 0, self::LIMITS['selector'] );
+		return mb_substr( $value, 0, max( 0, min( $max, self::LIMITS['selector'] ) ) );
 	}
 
 	/**
@@ -354,6 +360,119 @@ final class Clean {
 		}
 
 		return self::changed( $value, $out );
+	}
+
+	/**
+	 * Scroll Effects: a list of { type, dir, speed, range }, one per row, in
+	 * the rows' own order. `type` is one of the six rows (ScrollEffects::ROWS),
+	 * `dir` one of that row's directions, `speed` 0-10, `range` [ from, to ]
+	 * in percent (0-99 and 1-100, from below to). What is left out takes the
+	 * row's default (the control's); an item that is not a row, or repeats
+	 * one, is dropped.
+	 *
+	 * @param mixed $value The value.
+	 * @return array{keep: bool, value: mixed, code: string}
+	 */
+	private static function effects( mixed $value ): array {
+		if ( ! is_array( $value ) || ! array_is_list( $value ) ) {
+			return self::refused();
+		}
+
+		$found   = array();
+		$dropped = false;
+		$clamped = false;
+
+		foreach ( $value as $item ) {
+			$type = is_array( $item ) && is_string( $item['type'] ?? null ) ? $item['type'] : '';
+
+			if ( ! isset( ScrollEffects::ROWS[ $type ] ) || isset( $found[ $type ] ) ) {
+				$dropped = true;
+				continue;
+			}
+
+			$directions = ScrollEffects::ROWS[ $type ];
+			$dir        = $item['dir'] ?? $directions[0];
+
+			if ( ! is_string( $dir ) || ! in_array( $dir, $directions, true ) ) {
+				$dir     = $directions[0];
+				$dropped = true;
+			}
+
+			$speed = ScrollEffects::DEFAULT_SPEED;
+
+			if ( array_key_exists( 'speed', $item ) ) {
+				$n = self::as_number( $item['speed'] );
+
+				if ( null === $n ) {
+					$dropped = true;
+				} else {
+					$speed   = max( 0.0, min( 10.0, $n ) );
+					$clamped = $clamped || $speed !== $n;
+				}
+			}
+
+			$range = is_array( $item['range'] ?? null ) && array_is_list( $item['range'] ) && 2 === count( $item['range'] ) ? $item['range'] : null;
+			$from  = self::as_number( $range[0] ?? null );
+			$to    = self::as_number( $range[1] ?? null );
+
+			if ( array_key_exists( 'range', $item ) && ( null === $from || null === $to ) ) {
+				$dropped = true;
+			}
+
+			$lo = (int) round( min( 99.0, max( 0.0, $from ?? 0.0 ) ) );
+			$hi = (int) round( min( 100.0, max( 1.0, $to ?? 100.0 ) ) );
+
+			if ( $hi <= $lo ) {
+				$hi = $lo + 1;
+			}
+
+			$clamped = $clamped || ( null !== $from && (float) $lo !== $from ) || ( null !== $to && (float) $hi !== $to );
+
+			$found[ $type ] = array(
+				'type'  => $type,
+				'dir'   => $dir,
+				'speed' => self::num( round( $speed, 3 ) ),
+				'range' => array( $lo, $hi ),
+			);
+		}
+
+		$list = array();
+
+		foreach ( array_keys( ScrollEffects::ROWS ) as $row ) {
+			if ( isset( $found[ $row ] ) ) {
+				$list[] = $found[ $row ];
+			}
+		}
+
+		$code = $dropped ? 'cleaned' : ( $clamped ? 'clamped' : '' );
+
+		return array(
+			'keep'  => true,
+			'value' => $list,
+			'code'  => $code,
+		);
+	}
+
+	/**
+	 * Some of the field's choices: only the allowed strings, each once, in the
+	 * order `options` lists them (so two lists that pick the same choices are
+	 * the same value). Empty is a value: none picked. Anything that is not a
+	 * list is refused, as a marker or effect list is; an item that is not an
+	 * allowed string is dropped.
+	 *
+	 * @param array<string, mixed> $field The field.
+	 * @param mixed                $value The value.
+	 * @return array{keep: bool, value: mixed, code: string}
+	 */
+	private static function choices( array $field, mixed $value ): array {
+		if ( ! is_array( $value ) || ! array_is_list( $value ) ) {
+			return self::refused();
+		}
+
+		$options = is_array( $field['options'] ?? null ) ? array_map( 'strval', $field['options'] ) : array();
+		$kept    = array_values( array_filter( $options, static fn( string $option ): bool => in_array( $option, $value, true ) ) );
+
+		return self::changed( $value, $kept );
 	}
 
 	/**

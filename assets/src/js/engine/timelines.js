@@ -37,8 +37,16 @@
  *   triggers: { name: { immediate, start( api ) } }   how it starts (hover,
  *                                click, scroll, after the page intro)
  *   selector                     more children to collect (`[data-nm-keys]`)
+ *   order                        when its child() is asked, low first (default
+ *                                50); SVG Draw's (engine/timeline-draw.js, free)
+ *                                is 90, so a child another extension lays out
+ *                                stays that extension's
  * With no extension for a trigger — Pro switched off — a Timeline starts on
  * load, so nothing stays in its start pose, unseen.
+ *
+ * SVG Draw is such an extension, registered by engine/index.js: a child's
+ * Draw plays on the Timeline's clock (D-54), and its row gets `draw` /
+ * `drawEase`; a child with only a Draw has a row with `in: null`.
  *
  * The Timeline dock reads `_nmTimeline` (kit/handle.js, the dock's eight
  * methods) and `_nmTimelineMap` (what plays when), redrawing on
@@ -46,7 +54,7 @@
  */
 import { timeline, set, scene, splitText, whenMedia, whenIntro, prefersReducedMotion, atOwnSpeed, timelineHandle } from '../kit/index.js';
 import { parseMotionAttr } from './dsl.js';
-import { queryScoped, resolveTarget, killTransition, splitTarget } from './dom.js';
+import { queryScoped, resolveTarget, killTransition, splitTarget, eachSafely } from './dom.js';
 import { entranceParams, clearPose, handBackNone } from './props.js';
 import { watchShown } from './shown.js';
 import { addLoopToTimeline } from './loop.js';
@@ -65,7 +73,46 @@ export function extendTimelines( extension ) {
     if ( extension && ! extensions.includes( extension ) ) extensions.push( extension );
 }
 
+/** The extensions in the order their child() is asked: by `order`, then as registered. */
+const byOrder = () => extensions
+    .map( ( x, i ) => [ x, i ] )
+    .sort( ( a, b ) => ( ( a[ 0 ].order ?? 50 ) - ( b[ 0 ].order ?? 50 ) ) || ( a[ 1 ] - b[ 1 ] ) )
+    .map( ( [ x ] ) => x );
+
 const TIMELINE = '[data-nm-timeline]';
+
+const views = new WeakMap();
+
+/**
+ * The player of the Timeline an element is, or sits in (the nearest), as a
+ * small stable view: seek( t ), play(), pause(), and currentTime, duration
+ * and paused to read. Null when there is none (not a Timeline, not started,
+ * or torn down). The same view for the same player, so it can be kept; after
+ * a teardown and a new start, ask again. For an extension that rebuilds a
+ * Timeline and puts it back where it was (NovaMotion Pro), without reaching
+ * into the element.
+ *
+ * @param {Element} el A Timeline element, or an element inside one.
+ * @return {{ seek: Function, play: Function, pause: Function, currentTime: number, duration: number, paused: boolean }|null}
+ */
+export function timelinePlayerOf( el ) {
+    let at = el?.closest?.( TIMELINE ) || null;
+    while ( at && ! at._nmTimelinePlayer ) at = at.parentElement?.closest( TIMELINE ) || null;
+    const player = at?._nmTimelinePlayer;
+    if ( ! player ) return null;
+    if ( ! views.has( player ) ) {
+        const view = Object.freeze( {
+            seek( t ) { player.seek( Math.max( 0, Number( t ) || 0 ) ); return view; },
+            play() { player.play(); return view; },
+            pause() { player.pause(); return view; },
+            get currentTime() { return player.currentTime; },
+            get duration() { return player.duration; },
+            get paused() { return player.paused; },
+        } );
+        views.set( player, view );
+    }
+    return views.get( player );
+}
 const CHILD = '[data-nm-motion], [data-nm-split]';
 const childSelector = () => [ CHILD, ...extensions.map( ( x ) => x.selector ).filter( Boolean ) ].join( ', ' );
 const claimed = ( el ) => extensions.some( ( x ) => x.claims?.( el ) );
@@ -187,9 +234,22 @@ function layout( timelineEl, children, splits, o ) {
         delay: o.delay,
         onRender: renders.length ? ( self ) => renders.forEach( ( render ) => render( self ) ) : undefined,
     } );
+    const undo = [];
+    // A layout that fails part way has already posed some children: put them
+    // back, so a broken Timeline leaves its content as the page has it.
+    try {
+        return layoutOnto( tl, undo, timelineEl, children, splits, o );
+    } catch ( error ) {
+        tl.revert();
+        undo.forEach( ( fn ) => fn() );
+        throw error;
+    }
+}
+
+/** The three passes of layout(), onto the kit timeline it made. */
+function layoutOnto( tl, undo, timelineEl, children, splits, o ) {
     const rows = [];
     const loops = [];
-    const undo = [];
     let anchor = 0; // where the last thing laid out ends (as before: '>')
     let content = 0;
     const reach = ( end ) => {
@@ -210,8 +270,9 @@ function layout( timelineEl, children, splits, o ) {
     };
 
     // ── 1. Entrances ────────────────────────────────────────────────────────
+    const asked = byOrder();
     children.forEach( ( child ) => {
-        if ( extensions.some( ( x ) => x.child?.( ctx, child ) ) ) return;
+        if ( asked.some( ( x ) => x.child?.( ctx, child ) ) ) return;
 
         const isSplit = child.hasAttribute( 'data-nm-split' );
         const config = parseMotionAttr( child.getAttribute( isSplit ? 'data-nm-split' : 'data-nm-motion' ) );
@@ -282,9 +343,21 @@ function layout( timelineEl, children, splits, o ) {
     if ( repeats && ( o.hold > 0 || o.fade > 0 ) ) {
         const end = content + o.hold;
         if ( o.fade > 0 ) {
+            // The wrapper's resting opacity, read once, before NovaMotion wrote
+            // any: a rebuild during the Hold or the fade (an edit, a re-split)
+            // must not take the fade's leftover for it (N-17).
+            if ( ! ( '_nmRestOpacity' in timelineEl ) ) timelineEl._nmRestOpacity = timelineEl.style.opacity;
+            timelineEl.style.opacity = timelineEl._nmRestOpacity;
             const own = Number( getComputedStyle( timelineEl ).opacity );
-            tl.add( timelineEl, { opacity: { from: Number.isFinite( own ) ? own : 1, to: 0 }, duration: o.fade, ease: 'power1.in' }, end );
-            undo.push( () => timelineEl.style.removeProperty( 'opacity' ) );
+            const rest = Number.isFinite( own ) ? own : 1;
+            // The round starts at rest, so a seek to before the fade (a new
+            // round, the dock's scrub) never shows it part faded.
+            tl.set( timelineEl, { opacity: rest }, 0 );
+            tl.add( timelineEl, { opacity: { from: rest, to: 0 }, duration: o.fade, ease: 'power1.in' }, end );
+            undo.push( () => {
+                timelineEl.style.opacity = timelineEl._nmRestOpacity;
+                delete timelineEl._nmRestOpacity;
+            } );
         } else {
             tl.call( () => {}, end );
         }
@@ -347,11 +420,14 @@ function build( timelineEl, base ) {
         splits.set( child, splitText( splitTarget( child ), { type: splitType( config ), mask: config.mask } ) );
     } );
 
-    const player = createPlayer();
+    // Reduced motion, at once: playing is jumping to the end, so no start pose
+    // is on the page for a frame (the hold does not cover a Timeline there).
+    const player = createPlayer( { settles: 'once' === mode } );
     let built = null;
 
+    let handle = null;
     const publish = () => {
-        const handle = timelineHandle( built.tl );
+        handle = timelineHandle( built.tl );
         timelineEl._nmTimelinePlayer = player;
         timelineEl._nmTimeline = handle;
         // What plays when, for the editor's Timeline dock — read, never written back.
@@ -382,10 +458,16 @@ function build( timelineEl, base ) {
         player.snapshot();
         ownSpeed?.();
         ownSpeed = null;
+        handle?.release();
         built.tl.revert();
         built.undo.forEach( ( fn ) => fn() );
     };
-    make();
+    try {
+        make();
+    } catch ( error ) {
+        splits.forEach( ( split ) => split.release() );
+        throw error;
+    }
 
     // A re-split (fonts arriving, a width change) lays the Timeline out again
     // on the fresh pieces, from where it was.
@@ -464,6 +546,8 @@ function build( timelineEl, base ) {
         stopWatching?.();
         listeners.forEach( ( [ event, handler ] ) => ( event ? timelineEl.removeEventListener( event, handler ) : handler() ) );
         ownSpeed?.();
+        handle?.release();
+        player.detach();
         built.tl.revert();
         built.undo.forEach( ( fn ) => fn() );
         splits.forEach( ( split ) => split.release() );
@@ -479,7 +563,7 @@ function build( timelineEl, base ) {
  * @param {Document|Element} [root]
  */
 export function initTimelines( root = document ) {
-    queryScoped( root, TIMELINE ).forEach( ( timelineEl ) => {
+    eachSafely( queryScoped( root, TIMELINE ), 'timeline', ( timelineEl ) => {
         if ( timelineEl._nmTimelineStop ) return;
         const base = parseMotionAttr( timelineEl.getAttribute( 'data-nm-timeline' ) );
         timelineEl._nmTimelineStop = base.media

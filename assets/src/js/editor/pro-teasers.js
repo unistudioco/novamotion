@@ -1,50 +1,45 @@
 /**
- * What NovaMotion Pro adds, shown sparingly at the end of the panel's Add
- * list (D-42): each a name with a "Pro" badge; pressed, a short line about
- * it and a link to read more. Nothing here opens by itself, nothing is a
- * locked control, and nothing is shown outside NovaMotion's own panel.
+ * What NovaMotion Pro adds, shown sparingly inside the Motion panel (D-42,
+ * D-52): in the Add list, each in its own category, dimmed with a small crown (D-59)
+ * on the right; pressed, a short line about it and a link to read more.
+ * Nothing here opens by itself, nothing is a locked control, and nothing is
+ * shown outside NovaMotion's own panel.
  *
- * Defined here and nowhere else. Which ones show is config: PHP lists their
- * ids in `novaMotion.config.pro.teasers` (Elementor\EditorAssets), through the
- * `novamotion_editor_config` filter — NovaMotion Pro empties the list, so
- * with Pro active there are none.
+ * The list lives in PHP and nowhere else (Elementor\EditorAssets::pro_teasers()):
+ * `novaMotion.config.pro.teasers`, each { id, label, icon, group, summary, soon? },
+ * through the `novamotion_editor_config` filter. NovaMotion Pro
+ * empties the list, so with Pro active there are none; and when it registers
+ * an effect kind with the same id as an entry (registry.js
+ * registerEffectKind), the real one replaces that entry.
+ *
+ * An entry with `soon` is a feature Pro does not have yet: its row says "Soon"
+ * in place of the crown (editor/ui.js SOON_MARK), and is otherwise the same.
  */
-import { __ } from '../lib/i18n.js';
+import { kindOf } from './registry.js';
 
-/** Every teaser, by id. */
-function all() {
-	return {
-		ai: {
-			icon: 'presets',
-			label: __( 'Create with AI', 'novamotion' ),
-			text: __( 'Describe the motion you want; the assistant builds it on the page, ready to adjust.', 'novamotion' ),
-		},
-		customize: {
-			icon: 'customize',
-			label: __( 'Customize an effect', 'novamotion' ),
-			text: __( 'Tune where an effect comes from — distance, scale, rotation, blur and clip — beyond the presets.', 'novamotion' ),
-		},
-		keyframes: {
-			icon: 'path',
-			label: __( 'Keyframes', 'novamotion' ),
-			text: __( 'Move an element through keyframes on the Timeline, with a track per property and curves you draw.', 'novamotion' ),
-		},
-	};
-}
-
-/** The link, from config (D-30: the website). */
+/** The link: the one the settings screen uses (Admin\ProLink::url()), empty when it is hidden. */
 export const proUrl = () => String( window.novaMotion?.config?.pro?.url || '' );
 
 /**
- * The teasers the config lists, matching a search.
+ * The teasers the config lists, matching a search, minus those NovaMotion Pro
+ * has a real effect kind for.
  *
  * @param {string} query What the Add list's search holds.
- * @return {{ id: string, icon: string, label: string, text: string }[]}
+ * @return {{ id: string, label: string, icon: string, group: string, summary: string, soon: boolean }[]}
  */
 export function teasers( query = '' ) {
-	const ids = window.novaMotion?.config?.pro?.teasers;
-	if ( ! Array.isArray( ids ) || ! ids.length || ! proUrl() ) return [];
-	const defs = all();
+	const list = window.novaMotion?.config?.pro?.teasers;
+	if ( ! Array.isArray( list ) || ! list.length || ! proUrl() ) return [];
 	const q = String( query ).trim().toLowerCase();
-	return ids.filter( ( id ) => defs[ id ] ).map( ( id ) => Object.assign( { id }, defs[ id ] ) ).filter( ( p ) => ! q || p.label.toLowerCase().includes( q ) );
+	return list
+		.filter( ( p ) => p && 'object' === typeof p && p.id && p.label && ! kindOf( p.id ) )
+		.map( ( p ) => ( {
+			id: String( p.id ),
+			label: String( p.label ),
+			icon: String( p.icon || 'presets' ),
+			group: String( p.group || '' ),
+			summary: String( p.summary || '' ),
+			soon: true === p.soon,
+		} ) )
+		.filter( ( p ) => ! q || p.label.toLowerCase().includes( q ) );
 }

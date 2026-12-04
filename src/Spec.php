@@ -10,6 +10,7 @@ declare( strict_types = 1 );
 namespace NovaMotion;
 
 use NovaMotion\Elementor\EntranceTab;
+use NovaMotion\Elementor\ScrollEffects;
 use NovaMotion\Elementor\Vocabulary;
 use NovaMotion\Spec\Clean;
 use NovaMotion\Spec\Fields;
@@ -187,10 +188,16 @@ final class Spec {
 			// What the control stores when the field is left out.
 			$out['setting_default'] = $field['default'] ?? '';
 
-			foreach ( array( 'label', 'min', 'max', 'step', 'on', 'raw', 'max_length' ) as $name ) {
+			foreach ( array( 'label', 'min', 'max', 'step', 'on', 'raw', 'max_length', 'store' ) as $name ) {
 				if ( isset( $field[ $name ] ) ) {
 					$out[ $name ] = $field[ $name ];
 				}
+			}
+
+			if ( 'effects' === $field['base'] ) {
+				// The rows, each with the directions it offers, and every setting they are stored in.
+				$out['rows'] = ScrollEffects::ROWS;
+				$out['keys'] = array_keys( Mapper::write_effects( array() ) );
 			}
 
 			if ( isset( $field['when'] ) && is_array( $field['when'] ) ) {
@@ -201,7 +208,10 @@ final class Spec {
 				$free           = is_array( $field['free'] ?? null ) ? array_map( 'strval', $field['free'] ) : null;
 				$out['options'] = array();
 
-				foreach ( $field['options'] as $value => $label ) {
+				// An enum's options are value => label; a list's are the values.
+				$choices = 'list' === $field['base'] ? array_combine( $field['options'], $field['options'] ) : $field['options'];
+
+				foreach ( $choices as $value => $label ) {
 					$option = array(
 						'value' => (string) $value,
 						'label' => (string) $label,
