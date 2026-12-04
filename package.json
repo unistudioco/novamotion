@@ -1,6 +1,6 @@
 {
   "name": "novamotion",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "NovaMotion front-end source (motion kit on Anime.js, Alpine.js panel), bundled by Vite.",
   "license": "GPL-2.0-or-later",
